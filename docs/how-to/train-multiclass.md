@@ -8,19 +8,19 @@ The model maps input windows to logits. The trainer owns everything around that 
 
 ## Configuring a trainer
 
-The arguments of [`MulticlassTrainer`](../reference/api.md#multiclass-trainer) fall into four groups: the task definition (`classes`, `target_resolution`, `sequence_len`), the optimization parts (`loss_function`, `optimizer`, `lr_scheduler`), the schedule (`epochs`, `eval_every`, `save_every`, `early_stopping`, `return_best`), and the compute devices (`device` for training and inference, `warmup_device` for preprocessor warmup). Written in Python:
+The arguments of [`MulticlassTrainer`](../reference/api.md#multiclass-trainer) fall into four groups: the shared task definition (`output_contract`), the optimization parts (`loss_function`, `optimizer`, `lr_scheduler`), the schedule (`epochs`, `eval_every`, `save_every`, `early_stopping`, `return_best`), and the compute devices (`device` for training and inference, `warmup_device` for preprocessor warmup). Written in Python:
 
 ```python
 import torch
 
 from sleepwalker.trainer.MulticlassTrainer import MulticlassTrainer
 
+output_contract = {"type": "single-head-multiclass", "classes": classes, "sequence_len": 1, "step": "30s", "offset": "0s"}
 trainer = MulticlassTrainer(
     epochs=50,
     optimizer=lambda model: torch.optim.Adam(model.parameters(), lr=1e-3),
-    classes=classes,
+    output_contract=output_contract,
     loss_function=torch.nn.functional.cross_entropy,
-    target_resolution="30s",
     eval_every=2,
     early_stopping=4,
     device="cuda:0",
@@ -289,33 +289,44 @@ Training scripts assemble the experiment; the runner executes it. [`RunCfg`](../
 
 ```yaml
 seed: 17
-
 data:
   name: sleepwalker.datasets.SleepEDFx.SleepEDFx
   channels:
-    - logical_name: eeg
-      physical_names: [EEG Fpz-Cz]
-      preprocessors:
-        - name: sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit
-          target: uV
-        - name: sleepwalker.datasets.normalizer.EEGFilterNormalizer.EEGFilterNormalizer
-          fs: 100
+  - logical_name: eeg
+    physical_names:
+    - EEG Fpz-Cz
+    preprocessors:
+    - name: sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit
+      target: uV
+    - name: sleepwalker.datasets.normalizer.EEGFilterNormalizer.EEGFilterNormalizer
+      fs: 100
   sample_frequency: 100
-  annotation_labels: [wake, n1, n2, n3, rem]
+  annotation_labels:
+  - wake
+  - n1
+  - n2
+  - n3
+  - rem
   prepare_events:
     name: sleepwalker.training.callbacks.map_events
-    mapping: {wake: wake, n1: n1, n2: n2, n3: n3, rem: rem}
+    mapping:
+      wake: wake
+      n1: n1
+      n2: n2
+      n3: n3
+      rem: rem
     remove_unmapped: true
   total_input: 30s
   stride: 30s
-  output_classes: &classes [wake, n1, n2, n3, rem]
   prepare_patient:
     name: sleepwalker.training.callbacks.prepare_patient_events
-    keep_events: [n1, n2, n3, rem]
+    keep_events:
+    - n1
+    - n2
+    - n3
+    - rem
   prepare_target:
-    name: sleepwalker.trainer.utils.targets.prepare_multiclass_target
-    target_resolution: 30s
-    target_classes: *classes
+    name: sleepwalker.trainer.utils.targets.prepare_target
   patient_filter:
     name: sleepwalker.training.files.filter_edf_files
   files:
@@ -326,13 +337,10 @@ data:
     test_fraction: 0.2
   label: sleep-edfx
   num_workers: 2
-
 model:
   name: sleepwalker.models.AttnSleep.AttnSleep
-
 trainer:
   name: sleepwalker.trainer.MulticlassTrainer.MulticlassTrainer
-  target_resolution: 30s
   epochs: 5
   optimizer:
     name: torch.optim.Adam
@@ -340,7 +348,6 @@ trainer:
   loss_function: torch.nn.functional.cross_entropy
   early_stopping: 3
   device: cpu
-
 run:
   experiment_name: sleep-edfx-attnsleep-multiclass
   model_name: attnsleep
@@ -348,10 +355,22 @@ run:
   n_samples: 4096
   n_samples_test: 1024
   num_workers_dataloader: 2
-  test_repeats: [1]
+  test_repeats:
+  - 1
   use_mlflow: false
   log_path: results/tutorial
   expert_task: sleep
+output_contract:
+  type: single-head-multiclass
+  classes:
+  - wake
+  - n1
+  - n2
+  - n3
+  - rem
+  sequence_len: 1
+  step: 0 days 00:00:30
+  offset: 0s
 ```
 
 Every component is named by its fully qualified import path and its constructor arguments sit beside the name. `output_classes` fixes the shared class order once and `&classes` reuses it for the target builder. `n_channels`, `ts_len`, `sampling_frequency`, and `sequence_len` are injected into the model from the dataset, so the model cannot disagree with the data it is trained on. `device` is the trainer's compute target, and trainers default to `cuda:0`, so an example that must also run without a GPU sets it explicitly. Start with the dry run, then train:
@@ -389,7 +408,7 @@ results/tutorial/sleep-edfx-attnsleep-multiclass/
     └── package/           # inference package for predict_patient()
 ```
 
-`resume` restores trainer state from a checkpoint and rebuilds the datasets and run options from the `hparams.yml` of that run:
+`resume` restores trainer state from a checkpoint and rebuilds the datasets and run options from the checkpoint’s run metadata:
 
 ```bash
 sleepwalker resume results/tutorial/sleep-edfx-attnsleep-multiclass/final/checkpoint.pt

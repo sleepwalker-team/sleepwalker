@@ -17,7 +17,9 @@ import torch
 from torchinfo import summary
 
 from sleepwalker.deployment import save_packaged_model
-from sleepwalker.models.StackedClassifierModel import StackedClassifierModel
+from sleepwalker.deployment.contract import validate_output_contract
+from sleepwalker.datasets.PairedDataset import PairedDataset
+from sleepwalker.models.ProbabilityCompositionModel import ProbabilityCompositionModel
 from sleepwalker.trainer.BatchTrainer import BatchTrainer
 from sleepwalker.trainer.utils.disk import write_json
 from sleepwalker.datasets.MultiDataset import combine_datasets
@@ -65,6 +67,8 @@ class RunCfg:
     expert_task: str | None = None
     export_package: bool = True
     package_path: str | None = None
+    output_contract: dict | None = None
+    deployment_dataset: Any = None
     telemetry: dict[str, Any] | None = None
     train_sampling: str | None = None
     n_samples_validation: int | None = None
@@ -100,7 +104,7 @@ def seed_everything(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-def export_final_model(cfg: RunCfg, train_dataset) -> None:
+def export_final_model(cfg: RunCfg) -> None:
     """Export the final inference package without making it trainer state."""
     with tempfile.TemporaryDirectory(prefix="sleepwalker_final_") as temporary_directory:
         package_path = os.path.join(temporary_directory, "package")
@@ -109,8 +113,8 @@ def export_final_model(cfg: RunCfg, train_dataset) -> None:
             name=cfg.experiment_name,
             task=cfg.expert_task or cfg.model_name,
             model=cfg.model,
-            dataset=train_dataset,
-            classification_contract=cfg.trainer.classification_contract(),
+            dataset=cfg.deployment_dataset,
+            output_contract=cfg.output_contract,
             config=cfg.meta_data,
         )
         logger.artifact(path=package_path, dest="final")
@@ -119,10 +123,10 @@ def export_final_model(cfg: RunCfg, train_dataset) -> None:
             logger.info(f"Exported model package to {cfg.package_path}")
 
 
-def export_final_checkpoint(cfg: RunCfg) -> None:
+def export_final_checkpoint(cfg: RunCfg, metadata) -> None:
     """Store the selected final model together with resumable trainer state."""
     with tempfile.TemporaryDirectory(prefix="sleepwalker_final_checkpoint_") as temporary_directory:
-        checkpoint_path = cfg.trainer.save_checkpoint(os.path.join(temporary_directory, "checkpoint.pt"), cfg.model)
+        checkpoint_path = cfg.trainer.save_checkpoint(os.path.join(temporary_directory, "checkpoint.pt"), cfg.model, metadata=metadata)
         logger.artifact(path=checkpoint_path, dest="final")
 
 
@@ -132,7 +136,7 @@ def model_statistics(model: torch.nn.Module) -> dict[str, int]:
         "total_parameters": sum(parameter.numel() for parameter in model.parameters()),
         "trainable_parameters": sum(parameter.numel() for parameter in model.parameters() if parameter.requires_grad),
     }
-    if isinstance(model, StackedClassifierModel):
+    if isinstance(model, ProbabilityCompositionModel):
         statistics["communication_scalars_per_window"] = model.communication_scalars()
     return statistics
 
@@ -151,6 +155,16 @@ def run(cfg: RunCfg) -> RunResult:
         ValueError: If required configuration such as ``collate_fn`` is
             missing.
     """
+    if cfg.output_contract is not None:
+        validate_output_contract(cfg.output_contract)
+        if cfg.trainer.output_contract != cfg.output_contract:
+            raise ValueError("RunCfg and trainer must use the same output_contract.")
+    if cfg.export_package and cfg.deployment_dataset is None:
+        raise ValueError("RunCfg.deployment_dataset must select the deployment input template.")
+    checkpoint_metadata = {
+        "config": cfg.meta_data,
+        "input_template": cfg.deployment_dataset.to_unlabelled() if isinstance(cfg.deployment_dataset, PairedDataset) else None,
+    }
     if cfg.collate_fn is None:
         raise ValueError("RunCfg.collate_fn must not be None.")
     train_dataset = combine_datasets(cfg.train_datasets)
@@ -234,19 +248,19 @@ def run(cfg: RunCfg) -> RunResult:
 
         if batch_fit:
             cfg.trainer.checkpoint_path = os.path.join(local_artifact_path, "batch", "checkpoint.pt")
-        train_result = cfg.trainer.fit(cfg.model, train_loader, val_loader)
+        train_result = cfg.trainer.fit(cfg.model, train_loader, val_loader, checkpoint_metadata=checkpoint_metadata)
         if "best_model_state" in train_result:
             cfg.model.load_state_dict(train_result["best_model_state"])
         if batch_fit:
             cfg.meta_data["feature_extraction"] = cfg.trainer.extraction_info
             write_json(os.path.join(local_artifact_path, "feature_extraction.json"), cfg.trainer.extraction_info, overwrite=True)
 
-        export_final_checkpoint(cfg)
+        export_final_checkpoint(cfg, checkpoint_metadata)
         if cfg.export_package:
-            export_final_model(cfg, train_dataset)
+            export_final_model(cfg)
 
         test_records: list[dict[str, Any]] = []
-        output_contract = cfg.trainer.classification_contract() if hasattr(cfg.trainer, "classification_contract") else None
+        output_contract = cfg.output_contract
         for dataset_name, test_dataset in cfg.test_datasets:
             for repeat in cfg.test_repeats:
                 context_label = f"{dataset_name}:r={repeat}" if len(cfg.test_repeats) > 1 else dataset_name

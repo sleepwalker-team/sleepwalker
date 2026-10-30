@@ -28,6 +28,13 @@ fully qualified ``name`` and put constructor arguments directly beside it::
     model:
       name: sleepwalker.models.UTime.UTime
 
+    output_contract:
+      type: single-head-multiclass
+      classes: [desaturation, no_desaturation]
+      sequence_len: 1
+      step: 30s
+      offset: 0s
+
     trainer:
       name: sleepwalker.trainer.MulticlassTrainer.MulticlassTrainer
       epochs: 30
@@ -42,7 +49,7 @@ fully qualified ``name`` and put constructor arguments directly beside it::
       num_workers_dataloader: 8
 
 ``data`` may be a list for multi-dataset training. Nested components such as
-the expert loader inside ``StackedClassifierModel`` use the same fully
+``deployment.composition.compose_experts`` use the same fully
 qualified ``name`` syntax.
 
 ``files`` either names selectors for a newly generated split, as above, or is
@@ -93,9 +100,11 @@ import torch
 
 from sleepwalker.config import apply_patient_filter, build_callback, build_channel, build_component, build_factory, build_value, import_name, read_yaml
 from sleepwalker.datasets.Basedataset import batch_collate
-from sleepwalker.datasets.events import validate_event_labels
 from sleepwalker.datasets.MultiDataset import combine_datasets
+from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.datasets.NumpyDataset import NumpyDataset
+from sleepwalker.deployment import PackagedModel
+from sleepwalker.deployment.contract import validate_model_input, validate_output_contract
 from sleepwalker.datasets.utils import random_split
 from sleepwalker.trainer.BatchTrainer import BatchTrainer
 from sleepwalker.trainer.utils.disk import load_checkpoint
@@ -115,20 +124,17 @@ DATA_FIELDS = {
 DRY_RUN_PATIENTS = {"train": 30, "validation": 10, "test": 10}
 
 
-def build_dataset(entry: Mapping[str, Any]):
+def build_dataset(entry: Mapping[str, Any], output_contract=None):
     """Build the dataset shown in one ``data`` entry."""
     spec = {key: value for key, value in entry.items() if key not in DATA_FIELDS}
     if "channels" in spec:
         spec["channels"] = [build_channel(channel) for channel in spec["channels"]]
     for callback_name in ("prepare_events", "prepare_patient", "prepare_target", "prepare_sample", "prepare_channels"):
         if callback_name in spec:
-            spec[callback_name] = build_callback(spec[callback_name])
+            spec[callback_name] = build_callback(spec[callback_name], {"output_contract": output_contract, "annotation_labels": entry.get("annotation_labels", [])})
     dataset = build_component(spec)
-    if "output_classes" in entry:
-        dataset.classes = validate_event_labels(entry["output_classes"], context="output_classes")
-        target_spec = entry.get("prepare_target")
-        if isinstance(target_spec, Mapping) and "target_classes" in target_spec and list(target_spec["target_classes"]) != dataset.classes:
-            raise ValueError("prepare_target.target_classes must match output_classes in declared order.")
+    if output_contract is not None and output_contract["type"] == "single-head-multiclass":
+        dataset.classes = list(output_contract["classes"])
     return dataset
 
 
@@ -170,14 +176,14 @@ def load_patient_split(files: str | Mapping[str, Any], dataset, seed: int, fold:
     return patients
 
 
-def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: str | None = None, model=None):
+def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: str | None = None, input_template=None):
     """Load patient paths and initialize every train/validation/test dataset."""
     entries = config["data"] if isinstance(config["data"], list) else [config["data"]]
     seed = int(config.get("seed", 17))
     train_datasets, validation_datasets, test_datasets = [], [], []
 
     for entry in entries:
-        template = build_dataset(entry)
+        template = build_dataset(entry, config.get("output_contract"))
         split = load_patient_split(entry["files"], template, seed, fold=fold)
         workers = (
             min(int(entry.get("num_workers", 4)), 2)
@@ -190,7 +196,7 @@ def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: 
         }
 
         for role, patients in split.items():
-            dataset = template.clone() if hasattr(template, "clone") else build_dataset(entry)
+            dataset = template.clone() if hasattr(template, "clone") else build_dataset(entry, config.get("output_contract"))
             if entry.get("patient_filter") is not None:
                 filtered = apply_patient_filter(
                     entry["patient_filter"],
@@ -207,8 +213,8 @@ def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: 
                 patients = patients[: patients_per_entry[role]]
             if not patients:
                 continue
-            if hasattr(model, "pair_dataset"):
-                dataset = model.pair_dataset(dataset)
+            if isinstance(input_template, PairedDataset):
+                dataset = PairedDataset({name: source.clone() for name, source in input_template.datasets.items()}, base=dataset, input_offsets=input_template.input_offsets)
             if isinstance(dataset, NumpyDataset):
                 cached_patients = {str(patient) for shard in dataset.patient_shards for patient in shard.tolist()}
                 outside_partition = cached_patients - set(patients)
@@ -254,12 +260,18 @@ def run_options_from_dict(config: Mapping[str, Any], dry_run: bool, fold: str | 
 
 def runcfg_from_dict(config: Mapping[str, Any], dry_run: bool = False, fold: str | None = None) -> RunCfg:
     """Build a new model, trainer, datasets, and ``RunCfg`` from configuration."""
+    contract = config.get("output_contract")
+    if contract is not None:
+        validate_output_contract(contract)
     selected_fold = fold if fold is not None else config.get("fold")
     seed_everything(int(config.get("seed", 17)))
     entries = config["data"] if isinstance(config["data"], list) else [config["data"]]
-    context_dataset = build_dataset(entries[0])
-    sequence_len = int(config["trainer"].get("sequence_len", 1))
+    context_dataset = build_dataset(entries[0], contract)
+    sequence_len = contract["sequence_len"] if contract is not None and contract["type"] == "single-head-multiclass" else 1
     context = {
+        "dataset": context_dataset,
+        "output_contract": contract,
+        "outputs": contract["tasks"] if contract is not None and contract["type"] == "multitask" else None,
         "classes": context_dataset.get_classes(),
         "sequence_len": sequence_len,
     }
@@ -275,13 +287,15 @@ def runcfg_from_dict(config: Mapping[str, Any], dry_run: bool = False, fold: str
     trainer_type = import_name(config["trainer"]["name"])
     batch_fit = isinstance(trainer_type, type) and issubclass(trainer_type, BatchTrainer)
     model = build_component(config["model"], context)
-    train_datasets, validation_datasets, test_datasets = initialize_datasets(config, dry_run=dry_run, fold=selected_fold, model=model)
+    packaged_model = model if isinstance(model, PackagedModel) else None
+    input_template = packaged_model.dataset if packaged_model is not None else None
+    model = model.model if isinstance(model, PackagedModel) else model
+    train_datasets, validation_datasets, test_datasets = initialize_datasets(config, dry_run=dry_run, fold=selected_fold, input_template=input_template)
     training_dataset = combine_datasets(train_datasets)
     validate_model_input(model, training_dataset)
-    _, input_meta = model.input_spec()
-    for dataset in [*validation_datasets, *(dataset for _, dataset in test_datasets)]:
-        if "input_offsets" in input_meta and hasattr(dataset, "set_input_offsets"):
-            dataset.set_input_offsets(input_meta["input_offsets"])
+    if packaged_model is not None:
+        for dataset in train_datasets + validation_datasets + [dataset for _, dataset in test_datasets]:
+            packaged_model.assert_compatible(dataset)
     trainer_spec = copy.deepcopy(config["trainer"])
     if batch_fit:
         if "optimizer" in trainer_spec or "epochs" in trainer_spec or "lr_scheduler" in trainer_spec:
@@ -300,15 +314,12 @@ def runcfg_from_dict(config: Mapping[str, Any], dry_run: bool = False, fold: str
         trainer_spec["device"] = "cuda:0" if torch.cuda.is_available() else "cpu"
         trainer_spec["warmup_device"] = "cpu"
     trainer = build_component(trainer_spec, context)
-    contract = trainer.classification_contract() if hasattr(trainer, "classification_contract") else None
-    if contract is not None and contract.get("type") == "single-head-multiclass":
-        expected_classes = list(contract["classes"])
-        for entry in entries:
-            if "output_classes" not in entry or list(entry["output_classes"]) != expected_classes:
-                raise ValueError("Every multiclass training dataset must explicitly declare output_classes in trainer order.")
-        if hasattr(model, "classes") and list(model.classes) != expected_classes:
-            raise ValueError("Model classes must match the trainer and data.output_classes in declared order.")
     run_options = run_options_from_dict(config, dry_run, selected_fold)
+    run_options["output_contract"] = copy.deepcopy(contract)
+    deployment_index = run_options.pop("deployment_dataset", None)
+    if len(train_datasets) > 1 and deployment_index is None and run_options.get("export_package", True):
+        raise ValueError("Multi-dataset runs must select run.deployment_dataset by training dataset index.")
+    run_options["deployment_dataset"] = train_datasets[deployment_index or 0]
 
     return RunCfg(
         **run_options,
@@ -320,49 +331,28 @@ def runcfg_from_dict(config: Mapping[str, Any], dry_run: bool = False, fold: str
     )
 
 
-def validate_model_input(model, dataset) -> None:
-    """Validate model input metadata against the dataset that supplies it."""
-
-    shape, meta = model.input_spec()
-    if isinstance(shape, dict):
-        if "input_offsets" in meta and hasattr(dataset, "set_input_offsets"):
-            dataset.set_input_offsets(meta["input_offsets"])
-        if not hasattr(dataset, "input_spec"):
-            raise TypeError("A mapping-input model requires a dataset with input_spec().")
-        expected_shape = dataset.input_spec()
-        if shape != expected_shape:
-            raise ValueError(f"Model inputs {shape} do not match training dataset inputs {expected_shape}.")
-        if meta.get("layout") != "mapping":
-            raise ValueError(f"Mapping-input models must declare layout='mapping', got {meta.get('layout')!r}.")
-        return
-
-    expected_shape = (1, dataset.get_timeseries_len(), len(dataset.get_input_channels()))
-    if tuple(shape) != expected_shape:
-        raise ValueError(f"Model input {tuple(shape)} does not match training dataset input {expected_shape}.")
-    if meta.get("layout") != "BTC":
-        raise ValueError(f"Training models must use BTC inputs, got {meta.get('layout')!r}.")
-    if "input_channels" in meta and list(meta["input_channels"]) != list(dataset.get_input_channels()):
-        raise ValueError(f"Model expects input channels {list(meta['input_channels'])}, got {list(dataset.get_input_channels())}.")
-    if "sampling_frequency" in meta and float(meta["sampling_frequency"]) != float(dataset.sample_frequency):
-        raise ValueError(f"Model expects sampling_frequency={meta['sampling_frequency']}, got {dataset.sample_frequency}.")
-
-
 def runcfg_from_checkpoint(path: str | Path) -> RunCfg:
     """Restore trainer state and rebuild datasets from the run's serialized configuration."""
     checkpoint_path = Path(path)
-    trainer, model = load_checkpoint(checkpoint_path)
-    config_path = checkpoint_path.parent.parent / "hparams.yml"
-    if not config_path.is_file():
-        raise FileNotFoundError(f"Expected the run configuration at {config_path}.")
-    config = read_yaml(config_path)
+    checkpoint = load_checkpoint(checkpoint_path)
+    trainer, model = checkpoint["trainer"], checkpoint["model"]
+    metadata = checkpoint["metadata"]
+    if "config" not in metadata:
+        raise ValueError("Resume requires run configuration in checkpoint metadata.")
+    config = metadata["config"]
     missing = [key for key in ("data", "model", "trainer", "run") if key not in config]
     if missing:
         raise ValueError(f"The checkpoint configuration is missing: {', '.join(missing)}.")
 
     fold = config.get("fold")
     seed_everything(int(config.get("seed", 17)))
-    train_datasets, validation_datasets, test_datasets = initialize_datasets(config, fold=fold)
+    train_datasets, validation_datasets, test_datasets = initialize_datasets(config, fold=fold, input_template=metadata.get("input_template"))
     run_options = run_options_from_dict(config, False, fold)
+    run_options["output_contract"] = copy.deepcopy(config.get("output_contract"))
+    deployment_index = run_options.pop("deployment_dataset", None)
+    if len(train_datasets) > 1 and deployment_index is None and run_options.get("export_package", True):
+        raise ValueError("Multi-dataset runs must select run.deployment_dataset by training dataset index.")
+    run_options["deployment_dataset"] = train_datasets[deployment_index or 0]
     if run_options.get("telemetry") is not None:
         telemetry_root = Path(run_options["telemetry"].get("output", Path(run_options.get("log_path", "sleepwalker")) / run_options["experiment_name"] / "telemetry"))
         telemetry_root.mkdir(parents=True, exist_ok=True)

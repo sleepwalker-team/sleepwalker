@@ -1,9 +1,10 @@
 """Fit one batch classifier on frozen waveform features."""
 
 from pathlib import Path
+from copy import deepcopy
+from sleepwalker.deployment.contract import validate_output_contract
 
 import numpy as np
-import pandas as pd
 import torch
 
 from sleepwalker.models.BatchClassifierModel import BatchClassifierModel
@@ -39,14 +40,14 @@ class BatchTrainer:
     A checkpoint retains the encoder and estimator, never the feature arrays.
     """
 
-    def __init__(self, classes, target_resolution, target_offset="0s", store_on_disk=False, feature_path=None, prepare_features="reuse", device="cpu", checkpoint_path=None):
-        self.classes = list(classes)
+    def __init__(self, output_contract, store_on_disk=False, feature_path=None, prepare_features="reuse", device="cpu", checkpoint_path=None):
+        validate_output_contract(output_contract)
+        if output_contract["type"] != "single-head-multiclass" or output_contract["sequence_len"] != 1:
+            raise ValueError("BatchTrainer requires a single-head contract with sequence_len=1.")
+        self.output_contract = deepcopy(output_contract)
+        self.classes = list(output_contract["classes"])
         if len(self.classes) < 2 or len(set(self.classes)) != len(self.classes):
             raise ValueError("classes must contain at least two unique labels.")
-        self.target_resolution = pd.Timedelta(target_resolution)
-        self.target_offset = pd.Timedelta(target_offset)
-        if self.target_resolution <= pd.Timedelta(0) or self.target_offset < pd.Timedelta(0):
-            raise ValueError("Target resolution must be positive and offset nonnegative.")
         if prepare_features not in {"reuse", "fit"}:
             raise ValueError("prepare_features must be 'reuse' or 'fit'.")
         if bool(store_on_disk) != (feature_path is not None):
@@ -58,9 +59,6 @@ class BatchTrainer:
         self.checkpoint_path = checkpoint_path
         self.prepared = False
         self.extraction_info = {}
-
-    def classification_contract(self):
-        return {"type": "single-head-multiclass", "classes": list(self.classes), "sequence_len": 1, "target_resolution": str(self.target_resolution), "target_offset": str(self.target_offset)}
 
     @torch.no_grad()
     def extract(self, model, loader, split):
@@ -111,7 +109,7 @@ class BatchTrainer:
             return X[:rows], y[:rows]
         return tuple(np.concatenate([chunk[index] for chunk in chunks]) for index in [0, 1])
 
-    def fit(self, model, train_loader, val_loader=None):
+    def fit(self, model, train_loader, val_loader=None, *, checkpoint_metadata=None):
         if not isinstance(model, BatchClassifierModel) or model.classes != self.classes:
             raise TypeError("BatchTrainer requires a BatchClassifierModel with matching classes.")
         if not model.batch_model.is_fitted():
@@ -129,13 +127,13 @@ class BatchTrainer:
                                     step.update(encoder.apply_preprocessors(batch["data"].to(self.device), index))
             self.prepared = True
             if self.checkpoint_path is not None:
-                self.save_checkpoint(self.checkpoint_path, model)
+                self.save_checkpoint(self.checkpoint_path, model, metadata=checkpoint_metadata)
             X, y = self.extract(model, train_loader, "train")
             validation_data = self.extract(model, val_loader, "validation") if val_loader is not None else None
             model.batch_model.fit(X, y, validation_data=validation_data)
             model.validate_fitted()
             if self.checkpoint_path is not None:
-                self.save_checkpoint(self.checkpoint_path, model)
+                self.save_checkpoint(self.checkpoint_path, model, metadata=checkpoint_metadata)
         self.prepared = True
         return {"losses": [], "outputs": [], "feature_extraction": self.extraction_info}
 
@@ -143,18 +141,20 @@ class BatchTrainer:
         if not self.prepared or not isinstance(model, BatchClassifierModel) or model.classes != self.classes:
             raise RuntimeError("Batch checkpoint requires a prepared encoder and matching composite model.")
 
-    def save_checkpoint(self, path, model):
+    def save_checkpoint(self, path, model, *, metadata=None):
+        """Write model/trainer state and caller-owned metadata atomically."""
         self.validate_training_state(model)
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(path.suffix + ".tmp")
-        torch.save({"trainer": self, "model": model}, temporary, pickle_module=CloudpickleAdapter)
+        torch.save({"trainer": self, "model": model, "metadata": metadata or {}}, temporary, pickle_module=CloudpickleAdapter)
         temporary.replace(path)
         return path
 
     @classmethod
     def load_checkpoint(cls, path, map_location=None):
-        trainer, model = load_checkpoint(path, map_location)
+        checkpoint = load_checkpoint(path, map_location)
+        trainer, model = checkpoint["trainer"], checkpoint["model"]
         if not isinstance(trainer, cls):
             raise TypeError(f"Expected a {cls.__name__} checkpoint.")
         return trainer, model

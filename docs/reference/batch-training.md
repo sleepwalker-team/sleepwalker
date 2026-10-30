@@ -47,7 +47,8 @@ estimator = LightGBMModel(
     classes, num_boost_round=10, early_stopping_rounds=0,
     parameters={"min_data_in_leaf": 1, "num_leaves": 3, "num_threads": 1},
 )
-trainer = BatchTrainer(classes, target_resolution="1s")
+output_contract = {"type": "single-head-multiclass", "classes": classes, "sequence_len": 1, "step": "1s", "offset": "0s"}
+trainer = BatchTrainer(output_contract)
 model = BatchClassifierModel(encoder, estimator, classes)
 result = trainer.fit(model, training)
 probabilities = model(x).softmax(dim=-1)  # [6,1,2], in classes order
@@ -68,13 +69,15 @@ Train and export the selected neural model first. In a second ordinary training 
 ```yaml
 model:
   name: sleepwalker.models.BatchClassifierModel.BatchClassifierModel
-  classes: &classes [regular, event]
+  classes: &id001
+  - regular
+  - event
   embedding_model:
     name: sleepwalker.deployment.load_embedding_model
     package: models/selected-neural-model
   batch_model:
     name: sleepwalker.models.batch.LightGBMModel.LightGBMModel
-    classes: *classes
+    classes: *id001
     num_boost_round: 500
     early_stopping_rounds: 35
     parameters:
@@ -82,11 +85,17 @@ model:
       max_bin: 63
 trainer:
   name: sleepwalker.trainer.BatchTrainer.BatchTrainer
-  classes: [regular, event]
-  target_resolution: 30s
 run:
   package_path: models/fitted-classifier
   expert_task: breathing
+output_contract:
+  type: single-head-multiclass
+  classes:
+  - regular
+  - event
+  sequence_len: 1
+  step: 0 days 00:00:30
+  offset: 0s
 ```
 
 This fragment supplies the second-stage components; it still needs ordinary `data` entries with patient splits, signal preparation and binary targets. Run it with `sleepwalker train train-batch.yml`. Do not configure optimizer/scheduler/epochs for `BatchTrainer`. The full [DRIVEN recipes](https://github.com/sleepwalker-team/models/tree/main/literature/osa/driven) provide both stages and their cohort settings.
@@ -102,10 +111,16 @@ For disk extraction, add:
 ```yaml
 trainer:
   name: sleepwalker.trainer.BatchTrainer.BatchTrainer
-  classes: [regular, event]
-  target_resolution: 30s
   store_on_disk: true
   feature_path: results/features/selected-neural-model
+output_contract:
+  type: single-head-multiclass
+  classes:
+  - regular
+  - event
+  sequence_len: 1
+  step: 0 days 00:00:30
+  offset: 0s
 ```
 
 The trainer writes `train-features.bin`, `train-targets.bin` and corresponding validation files, then opens memmaps with the actual accepted row counts. Each extraction overwrites its own files. There is no persistent feature cache, row hashing or partial-extraction replay. Use a separate directory for concurrent runs.

@@ -14,10 +14,12 @@ from sleepwalker.datasets.normalizer import ConvertUnit
 from sleepwalker.datasets.Basedataset import ChannelConfig, EDFFile
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
-from sleepwalker.deployment import PackagedModel, load_packaged_model
+from sleepwalker.deployment import PackagedModel
 from sleepwalker.deployment.evaluation import prepare_dataset
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel
-from sleepwalker.models.StackedClassifierModel import AlignedPackagedClassifier, RateResampler, StackedClassifierModel, timeline_resampler
+import sleepwalker.cli.train as train_tool
+from sleepwalker.models.ProbabilityCompositionModel import ProbabilityCompositionModel
+from sleepwalker.deployment.composition import compose_experts, TimeSeriesResampler
 
 
 DATA = Path(__file__).parent / "data"
@@ -49,48 +51,45 @@ def package(name, model, *, span, offset="0s"):
         task=name,
         model=model,
         dataset=dataset,
-        classification_contract={"type": "single-head-multiclass", "classes": model.classes, "sequence_len": model.sequence_len, "target_resolution": span, "target_offset": offset},
+        output_contract={"type": "single-head-multiclass", "classes": model.classes, "sequence_len": model.sequence_len, "step": str(pd.to_timedelta(span) / (model.sequence_len)), "offset": offset},
     )
 
 
 def output(classes, sequence_len, resolution, offset="0s"):
-    return {"labels": classes, "sequence_len": sequence_len, "target_resolution": resolution, "target_offset": offset}
+    return {"classes": classes, "sequence_len": sequence_len, "step": resolution, "offset": offset}
 
 
-def two_expert_stack(regime, context_init_std=0.1, alignment="contract"):
+def two_expert_package(regime, context_init_std=0.1):
     source_model = SpanExpert(40, ["off", "on"], 4)
     target_model = SpanExpert(40, ["no", "yes"], 4)
-    experts = {
-        "source": AlignedPackagedClassifier(package("source", source_model, span="4s"), output(source_model.classes, 4, "1s")),
-        "target": AlignedPackagedClassifier(package("target", target_model, span="4s"), output(target_model.classes, 4, "1s")),
-    }
-    return StackedClassifierModel(experts=experts, regime=regime, alignment=alignment, context_init_std=context_init_std), source_model, target_model
+    packages = {name: package(name, model, span="4s") for name, model in [("source", source_model), ("target", target_model)]}
+    outputs = {name: output(p.model.classes, 4, "1s") for name, p in packages.items()}
+    base = UnlabelledDataset(channels=[], sample_frequency=1, total_input="4s", stride="4s")
+    return compose_experts(take_ownership=True, packages=packages, dataset=base, regime=regime, context_init_std=context_init_std, output_contract={'type': 'multitask', 'tasks': outputs})
+
+
+def two_expert_composition(regime, context_init_std=0.1):
+    model = two_expert_package(regime, context_init_std).model
+    return model, model.experts["source"], model.experts["target"]
 
 
 def test_temporal_alignment_uses_mean_when_downsampling():
     second = 1_000_000_000
-    resampler = timeline_resampler(torch.tensor([0, 1, 2, 3]) * second, torch.tensor([1, 2, 3, 4]) * second, torch.tensor([0, 2]) * second, torch.tensor([2, 4]) * second, 0, 4 * second)
+    resampler = TimeSeriesResampler(0, second, 4, 0, 2 * second, 2)
 
     assert torch.allclose(resampler(torch.tensor([[[1.0], [2.0], [3.0], [4.0]]])), torch.tensor([[[1.5], [3.5]]]))
 
 
 def test_temporal_alignment_uses_nearest_when_upsampling():
     second = 1_000_000_000
-    resampler = timeline_resampler(torch.tensor([0, 2]) * second, torch.tensor([2, 4]) * second, torch.tensor([0, 1, 2, 3]) * second, torch.tensor([1, 2, 3, 4]) * second, 0, 4 * second)
+    resampler = TimeSeriesResampler(0, 2 * second, 2, 0, second, 4)
 
     assert torch.equal(resampler(torch.tensor([[[1.0], [2.0]]])), torch.tensor([[[1.0], [1.0], [2.0], [2.0]]]))
 
 
-def test_rate_only_alignment_ignores_timestamps_and_resizes_sequences():
-    upsample = RateResampler(2, 4)
-    downsample = RateResampler(4, 2)
 
-    assert torch.equal(upsample(torch.tensor([[[1.0], [2.0]]])), torch.tensor([[[1.0], [1.0], [2.0], [2.0]]]))
-    assert torch.allclose(downsample(torch.tensor([[[1.0], [2.0], [3.0], [4.0]]])), torch.tensor([[[1.5], [3.5]]]))
-
-
-def test_stack_starts_at_native_expert_predictions_with_zero_correction():
-    model, source, target = two_expert_stack("frozen", context_init_std=0)
+def test_composition_starts_at_native_expert_predictions_with_zero_correction():
+    model, source, target = two_expert_composition("frozen", context_init_std=0)
     data = {name: torch.randn(*shape) for name, shape in model.input_spec()[0].items()}
 
     outputs = model(data)
@@ -104,7 +103,7 @@ def test_stack_starts_at_native_expert_predictions_with_zero_correction():
     [("frozen", False, False), ("task-local", False, True), ("joint", True, True)],
 )
 def test_training_regimes_route_target_loss(regime, source_gradient, target_gradient):
-    model, source, target = two_expert_stack(regime)
+    model, source, target = two_expert_composition(regime)
     data = {name: torch.randn(*shape) for name, shape in model.input_spec()[0].items()}
 
     model(data)["target"].square().mean().backward()
@@ -114,59 +113,20 @@ def test_training_regimes_route_target_loss(regime, source_gradient, target_grad
     assert any(parameter.grad is not None for parameter in model.correction_heads["target"].parameters())
 
 
-def test_complete_stack_envelope_schedules_minimum_native_calls():
+def test_common_prediction_envelope_schedules_minimum_native_calls():
     sleep = SpanExpert(300, ["wake", "sleep"], 1)
     desaturation = SpanExpert(800, ["no", "yes"], 8)
-    experts = {
-        "sleep": AlignedPackagedClassifier(package("sleep", sleep, span="30s", offset="25s"), output(sleep.classes, 1, "30s", "25s")),
-        "desaturation": AlignedPackagedClassifier(package("desaturation", desaturation, span="80s"), output(desaturation.classes, 8, "10s")),
-    }
-
-    model = StackedClassifierModel(experts=experts, regime="frozen", context_init_std=0)
+    packages = {"sleep": package("sleep", sleep, span="30s", offset="25s"), "desaturation": package("desaturation", desaturation, span="80s")}
+    outputs = {"sleep": output(sleep.classes, 1, "30s", "25s"), "desaturation": output(desaturation.classes, 8, "10s")}
+    base = UnlabelledDataset(channels=[], sample_frequency=1, total_input="80s", stride="80s")
+    composition = compose_experts(take_ownership=True, packages=packages, dataset=base, regime='frozen', context_init_std=0, output_contract={'type': 'multitask', 'tasks': outputs})
+    model = composition.model
     outputs = model({name: torch.randn(*shape) for name, shape in model.input_spec()[0].items()})
 
-    assert model.experts["sleep"].input_offsets == [pd.Timedelta("-30s"), pd.Timedelta("0s"), pd.Timedelta("30s")]
+    assert composition.dataset.input_offsets["sleep"] == [int(pd.Timedelta(value).value) for value in ["-30s", "0s", "30s"]]
     assert tuple(sleep.last_input.shape) == (3, 300, 1)
     assert tuple(outputs["sleep"].shape) == (1, 1, 2)
     assert tuple(outputs["desaturation"].shape) == (1, 8, 2)
-
-
-def test_rate_only_stack_executes_experts_for_their_own_output_spans():
-    sleep = SpanExpert(300, ["wake", "sleep"], 1)
-    desaturation = SpanExpert(800, ["no", "yes"], 8)
-    experts = {
-        "sleep": AlignedPackagedClassifier(package("sleep", sleep, span="30s", offset="25s"), output(sleep.classes, 1, "30s", "25s")),
-        "desaturation": AlignedPackagedClassifier(package("desaturation", desaturation, span="80s"), output(desaturation.classes, 8, "10s")),
-    }
-
-    model = StackedClassifierModel(experts=experts, regime="frozen", alignment="rate-only", context_init_std=0)
-    outputs = model({name: torch.randn(*shape) for name, shape in model.input_spec()[0].items()})
-
-    assert model.experts["sleep"].input_offsets == [pd.Timedelta("0s")]
-    assert tuple(sleep.last_input.shape) == (1, 300, 1)
-    assert tuple(outputs["sleep"].shape) == (1, 1, 2)
-    assert tuple(outputs["desaturation"].shape) == (1, 8, 2)
-
-
-def test_naive_stack_uses_one_shared_origin_and_learns_correction_heads():
-    sleep = SpanExpert(300, ["wake", "sleep"], 1)
-    desaturation = SpanExpert(800, ["no", "yes"], 8)
-    experts = {
-        "sleep": AlignedPackagedClassifier(package("sleep", sleep, span="30s", offset="25s"), output(sleep.classes, 1, "30s", "25s")),
-        "desaturation": AlignedPackagedClassifier(package("desaturation", desaturation, span="80s"), output(desaturation.classes, 8, "10s")),
-    }
-
-    model = StackedClassifierModel(experts=experts, regime="frozen", alignment="naive", context_init_std=0)
-    data = {name: torch.randn(*shape) for name, shape in model.input_spec()[0].items()}
-    initial = model(data)["desaturation"]
-    initial.square().mean().backward()
-
-    assert all(expert.input_offsets == [pd.Timedelta("0s")] for expert in model.experts.values())
-    assert tuple(sleep.last_input.shape) == (1, 300, 1)
-    assert torch.allclose(initial, desaturation(data["desaturation"][:, 0]))
-    assert model.correction_heads["desaturation"].weight.grad is not None
-    assert torch.count_nonzero(model.correction_heads["desaturation"].weight.grad) > 0
-    assert all(parameter.grad is None for expert in (sleep, desaturation) for parameter in expert.parameters())
 
 
 def test_paired_dataset_prepares_shared_signal_contract_once():
@@ -244,24 +204,21 @@ def test_paired_dataset_batch_fetch_shares_patient_envelope():
     assert torch.equal(items[1]["data"]["target"], torch.tensor([[2.0]]))
 
 
-def test_stacked_package_round_trip(tmp_path):
-    model, _, _ = two_expert_stack("frozen", context_init_std=0)
-    dataset = model.pair_dataset(UnlabelledDataset(channels=[], sample_frequency=1, total_input="4s", stride="4s"))
-    contract = {"type": "multitask", "tasks": {name: {"classes": model.experts[name].output["classes"], "n_steps": 4, "target_resolution": "1s", "target_offset": "0s"} for name in model.expert_names}}
-    path = PackagedModel(name="stack", task="multitask", model=model, dataset=dataset, classification_contract=contract).save(tmp_path / "stack")
+def test_composed_package_round_trip(tmp_path):
+    composition = two_expert_package("frozen", context_init_std=0)
+    path = composition.save(tmp_path / "stack")
 
-    loaded = load_packaged_model(path)
+    loaded = PackagedModel.load(path)
     outputs = loaded.model({name: torch.randn(*shape) for name, shape in loaded.model.input_spec()[0].items()})
 
     assert set(outputs) == {"source", "target"}
 
 
 @pytest.fixture
-def cross_cohort_stack(tmp_path):
-    model, _, _ = two_expert_stack("frozen", context_init_std=0)
-    dataset = model.pair_dataset(UnlabelledDataset(channels=[], sample_frequency=1, total_input="4s", stride="4s"))
-    contract = {"type": "multitask", "tasks": {name: {"classes": expert.output["classes"], "n_steps": 4, "target_resolution": "1s", "target_offset": "0s", "default": expert.output["classes"][0], "percentage": 0.5, "soft_boundaries": False} for name, expert in model.experts.items()}}
-    packaged = PackagedModel(name="stack", task="multitask", model=model, dataset=dataset, classification_contract=contract)
+def cross_cohort_composition(tmp_path):
+    packaged = two_expert_package("frozen", context_init_std=0)
+    for output in packaged.output_contract["tasks"].values():
+        output.update(default=output["classes"][0], percentage=0.5, soft_boundaries=False)
     manifest = tmp_path / "files.yml"
     manifest.write_text(yaml.safe_dump({"files": [str(DATA / "signals_01.edf")]}))
     reference = {"name": "sleepwalker.datasets.SyntheticDataset.SyntheticDataset", "channels": [], "sample_frequency": 1, "total_input": "4s", "stride": "4s", "resample_type": "nearest", "annotation_labels": ['on', 'yes'], "prepare_events": {"name": "sleepwalker.training.callbacks.map_events", "mapping": {'wake': 'on', 'n1': 'yes', 'n2': 'on', 'n3': 'yes', 'rem': 'on'}}}
@@ -270,8 +227,8 @@ def cross_cohort_stack(tmp_path):
     return packaged, entry
 
 
-def test_external_experts_use_yaml_preprocessing_and_keep_packaged_weights(cross_cohort_stack):
-    packaged, entry = cross_cohort_stack
+def test_external_experts_use_yaml_preprocessing_and_keep_packaged_weights(cross_cohort_composition):
+    packaged, entry = cross_cohort_composition
     before = {name: value.clone() for name, value in packaged.model.state_dict().items()}
     # A different alias in each expert must survive without modifying the package.
     entry["datasets"]["source"]["channels"][0]["physical_names"] = ["new-source"]
@@ -293,8 +250,8 @@ def test_external_experts_use_yaml_preprocessing_and_keep_packaged_weights(cross
 
 
 @pytest.mark.parametrize("invalid", ["missing", "extra", "logical-order", "both", "incomplete", "reference"])
-def test_external_expert_specs_fail_before_initialization(cross_cohort_stack, invalid):
-    packaged, entry = cross_cohort_stack
+def test_external_expert_specs_fail_before_initialization(cross_cohort_composition, invalid):
+    packaged, entry = cross_cohort_composition
     if invalid == "missing":
         entry["datasets"].pop("source")
     elif invalid == "extra":
@@ -311,10 +268,62 @@ def test_external_expert_specs_fail_before_initialization(cross_cohort_stack, in
         prepare_dataset(packaged, entry)
 
 
-def test_complete_joint_dataset_initializes_and_predicts(cross_cohort_stack):
-    packaged, entry = cross_cohort_stack
+def test_complete_joint_dataset_initializes_and_predicts(cross_cohort_composition):
+    packaged, entry = cross_cohort_composition
     dataset, patients, _ = prepare_dataset(packaged, entry)
     dataset.initialize(patients, num_workers=0, strict=True)
     predictions = packaged.predict_dataset(dataset, batch_size=2, num_workers=0, progress=False, edf_cache_patients=0)
     assert set(predictions["task"]) == {"source", "target"}
     assert predictions["valid"].all()
+
+
+def test_composition_cli_checkpoint_retains_inputs_without_reloading_expert_packages(tmp_path, monkeypatch):
+    original = two_expert_package("joint")
+    paths = {}
+    for name, expert in original.model.experts.items():
+        paths[name] = str(package(name, expert, span="4s").save(tmp_path / name))
+    outputs = original.output_contract["tasks"]
+    task_config = {name: {'classes': spec['classes'], 'sequence_len': 4, 'step': '1s', 'offset': '0s', 'default': spec['classes'][0], 'loss_function': 'torch.nn.functional.cross_entropy'} for name, spec in outputs.items()}
+    config = {
+        "output_contract": {"type": "multitask", "tasks": outputs},
+        "data": {"name": "sleepwalker.datasets.UnlabelledDataset.UnlabelledDataset", "channels": [], "sample_frequency": 1, "total_input": "4s", "stride": "4s", "files": {}},
+        "model": {"name": "sleepwalker.deployment.composition.compose_experts", "packages": paths, "regime": "joint"},
+        "trainer": {"name": "sleepwalker.trainer.MultiLabelTrainer.MultiLabelTrainer", "task_losses": {name: {"loss_function": "torch.nn.functional.cross_entropy"} for name in outputs}, "epochs": 1, "device": "cpu", "optimizer": {"name": "torch.optim.Adam", "lr": 0.001}},
+        "run": {"experiment_name": "stack", "batch_size": 2, "n_samples": 2, "num_workers_dataloader": 0},
+    }
+    templates = []
+
+    def initialize(config, dry_run=False, fold=None, input_template=None):
+        templates.append(input_template)
+        return [input_template.clone()], [], []
+
+    monkeypatch.setattr(train_tool, "initialize_datasets", initialize)
+    cfg = train_tool.runcfg_from_dict(config)
+    assert isinstance(cfg.model, ProbabilityCompositionModel)
+    assert cfg.deployment_dataset.input_offsets == original.dataset.input_offsets
+    metadata = {"config": config, "input_template": cfg.deployment_dataset.to_unlabelled()}
+    cfg.trainer.optimizer = cfg.trainer.optimizer_fn(cfg.model)
+    cfg.trainer.steps_per_epoch = 1
+    cfg.trainer.scheduler_per_batch = False
+    checkpoint = tmp_path / "run" / "1" / "checkpoint.pt"
+    checkpoint.parent.mkdir(parents=True)
+    cfg.trainer.save_checkpoint(checkpoint, cfg.model, metadata=metadata)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("Resume attempted to reload or rebuild an expert.")
+
+    monkeypatch.setattr(train_tool, "build_component", refuse)
+    resumed = train_tool.runcfg_from_checkpoint(checkpoint)
+    assert templates[-1].input_offsets == original.dataset.input_offsets
+    values = {name: torch.randn(*shape) for name, shape in cfg.model.input_spec()[0].items()}
+    for name, expected in cfg.model(values).items():
+        torch.testing.assert_close(resumed.model(values)[name], expected)
+
+
+def test_paired_package_rejects_changed_offsets_even_with_matching_shapes():
+    composition = two_expert_package("frozen")
+    wrong = composition.dataset.clone()
+    wrong.input_offsets["source"] = [1_000_000_000]
+    assert wrong.input_spec() == composition.dataset.input_spec()
+    with pytest.raises(ValueError, match="native input offsets"):
+        composition.assert_compatible(wrong)

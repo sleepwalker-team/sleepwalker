@@ -56,7 +56,7 @@ def make_package():
         total_input="60s",
         stride="5s",
     )
-    return PackagedModel(name="package", task="event", model=MeanClassifier(2, ts_len=6000), dataset=dataset, classification_contract={"type": "single-head-multiclass", "classes": ["event", "no event"], "sequence_len": 2, "target_resolution": "20s"})
+    return PackagedModel(name="package", task="event", model=MeanClassifier(2, ts_len=6000), dataset=dataset, output_contract={"type": "single-head-multiclass", "classes": ["event", "no event"], "sequence_len": 2, "step": str(pd.to_timedelta("20s") / (2)), 'offset': '0s'})
 
 
 def write_unsplit_manifest(path: Path, files: list[str]) -> Path:
@@ -247,7 +247,7 @@ def test_packaged_model_evaluates_to_jsonl(tmp_path, monkeypatch, telemetry_enab
         total_input="30s",
         stride="30s",
     )
-    package_path = PackagedModel(name="sleep", task="sleep", model=MeanClassifier(len(classes)), dataset=dataset, classification_contract={"type": "single-head-multiclass", "classes": classes, "sequence_len": 1, "target_resolution": "30s"}).save(tmp_path / "package")
+    package_path = PackagedModel(name="sleep", task="sleep", model=MeanClassifier(len(classes)), dataset=dataset, output_contract={"type": "single-head-multiclass", "classes": classes, "sequence_len": 1, "step": "30s", 'offset': '0s'}).save(tmp_path / "package")
     manifest = write_unsplit_manifest(tmp_path / "files.yml", [str(REPO_ROOT / "tests" / "data" / "signals_01.edf")])
     output = tmp_path / "metrics.jsonl"
     config = {

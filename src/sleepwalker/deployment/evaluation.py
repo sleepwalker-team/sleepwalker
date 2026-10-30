@@ -20,7 +20,8 @@ from sleepwalker.prediction_transforms import apply_pipeline
 from sleepwalker.metrics import accuracy_from_confusion_matrix, cohen_kappa_from_confusion_matrix, f1_per_class_from_confusion_matrix, precision_from_confusion_matrix, recall_from_confusion_matrix, support_from_confusion_matrix, probability_metrics
 from sleepwalker.trainer.utils.disk import NumpyEncoder
 from sleepwalker.trainer.utils.splits import fold_names, load_files
-from sleepwalker.trainer.utils.targets import normalize_multitask_config, prepare_multitask_target, prepare_single_target
+from sleepwalker.trainer.utils.targets import prepare_target
+from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.utils import logger
 
 
@@ -85,35 +86,20 @@ def build_dataset_arguments(spec: Mapping[str, Any]) -> tuple[str, dict[str, Any
 
 
 def build_evaluation_target(package: PackagedModel, entry: Mapping[str, Any], annotation_labels: list[str]):
-    options = copy.deepcopy(entry.get("target", {}))
-    contract = package.classification_contract
+    contract = copy.deepcopy(package.output_contract)
     if contract is None:
         raise TypeError(f"Package '{package.name}' does not contain a classifier.")
-    if contract["type"] == "single-head-multiclass":
-        classes = list(contract["classes"])
-        missing = sorted(set(classes) - set(annotation_labels))
-        if len(missing) > 1:
-            raise ValueError(f"Dataset '{entry['label']}' annotation_labels is missing multiple output classes {missing}.")
-        return partial(prepare_single_target, target_classes=classes, sequence_len=int(contract["sequence_len"]), target_resolution=contract["target_resolution"], target_offset=contract.get("target_offset", "0s"), annotation_labels=annotation_labels, allow_invalid=True, **options)
-    task_config = {
-        task: {
-            "labels": list(spec["classes"]),
-            "sequence_len": int(spec["n_steps"]),
-            "target_resolution": spec["target_resolution"],
-            "target_offset": spec["target_offset"],
-            "default": spec["default"],
-            "percentage": float(spec["percentage"]),
-            "soft_boundaries": bool(spec["soft_boundaries"]),
-            "step_mask": None,
-        }
-        for task, spec in contract["tasks"].items()
-    }
-    unknown_tasks = sorted(set(options) - set(task_config))
-    if unknown_tasks:
-        raise ValueError(f"Dataset '{entry['label']}' target overrides refer to unknown tasks {unknown_tasks}.")
-    for task_name, task_options in options.items():
-        task_config[task_name].update(task_options)
-    return partial(prepare_multitask_target, task_config=normalize_multitask_config(task_config), annotation_labels=annotation_labels, allow_partial=True)
+    options = entry.get("target", {})
+    tasks = contract["tasks"] if contract["type"] == "multitask" else {package.task: contract}
+    overrides = options if contract["type"] == "multitask" else {package.task: options}
+    if set(overrides) - set(tasks):
+        raise ValueError("Evaluation target overrides refer to unknown tasks.")
+    for task, policy in overrides.items():
+        if set(policy) - {"default", "percentage", "soft_boundaries", "step_mask", "filters"}:
+            raise ValueError("Evaluation may override annotation policy, but not output geometry.")
+        tasks[task].update(policy)
+    validate_output_contract(contract)
+    return partial(prepare_target, output_contract=contract, annotation_labels=annotation_labels, allow_invalid=True)
 
 
 def validate_dataset_entry(entry: Mapping[str, Any]) -> None:
@@ -237,7 +223,7 @@ def mean_patient_metrics(values: list[dict[str, Any]], classes: list[str]) -> di
 
 
 def task_classes(package: PackagedModel) -> dict[str, list[str]]:
-    contract = package.classification_contract
+    contract = package.output_contract
     if contract is None:
         raise TypeError(f"Package '{package.name}' does not contain a classifier.")
     if contract["type"] == "single-head-multiclass":
@@ -248,12 +234,12 @@ def task_classes(package: PackagedModel) -> dict[str, list[str]]:
 
 
 def task_resolutions(package: PackagedModel) -> dict[str, pd.Timedelta]:
-    contract = package.classification_contract
+    contract = package.output_contract
     if contract is None:
         raise TypeError(f"Package '{package.name}' has no classification contract.")
     if contract["type"] == "single-head-multiclass":
-        return {str(package.task): pd.to_timedelta(contract["target_resolution"]) / int(contract["sequence_len"])}
-    return {task: pd.to_timedelta(spec["target_resolution"]) for task, spec in contract["tasks"].items()}
+        return {str(package.task): pd.to_timedelta(contract["step"])}
+    return {task: pd.to_timedelta(spec["step"]) for task, spec in contract["tasks"].items()}
 
 
 def expected_windows_by_patient(dataset) -> dict[str, int]:

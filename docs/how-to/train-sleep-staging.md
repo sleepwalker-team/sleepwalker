@@ -52,12 +52,12 @@ validation_dataset.initialize(validation_patients, num_workers=2, strict=True)
 test_dataset.initialize(test_patients, num_workers=2, strict=True)
 
 model = AttnSleep(n_channels=1, ts_len=3000, classes=classes)
+output_contract = {"type": "single-head-multiclass", "classes": classes, "sequence_len": 1, "step": "30s", "offset": "0s"}
 trainer = MulticlassTrainer(
     epochs=5,
     optimizer=lambda model: torch.optim.Adam(model.parameters(), lr=1e-3),
-    classes=classes,
+    output_contract=output_contract,
     loss_function=torch.nn.functional.cross_entropy,
-    target_resolution="30s",
     device="cuda:0" if torch.cuda.is_available() else "cpu",
     early_stopping=3,
 )
@@ -104,10 +104,10 @@ artifacts/sleep-edfx-attnsleep-python/
 ## Predict another recording
 
 ```python
-from sleepwalker.deployment import load_packaged_model
+from sleepwalker.deployment import PackagedModel
 
 
-package = load_packaged_model("artifacts/sleep-edfx-attnsleep-python", map_location="cpu")
+package = PackagedModel.load("artifacts/sleep-edfx-attnsleep-python", map_location="cpu")
 predictions = package.predict_patient("recordings/night.edf", device="cpu", progress=True)
 
 print(predictions[["time", "prediction", "valid"]].head())
@@ -129,7 +129,7 @@ package = save_packaged_model(
     task="sleep",
     model=model,
     dataset=train_dataset,
-    classification_contract=trainer.classification_contract(),
+    output_contract=trainer.output_contract,
     config={"experiment": "custom-loop"},
 )
 ```

@@ -110,7 +110,7 @@ def test_system_evaluation_telemetry_and_completed_output(tmp_path, monkeypatch,
     output = tmp_path / "system.jsonl"
     prediction_output = tmp_path / "predictions.feather"
     classes = ["off", "on"]
-    package = SimpleNamespace(task="event", classification_contract={"type": "single-head-multiclass", "classes": classes})
+    package = SimpleNamespace(task="event", output_contract={"type": "single-head-multiclass", "classes": classes})
     predictions = prediction_frame(["2020-01-01"], classes, ["off"])
     predictions.insert(0, "task", "event")
     predictions.insert(0, "patient", "patient.edf")

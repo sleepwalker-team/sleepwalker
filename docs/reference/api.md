@@ -92,7 +92,7 @@ Sleepwalker does not currently expose a public dataset-download function. See th
         - fit
         - predict
         - test
-        - classification_contract
+        - output_contract
 
 ### `RunCfg` {#run-cfg}
 
@@ -166,9 +166,9 @@ See [Optional telemetry](../how-to/runcfg-cli.md#optional-telemetry) for native 
     options:
       show_root_heading: false
 
-### `load_packaged_model()` {#load-packaged-model}
+### `PackagedModel.load()` {#load-packaged-model}
 
-::: sleepwalker.deployment.package.load_packaged_model
+::: sleepwalker.deployment.package.PackagedModel.load
 
 ### `save_packaged_model()` {#save-packaged-model}
 

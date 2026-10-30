@@ -5,7 +5,6 @@ These functions are used by dataset callbacks and are covered directly by
 construction path: ambiguous windows are rejected rather than force-assigned.
 """
 
-from collections import OrderedDict
 import random
 from typing import Optional, Sequence
 
@@ -131,34 +130,6 @@ def build_multiclass_onehot(target, target_classes: Sequence[str], percentage: f
     return onehot
 
 
-# Reference implementation retained temporarily for comparison.
-# def build_soft_multiclass_target(target, target_classes: Sequence[str]):
-#     """Return class probabilities from the temporal coverage in one step."""
-#     target_classes = list(target_classes)
-#     if len(target_classes) == 0:
-#         raise ValueError("target_classes must not be empty.")
-#
-#     present_classes = [label for label in target_classes if label in target.columns]
-#     fallback_classes = [label for label in target_classes if label not in target.columns]
-#     activity = target.reindex(columns=present_classes, fill_value=0).gt(0)
-#     if activity.sum(axis=1).gt(1).any():
-#         return None
-#
-#     probabilities = torch.zeros(len(target_classes), dtype=torch.float32)
-#     for label in present_classes:
-#         probabilities[target_classes.index(label)] = float(activity[label].mean())
-#
-#     uncovered = float((~activity.any(axis=1)).mean())
-#     if len(fallback_classes) == 1:
-#         probabilities[target_classes.index(fallback_classes[0])] = uncovered
-#     elif len(fallback_classes) > 1 or uncovered > 0:
-#         return None
-#
-#     if not torch.isclose(probabilities.sum(), torch.tensor(1.0), atol=1e-5):
-#         return None
-#     return probabilities
-
-
 def build_soft_multiclass_target(target, target_classes: Sequence[str]):
     """Return class probabilities from the temporal coverage in one step."""
     target_classes = list(target_classes)
@@ -185,25 +156,6 @@ def build_soft_multiclass_target(target, target_classes: Sequence[str]):
     if not torch.isclose(probabilities.sum(), torch.tensor(1.0), atol=1e-5):
         return None
     return probabilities
-
-
-# Reference implementation retained temporarily for comparison.
-# def build_multiclass_sequence(target, target_classes: Sequence[str], percentage: float, sequence_len: int, soft_boundaries: bool = False):
-#     """Split one target window into contiguous categorical sequence steps."""
-#     if sequence_len < 1:
-#         raise ValueError("sequence_len must be at least 1.")
-#     if len(target) % sequence_len != 0:
-#         raise ValueError(f"Target length {len(target)} is not divisible by sequence_len={sequence_len}.")
-#
-#     step_len = len(target) // sequence_len
-#     steps = []
-#     for step_idx in range(sequence_len):
-#         step = target.iloc[step_idx * step_len:(step_idx + 1) * step_len]
-#         step_target = build_soft_multiclass_target(step, target_classes) if soft_boundaries else build_multiclass_onehot(step, target_classes=target_classes, percentage=percentage)
-#         if step_target is None:
-#             return None
-#         steps.append(step_target)
-#     return torch.stack(steps)
 
 
 def build_multiclass_sequence(target, target_classes: Sequence[str], percentage: float, sequence_len: int, soft_boundaries: bool = False):
@@ -260,30 +212,6 @@ def build_multiclass_sequence(target, target_classes: Sequence[str], percentage:
             return None
         sequence_target[unresolved, target_classes.index(fallback_classes[0])] = 1.0
     return torch.from_numpy(sequence_target)
-
-
-# Reference implementation retained temporarily for comparison.
-# def build_sequence_mask(target, sequence_len: int, step_mask: dict) -> torch.Tensor:
-#     """Mark sequence steps whose configured labels cover enough of the step."""
-#     unknown = set(step_mask) - {"columns", "percentage"}
-#     if unknown:
-#         raise ValueError(f"Unknown step_mask fields: {sorted(unknown)}.")
-#     columns = list(step_mask.get("columns", []))
-#     if len(columns) == 0:
-#         raise ValueError("step_mask.columns must not be empty.")
-#     percentage = float(step_mask.get("percentage", 0.5))
-#     if not 0.0 <= percentage <= 1.0:
-#         raise ValueError("step_mask.percentage must be between 0 and 1.")
-#     if len(target) % sequence_len != 0:
-#         raise ValueError(f"Target length {len(target)} is not divisible by sequence_len={sequence_len}.")
-#
-#     step_len = len(target) // sequence_len
-#     mask = []
-#     for step_idx in range(sequence_len):
-#         step = target.iloc[step_idx * step_len:(step_idx + 1) * step_len]
-#         coverage = float(step.reindex(columns=columns, fill_value=0).any(axis=1).mean())
-#         mask.append(coverage >= percentage)
-#     return torch.tensor(mask, dtype=torch.bool)
 
 
 def build_sequence_mask(target, sequence_len: int, step_mask: dict) -> torch.Tensor:
@@ -432,13 +360,15 @@ def annotation_coverage(target: pd.DataFrame, sequence_len: int, labels: Sequenc
     return torch.from_numpy(values.reshape(sequence_len, step_len, len(labels)).mean(axis=1))
 
 
-def prepare_single_target(target, target_extra=None, patient=None, time=None, *, target_classes: Sequence[str], sequence_len: int, annotation_labels: Sequence[str], target_resolution: str | pd.Timedelta | None = None, target_offset: str | pd.Timedelta | None = None, target_position: str = "center", percentage: float = 0.5, soft_boundaries: bool = False, filters=None, step_mask=None, allow_invalid: bool = False):
+def prepare_single_target(target, target_extra=None, patient=None, time=None, *, target_classes: Sequence[str], sequence_len: int, annotation_labels: Sequence[str], target_resolution: str | pd.Timedelta | None = None, target_offset: str | pd.Timedelta | None = None, target_position: str = "center", percentage: float = 0.5, soft_boundaries: bool = False, filters=None, step_mask=None, default=None, allow_invalid: bool = False):
     """Prepare one multiclass target together with annotation coverage."""
     if target is None:
         return None
     selected_target = slice_target_interval(target, target_resolution=target_resolution, target_offset=target_offset, target_position=target_position)
     selected_extra = None if target_extra is None else slice_target_interval(target_extra, target_resolution=target_resolution, target_offset=target_offset, target_position=target_position)
-    prepared = prepare_multiclass_target(selected_target, target_extra=selected_extra, patient=patient, time=time, target_classes=target_classes, sequence_len=sequence_len, percentage=percentage, soft_boundaries=soft_boundaries, filters=filters, step_mask=step_mask)
+    target_values = selected_target.drop(columns=[default], errors="ignore") if default is not None else selected_target
+    extra_values = selected_extra.drop(columns=[default], errors="ignore") if default is not None and selected_extra is not None else selected_extra
+    prepared = prepare_multiclass_target(target_values, target_extra=extra_values, patient=patient, time=time, target_classes=target_classes, sequence_len=sequence_len, percentage=percentage, soft_boundaries=soft_boundaries, filters=filters, step_mask=step_mask)
     if prepared is None:
         if not allow_invalid:
             return None
@@ -452,86 +382,13 @@ def prepare_single_target(target, target_extra=None, patient=None, time=None, *,
     return prepared
 
 
-def normalize_multitask_config(task_config: dict[str, dict]):
-    """Validate multitask target settings and derive target spans and offsets."""
-    if len(task_config) == 0:
-        raise ValueError("task_config must not be empty.")
-    for task, config in task_config.items():
-        if "target_resolution" not in config:
-            raise ValueError(f"Task '{task}' is missing target_resolution.")
-        if "sequence_len" not in config:
-            raise ValueError(f"Task '{task}' is missing sequence_len.")
-
-    normalized = OrderedDict()
-    for task, config in task_config.items():
-        labels = list(config["labels"])
-        if len(labels) == 0:
-            raise ValueError(f"Task '{task}' does not contain any labels.")
-        if "default" not in config:
-            raise ValueError(f"Task '{task}' is missing a default entry.")
-
-        default = config["default"]
-        percentage = float(config.get("percentage", 0.5))
-        target_resolution = pd.to_timedelta(config["target_resolution"])
-        if target_resolution <= pd.Timedelta(0):
-            raise ValueError(f"Task '{task}' target_resolution must be positive.")
-        sequence_len = int(config["sequence_len"])
-        if sequence_len < 1:
-            raise ValueError(f"Task '{task}' sequence_len must be at least 1.")
-
-        if len(set(labels)) != len(labels):
-            raise ValueError(f"Task '{task}' has duplicate labels.")
-        if default is not None and default not in labels:
-            raise ValueError(f"Default label '{default}' is not part of task '{task}'.")
-        if not 0 < percentage <= 1:
-            raise ValueError(f"Task '{task}' has invalid percentage '{percentage}'.")
-
-        class_counts = config.get("class_counts")
-        if class_counts is not None:
-            class_counts = {label: float(count) for label, count in class_counts.items()}
-            if set(class_counts) != set(labels):
-                raise ValueError(f"Task '{task}' class_counts must contain exactly {labels}, got {sorted(class_counts)}.")
-            if any(count <= 0 for count in class_counts.values()):
-                raise ValueError(f"Task '{task}' class_counts values must be positive.")
-
-        normalized[task] = {
-            "task": task,
-            "labels": labels,
-            "default": default,
-            "percentage": percentage,
-            "target_resolution": target_resolution,
-            "sequence_len": sequence_len,
-            "n_steps": sequence_len,
-            "target_span": target_resolution * sequence_len,
-            "soft_boundaries": bool(config.get("soft_boundaries", False)),
-            "step_mask": dict(config["step_mask"]) if config.get("step_mask") is not None else None,
-            "embeddings": config.get("embeddings", "EEG"),
-            "n_slices": config.get("n_slices", 50),
-            "loss_function": config.get("loss_function"),
-            "loss_mode": config.get("loss_mode", "none"),
-            "class_weights": dict(config.get("class_weights", {})),
-            "class_counts": class_counts,
-            "task_weight": float(config.get("task_weight", 1.0)),
-            "configured_target_offset": pd.to_timedelta(config["target_offset"]) if config.get("target_offset") is not None else None,
-        }
-
-    common_target_span = max(config["target_span"] for config in normalized.values())
-    for config in normalized.values():
-        centered_offset = (common_target_span - config["target_span"]) / 2
-        config["target_offset"] = centered_offset if config["configured_target_offset"] is None else config["configured_target_offset"]
-        if config["target_offset"] < pd.Timedelta(0):
-            raise ValueError(f"Task '{config['task']}' target_offset must not be negative.")
-        del config["configured_target_offset"]
-    return normalized
-
-
 def build_multitask_target(targets: pd.DataFrame, task_config: dict[str, dict], raise_error: bool = True, allow_partial: bool = False):
     """Build padded probability targets and per-step masks for all tasks."""
     if targets is None:
         return None
-    task_specs = list(task_config.values())
-    max_task_steps = max(config["n_steps"] for config in task_specs)
-    max_task_classes = max(len(config["labels"]) for config in task_specs)
+    task_specs = list(task_config.items())
+    max_task_steps = max(config["sequence_len"] for task, config in task_specs)
+    max_task_classes = max(len(config["classes"]) for task, config in task_specs)
     output = torch.zeros((len(task_config), max_task_steps, max_task_classes), dtype=torch.float32)
     output_mask = torch.zeros((len(task_config), max_task_steps), dtype=torch.bool)
 
@@ -539,28 +396,30 @@ def build_multitask_target(targets: pd.DataFrame, task_config: dict[str, dict], 
     if frequency is None:
         raise ValueError("Multitask targets require a regular time index.")
     frequency = pd.to_timedelta(frequency)
-    required_span = max(config["target_offset"] + config["target_span"] for config in task_specs)
+    required_span = max(pd.to_timedelta(config["offset"]) + (pd.to_timedelta(config["step"]) * config["sequence_len"]) for task, config in task_specs)
     required_samples = int(round(required_span / frequency))
     if len(targets) < required_samples:
         raise ValueError(f"Expected at least {required_samples} annotation samples for targets ending at {required_span}, got {len(targets)}.")
 
-    for task_index, config in enumerate(task_specs):
+    for task_index, (task, config) in enumerate(task_specs):
         task_targets = multitask_target_slice(targets, config, frequency=frequency)
-        target_values = task_targets.drop(columns=[config["default"]], errors="ignore") if config["default"] is not None else task_targets
+        target_values = task_targets.drop(columns=[config.get("default", None)], errors="ignore") if config.get("default", None) is not None else task_targets
         try:
-            values = build_multiclass_sequence(target_values, target_classes=config["labels"], percentage=config["percentage"], sequence_len=config["n_steps"], soft_boundaries=config["soft_boundaries"])
+            if not passes_filters(task_targets, config.get("filters")):
+                raise ValueError("target does not satisfy output filters")
+            values = build_multiclass_sequence(target_values, target_classes=config["classes"], percentage=config.get("percentage", 0.5), sequence_len=config["sequence_len"], soft_boundaries=config.get("soft_boundaries", False))
             if values is None:
                 raise ValueError("target sequence is ambiguous")
-            mask = build_sequence_mask(task_targets, sequence_len=config["n_steps"], step_mask=config["step_mask"]) if config["step_mask"] is not None else torch.ones(config["n_steps"], dtype=torch.bool)
+            mask = build_sequence_mask(task_targets, sequence_len=config["sequence_len"], step_mask=config.get("step_mask", None)) if config.get("step_mask", None) is not None else torch.ones(config["sequence_len"], dtype=torch.bool)
         except ValueError as error:
             if raise_error:
-                raise ValueError(f"Could not build target for task '{config['task']}': {error}.") from error
+                raise ValueError(f"Could not build target for task '{task}': {error}.") from error
             if allow_partial:
                 continue
             return None
 
-        output[task_index, :config["n_steps"], :len(config["labels"])] = values
-        output_mask[task_index, :config["n_steps"]] = mask
+        output[task_index, :config["sequence_len"], :len(config["classes"])] = values
+        output_mask[task_index, :config["sequence_len"]] = mask
 
     return output, output_mask
 
@@ -572,10 +431,10 @@ def multitask_target_slice(targets: pd.DataFrame, task_config: dict, frequency=N
         if frequency is None:
             raise ValueError("Multitask targets require a regular time index.")
         frequency = pd.to_timedelta(frequency)
-    task_sample_ratio = task_config["target_span"] / frequency
-    offset_sample_ratio = task_config["target_offset"] / frequency
+    task_sample_ratio = (pd.to_timedelta(task_config["step"]) * task_config["sequence_len"]) / frequency
+    offset_sample_ratio = pd.to_timedelta(task_config["offset"]) / frequency
     if not float(task_sample_ratio).is_integer() or not float(offset_sample_ratio).is_integer():
-        raise ValueError(f"Task '{task_config['task']}' target span and offset must contain whole annotation samples.")
+        raise ValueError("Output span and offset must contain whole annotation samples.")
     task_samples = int(task_sample_ratio)
     start = int(offset_sample_ratio)
     return targets.iloc[start:start + task_samples]
@@ -585,10 +444,6 @@ def prepare_multitask_target(target, target_extra=None, patient=None, time=None,
     """Prepare one dataset target payload for multitask training."""
     if task_config is None:
         raise ValueError("task_config must not be None.")
-    if any("target_span" not in config for config in task_config.values()):
-        normalized = normalize_multitask_config(task_config)
-        task_config.clear()
-        task_config.update(normalized)
 
     build_arguments = {"raise_error": False}
     if allow_partial:
@@ -600,25 +455,25 @@ def prepare_multitask_target(target, target_extra=None, patient=None, time=None,
     item = {"target": target_values, "target_mask": target_mask}
 
     if annotation_labels is not None:
-        task_specs = list(task_config.values())
-        annotations = torch.zeros((len(task_specs), max(config["n_steps"] for config in task_specs), len(annotation_labels)), dtype=torch.float32)
-        for task_index, config in enumerate(task_specs):
-            annotations[task_index, :config["n_steps"]] = annotation_coverage(multitask_target_slice(target, config), config["n_steps"], annotation_labels)
+        task_specs = list(task_config.items())
+        annotations = torch.zeros((len(task_specs), max(config["sequence_len"] for task, config in task_specs), len(annotation_labels)), dtype=torch.float32)
+        for task_index, (task, config) in enumerate(task_specs):
+            annotations[task_index, :config["sequence_len"]] = annotation_coverage(multitask_target_slice(target, config), config["sequence_len"], annotation_labels)
         item["annotation"] = annotations
 
     if class_cnts:
         keep_probability = 1.0
-        for task_index, config in enumerate(task_config.values()):
-            task_counts = class_cnts.get(config["task"])
+        for task_index, (task, config) in enumerate(task_config.items()):
+            task_counts = class_cnts.get(task)
             if task_counts is None:
                 continue
-            total = sum(float(task_counts.get(label, 0.0)) for label in config["labels"])
+            total = sum(float(task_counts.get(label, 0.0)) for label in config["classes"])
             if total <= 0:
                 continue
-            task_probabilities = {label_index: max(float(task_counts.get(label, 0.0)) / total, 1e-12) for label_index, label in enumerate(config["labels"])}
+            task_probabilities = {label_index: max(float(task_counts.get(label, 0.0)) / total, 1e-12) for label_index, label in enumerate(config["classes"])}
             minimum_probability = min(task_probabilities.values())
-            config_mask = target_mask[task_index, :config["n_steps"]]
-            target_indices = target_values[task_index, :config["n_steps"], :len(config["labels"])].argmax(dim=-1)
+            config_mask = target_mask[task_index, :config["sequence_len"]]
+            target_indices = target_values[task_index, :config["sequence_len"], :len(config["classes"])].argmax(dim=-1)
             for label_index in target_indices[config_mask].tolist():
                 keep_probability = min(keep_probability, minimum_probability / task_probabilities[int(label_index)])
         if random.random() > keep_probability:
@@ -629,3 +484,20 @@ def prepare_multitask_target(target, target_extra=None, patient=None, time=None,
         if extra is not None:
             item["target_extra"], item["target_extra_mask"] = extra
     return item
+
+
+def prepare_target(target, target_extra=None, patient=None, time=None, *, output_contract, annotation_labels=None, class_cnts=None, allow_invalid=False):
+    """Build labels using the same output contract used to interpret predictions.
+
+    Geometry and annotation policy are read without mutation. allow_invalid is
+    used by evaluation to retain uncovered/ambiguous steps with a validity mask.
+    """
+    if output_contract["type"] == "multitask":
+        return prepare_multitask_target(target, target_extra, patient, time, task_config=output_contract["tasks"], annotation_labels=annotation_labels, class_cnts=class_cnts, allow_partial=allow_invalid)
+    spec = output_contract
+    return prepare_single_target(target, target_extra, patient, time,
+        target_classes=spec["classes"], sequence_len=spec["sequence_len"],
+        target_resolution=pd.to_timedelta(spec["step"]) * spec["sequence_len"], target_offset=spec["offset"],
+        annotation_labels=annotation_labels or [], percentage=spec.get("percentage", 0.5),
+        soft_boundaries=spec.get("soft_boundaries", False), step_mask=spec.get("step_mask"),
+        filters=spec.get("filters"), default=spec.get("default"), allow_invalid=allow_invalid)

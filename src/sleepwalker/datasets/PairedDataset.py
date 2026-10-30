@@ -107,30 +107,10 @@ class PairedDataset(Dataset):
         base = self.base.clone() if isinstance(self.base, UnlabelledDataset) else copy.deepcopy(self.base)
         return PairedDataset(datasets, base=base, input_offsets=self.input_offsets)
 
-    def with_labels(self, labelled_dataset):
-        channels = labelled_dataset.channels
-        datasets = {}
-        for name, dataset in self.datasets.items():
-            source = dataset if isinstance(dataset, UnlabelledDataset) else UnlabelledDataset.from_dataset(dataset)
-            if channels:
-                expected = [channel.logical_name for channel in source.channels]
-                actual = [channel.logical_name for channel in channels]
-                if actual != expected:
-                    raise ValueError(f"Evaluation channels for expert '{name}' must be {expected}, got {actual}.")
-                datasets[name] = source.clone(channels=copy.deepcopy(channels))
-            else:
-                datasets[name] = source.clone()
-        return PairedDataset(datasets, base=labelled_dataset, input_offsets=self.input_offsets)
-
     def to_unlabelled(self):
         datasets = {name: dataset.clone() if isinstance(dataset, UnlabelledDataset) else UnlabelledDataset.from_dataset(dataset) for name, dataset in self.datasets.items()}
         base = self.base.clone() if isinstance(self.base, UnlabelledDataset) else UnlabelledDataset.from_dataset(self.base)
         return PairedDataset(datasets, base=base, input_offsets=self.input_offsets)
-
-    def set_input_offsets(self, input_offsets):
-        normalized = {name: [int(offset) for offset in offsets] for name, offsets in input_offsets.items()}
-        if normalized != self.input_offsets:
-            raise ValueError("Input offsets are fixed by the expert prediction contracts.")
 
     def initialize(self, patients, num_workers=4, *, strict=False):
         self.all_patients = list(patients)

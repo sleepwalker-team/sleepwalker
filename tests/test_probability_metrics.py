@@ -46,7 +46,7 @@ def test_invalid_probability_inputs_fail(targets, scores, classes):
 
 def test_pooled_curves_differ_from_patient_means(monkeypatch):
     classes = ["negative", "positive"]
-    package = SimpleNamespace(name="synthetic", task="event", classification_contract={"type": "single-head-multiclass", "classes": classes})
+    package = SimpleNamespace(name="synthetic", task="event", output_contract={"type": "single-head-multiclass", "classes": classes})
     dataset = SimpleNamespace(edf_files=[SimpleNamespace(path=patient) for patient in ["a.edf", "b.edf"]], get_n_patients=lambda: 2)
     monkeypatch.setattr(evaluation, "read_edf_meta", lambda path: {"signals": ["signal"]})
     frames = []

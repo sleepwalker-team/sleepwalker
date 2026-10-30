@@ -147,20 +147,24 @@ class BaseTrainer(ABC):
         if self.completed_epochs < 0 or self.completed_epochs > self.epochs:
             raise RuntimeError(f"Trainer completed_epochs={self.completed_epochs} is invalid for epochs={self.epochs}.")
 
-    def save_checkpoint(self, path: str | os.PathLike, model: torch.nn.Module) -> Path:
-        """Serialize this trainer and its complete training state."""
+    def save_checkpoint(self, path: str | os.PathLike, model: torch.nn.Module, *, metadata=None) -> Path:
+        """Serialize training state and caller-owned metadata in one payload.
+
+        Metadata is passed by the runner; it is not retained as trainer state.
+        """
         self.validate_training_state(model)
         if self.optimizer is None:
             raise RuntimeError("Cannot save a checkpoint before training has been initialized.")
         self.rng_state = capture_rng_state()
         checkpoint_path = Path(path)
-        torch.save({"trainer": self, "model": model}, checkpoint_path, pickle_module=CloudpickleAdapter)
+        torch.save({"trainer": self, "model": model, "metadata": metadata or {}}, checkpoint_path, pickle_module=CloudpickleAdapter)
         return checkpoint_path
 
     @classmethod
     def load_checkpoint(cls, path: str | os.PathLike, map_location=None):
-        """Load and validate a serialized trainer and model."""
-        trainer, model = load_checkpoint(path, map_location)
+        """Return the validated trainer/model pair. disk.load_checkpoint also exposes metadata."""
+        checkpoint = load_checkpoint(path, map_location)
+        trainer, model = checkpoint["trainer"], checkpoint["model"]
         if not isinstance(trainer, cls):
             raise TypeError(f"Expected a {cls.__name__} checkpoint, got {type(trainer).__name__}.")
         return trainer, model
@@ -244,7 +248,7 @@ class BaseTrainer(ABC):
         finally:
             logger.uncontext()
 
-    def fit(self, model, train_loader, val_loader=None):
+    def fit(self, model, train_loader, val_loader=None, *, checkpoint_metadata=None):
         """Initialize or continue this trainer's model and optimization state."""
         if len(train_loader) < 1:
             raise ValueError("Cannot train with an empty training loader.")
@@ -330,7 +334,7 @@ class BaseTrainer(ABC):
             if self.save_every > 0 and epoch_number % self.save_every == 0:
                 logger.info(f"Logging training checkpoint after {epoch_number} epochs.")
                 with tempfile.TemporaryDirectory(prefix="sleepwalker_training_checkpoint_") as temporary_directory:
-                    checkpoint_path = self.save_checkpoint(Path(temporary_directory) / "checkpoint.pt", model)
+                    checkpoint_path = self.save_checkpoint(Path(temporary_directory) / "checkpoint.pt", model, metadata=checkpoint_metadata)
                     logger.artifact(path=checkpoint_path, dest=str(epoch_number))
 
             if stopped_early:

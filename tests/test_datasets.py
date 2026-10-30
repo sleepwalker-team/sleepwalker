@@ -34,7 +34,7 @@ from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.datasets.NumpyDataset import NumpyDataset
 from sleepwalker.datasets.utils import export_batch_collate, export_dataloader_to_numpy_dir, get_edf_files_in_repo
 from sleepwalker.trainer.MulticlassTrainer import MulticlassTrainer
-from sleepwalker.trainer.utils.targets import normalize_multitask_config, prepare_multitask_target, slice_target_interval
+from sleepwalker.trainer.utils.targets import prepare_multitask_target, slice_target_interval
 from sleepwalker.training.execution import RepeatedViewModel
 from sleepwalker.training.loader import build_loader
 from dotenv import load_dotenv
@@ -134,15 +134,7 @@ def create_dummy_file() -> EDFFile:
 
 
 def test_get_item_rejects_before_loading_signal():
-    task_config = normalize_multitask_config({
-        "task": {
-            "labels": ["n1", "wake"],
-            "default": None,
-            "percentage": 0.5,
-            "target_resolution": pd.Timedelta(seconds=30),
-            "sequence_len": 1,
-        }
-    })
+    task_config = {'task': {'classes': ['n1', 'wake'], 'default': None, 'percentage': 0.5, 'step': pd.Timedelta(seconds=30), 'sequence_len': 1, 'offset': '0s'}}
     dataset = DummyDataset(
         channels=[ChannelConfig("EEG", ["EEG"])],
         sample_frequency=1,
@@ -172,15 +164,7 @@ def test_get_item_rejects_before_loading_signal():
 
 
 def test_get_item_loads_signal_after_label_precheck():
-    task_config = normalize_multitask_config({
-        "task": {
-            "labels": ["wake"],
-            "default": None,
-            "percentage": 0.5,
-            "target_resolution": pd.Timedelta(seconds=30),
-            "sequence_len": 1,
-        }
-    })
+    task_config = {'task': {'classes': ['wake'], 'default': None, 'percentage': 0.5, 'step': pd.Timedelta(seconds=30), 'sequence_len': 1, 'offset': '0s'}}
     dataset = DummyDataset(
         channels=[ChannelConfig("EEG", ["EEG"])],
         sample_frequency=1,
@@ -668,14 +652,7 @@ def test_grouped_multiclass_trainer_averages_repeats():
         ).unsqueeze(1),
     }
     loader = Loader([batch])
-    trainer = MulticlassTrainer(
-        epochs=1,
-        optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1),
-        classes=["wake", "rem"],
-        loss_function=torch.nn.functional.cross_entropy,
-        target_resolution="30s",
-        device="cpu",
-    )
+    trainer = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, device='cpu', output_contract={'type': 'single-head-multiclass', 'classes': ['wake', 'rem'], 'sequence_len': 1, 'step': str(pd.to_timedelta('30s') / 1), 'offset': '0s'})
     trainer.steps = {"train": 0, "val": 0, "test": 0}
     trainer.epoch_step = 0
 
@@ -692,14 +669,7 @@ def test_multiclass_training_allows_an_exhausted_loader():
         dataset = type("Dataset", (), {})()
 
     model = torch.nn.Linear(1, 1)
-    trainer = MulticlassTrainer(
-        epochs=1,
-        optimizer=lambda current_model: torch.optim.SGD(current_model.parameters(), lr=0.1),
-        classes=["wake", "rem"],
-        loss_function=torch.nn.functional.cross_entropy,
-        target_resolution="30s",
-        device="cpu",
-    )
+    trainer = MulticlassTrainer(epochs=1, optimizer=lambda current_model: torch.optim.SGD(current_model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, device='cpu', output_contract={'type': 'single-head-multiclass', 'classes': ['wake', 'rem'], 'sequence_len': 1, 'step': str(pd.to_timedelta('30s') / 1), 'offset': '0s'})
     trainer.steps = {"train": 0, "val": 0, "test": 0}
     trainer.epoch_step = 0
 
@@ -731,15 +701,7 @@ def test_multiclass_trainer_rejects_epoch_len_target_step_mismatch():
         sampler = torch.utils.data.SequentialSampler([0])
         dataset = type("Dataset", (), {})()
 
-    trainer = MulticlassTrainer(
-        epochs=1,
-        optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1),
-        classes=["no_arousal", "arousal"],
-        loss_function=torch.nn.functional.cross_entropy,
-        target_resolution="60s",
-        device="cpu",
-        sequence_len=40,
-    )
+    trainer = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, device='cpu', output_contract={'type': 'single-head-multiclass', 'classes': ['no_arousal', 'arousal'], 'sequence_len': 40, 'step': str(pd.to_timedelta('60s') / 40), 'offset': '0s'})
 
     with pytest.raises(ValueError, match="epoch_len"):
         trainer.run_epoch(Loader(), None, EpochModel(), prefix="TEST")
@@ -760,15 +722,7 @@ def test_multiclass_trainer_excludes_masked_sequence_steps():
         "target": torch.tensor([[[1.0, 0.0], [0.0, 1.0]]]),
         "target_mask": torch.tensor([[True, False]]),
     }
-    trainer = MulticlassTrainer(
-        epochs=1,
-        optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1),
-        classes=["event", "no event"],
-        loss_function=torch.nn.functional.cross_entropy,
-        target_resolution="2s",
-        device="cpu",
-        sequence_len=2,
-    )
+    trainer = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, device='cpu', output_contract={'type': 'single-head-multiclass', 'classes': ['event', 'no event'], 'sequence_len': 2, 'step': str(pd.to_timedelta('2s') / 2), 'offset': '0s'})
     trainer.steps = {"train": 0, "val": 0, "test": 0}
     trainer.epoch_step = 0
 
@@ -813,14 +767,7 @@ def test_repeat_loader_and_model_wrapper_feed_regular_trainer():
         collate_fn=lambda x: batch_collate(x, ignore_list=["time", "patient"]),
         n_views=2,
     )
-    trainer = MulticlassTrainer(
-        epochs=1,
-        optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1),
-        classes=["wake", "rem"],
-        loss_function=torch.nn.functional.cross_entropy,
-        target_resolution="30s",
-        device="cpu",
-    )
+    trainer = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, device='cpu', output_contract={'type': 'single-head-multiclass', 'classes': ['wake', 'rem'], 'sequence_len': 1, 'step': str(pd.to_timedelta('30s') / 1), 'offset': '0s'})
     trainer.steps = {"train": 0, "val": 0, "test": 0}
     trainer.epoch_step = 0
 
@@ -832,26 +779,8 @@ def test_repeat_loader_and_model_wrapper_feed_regular_trainer():
 
 
 def test_multiclass_trainer_balance_gamma_changes_acceptance_strength(monkeypatch):
-    trainer_default = MulticlassTrainer(
-        epochs=1,
-        optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1),
-        classes=["majority", "minority"],
-        loss_function=torch.nn.functional.cross_entropy,
-        target_resolution="30s",
-        device="cpu",
-        balance_batches=True,
-        balance_gamma=1.0,
-    )
-    trainer_stronger = MulticlassTrainer(
-        epochs=1,
-        optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1),
-        classes=["majority", "minority"],
-        loss_function=torch.nn.functional.cross_entropy,
-        target_resolution="30s",
-        device="cpu",
-        balance_batches=True,
-        balance_gamma=2.0,
-    )
+    trainer_default = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, device='cpu', balance_batches=True, balance_gamma=1.0, output_contract={'type': 'single-head-multiclass', 'classes': ['majority', 'minority'], 'sequence_len': 1, 'step': str(pd.to_timedelta('30s') / 1), 'offset': '0s'})
+    trainer_stronger = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, device='cpu', balance_batches=True, balance_gamma=2.0, output_contract={'type': 'single-head-multiclass', 'classes': ['majority', 'minority'], 'sequence_len': 1, 'step': str(pd.to_timedelta('30s') / 1), 'offset': '0s'})
 
     target = torch.tensor([1.0, 0.0])
     class_cnts = [9.0, 1.0]
@@ -862,16 +791,7 @@ def test_multiclass_trainer_balance_gamma_changes_acceptance_strength(monkeypatc
 
 
 def test_multiclass_trainer_uses_configured_class_counts_without_loading_data(monkeypatch):
-    trainer = MulticlassTrainer(
-        epochs=1,
-        optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1),
-        classes=["majority", "minority"],
-        loss_function=torch.nn.functional.cross_entropy,
-        target_resolution="30s",
-        loss_mode="inverse",
-        class_counts={"majority": 9.0, "minority": 1.0},
-        device="cpu",
-    )
+    trainer = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, loss_mode='inverse', class_counts={'majority': 9.0, 'minority': 1.0}, device='cpu', output_contract={'type': 'single-head-multiclass', 'classes': ['majority', 'minority'], 'sequence_len': 1, 'step': str(pd.to_timedelta('30s') / 1), 'offset': '0s'})
     dataset = type("Dataset", (), {"get_classes": lambda self: ["majority", "minority"]})()
     loader = type("Loader", (), {"dataset": dataset})()
     monkeypatch.setattr("sleepwalker.trainer.MulticlassTrainer.estimate_class_cnts", lambda current_loader: pytest.fail("configured counts must skip online estimation"))

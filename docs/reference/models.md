@@ -121,37 +121,31 @@ These classes implement `BaseModel` and `EmbeddingModel`, with optional released
     options:
       show_root_heading: false
 
+### `SleepFMClassifier` {#sleepfm-classifier}
+
+A SleepFM-specific head that pools adjacent temporal tokens and uses the same classifier at each output position. It accepts a `SleepFM` encoder and belongs to that model module.
+
+::: sleepwalker.models.SleepFM.SleepFMClassifier
+    options:
+      show_root_heading: false
+
 ### `OSF` {#osf}
 
 ::: sleepwalker.models.OSF.OSF
     options:
       show_root_heading: false
 
-## Packaged backbone models
+## Encoder classifiers
 
-These wrap an existing [`PackagedModel`](api.md#packaged-model) encoder so a pretrained package can serve as the backbone of a new trainable head.
+These accept encoder modules directly. Load a saved encoder with `sleepwalker.deployment.load_embedding_model()` before constructing a classifier. `WindowClassifierModel` defaults to non-overlapping native windows; set `embedding_stride_samples` explicitly for overlap.
 
 | Model | Head placement | Use case |
 | --- | --- | --- |
-| [`PackagedEmbeddingModel`](#packaged-embedding-model) | none — the encoder *is* the model | Ship external/foundation encoders as packages. |
-| [`PackagedClassifierModel`](#packaged-classifier-model) | one head over concatenated per-window features | Frozen encoder + trained classifier over sliding native windows. |
-| [`PackagedSequenceClassifierModel`](#packaged-sequence-classifier-model) | position-wise head over encoder tokens | Per-step predictions aligned to encoder tokens. |
+| [`WindowClassifierModel`](#window-classifier-model) | one head over concatenated per-window features | Frozen encoder + trained classifier over sliding native windows. |
 
-### `PackagedEmbeddingModel` {#packaged-embedding-model}
+### `WindowClassifierModel` {#window-classifier-model}
 
-::: sleepwalker.models.PackagedEmbeddingModel.PackagedEmbeddingModel
-    options:
-      show_root_heading: false
-
-### `PackagedClassifierModel` {#packaged-classifier-model}
-
-::: sleepwalker.models.PackagedClassifierModel.PackagedClassifierModel
-    options:
-      show_root_heading: false
-
-### `PackagedSequenceClassifierModel` {#packaged-sequence-classifier-model}
-
-::: sleepwalker.models.PackagedSequenceClassifierModel.PackagedSequenceClassifierModel
+::: sleepwalker.models.WindowClassifierModel.WindowClassifierModel
     options:
       show_root_heading: false
 
@@ -165,11 +159,11 @@ These wrap an existing [`PackagedModel`](api.md#packaged-model) encoder so a pre
     options:
       show_root_heading: false
 
-`StackedClassifierModel` combines existing packaged task experts on an aligned timeline. It adds trainable correction heads over the other experts' class probabilities. `PairedDataset` loads the native input windows each expert needs.
+`ProbabilityCompositionModel` implements exchangeable probability composition (§3.2 of the paper): each task keeps its native logits and adds a correction from the other experts' aligned class probabilities. `sleepwalker.deployment.composition.compose_experts()` loads packages, plans the aligned timeline, and returns a `PackagedModel` containing the composition model and its `PairedDataset`. Models do not load packages or construct datasets. The training CLI accepts this factory as its model component and uses the returned input template for each labelled split.
 
-### `StackedClassifierModel` {#stacked-classifier-model}
+### `ProbabilityCompositionModel` {#probability-composition-model}
 
-::: sleepwalker.models.StackedClassifierModel.StackedClassifierModel
+::: sleepwalker.models.ProbabilityCompositionModel.ProbabilityCompositionModel
     options:
       show_root_heading: false
 

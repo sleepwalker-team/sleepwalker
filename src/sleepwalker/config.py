@@ -12,7 +12,7 @@ import yaml
 from sleepwalker.datasets.Basedataset import ChannelConfig
 
 
-CONTEXT_FIELDS = {"classes", "input_channels", "n_channels", "ts_len", "sampling_frequency", "sequence_len"}
+CONTEXT_FIELDS = {"output_contract", "outputs", "dataset", "classes", "input_channels", "n_channels", "ts_len", "sampling_frequency", "sequence_len"}
 
 
 class ScientificNotationLoader(yaml.SafeLoader):
@@ -74,7 +74,7 @@ def build_component(spec: Mapping[str, Any], context: Mapping[str, Any] | None =
     return symbol(**arguments)
 
 
-def build_callback(spec: str | Mapping[str, Any] | None) -> Any:
+def build_callback(spec: str | Mapping[str, Any] | None, context: Mapping[str, Any] | None = None) -> Any:
     """Bind a configured callback without calling it."""
     if spec is None or callable(spec):
         return spec
@@ -82,6 +82,9 @@ def build_callback(spec: str | Mapping[str, Any] | None) -> Any:
         return import_name(spec)
     symbol = import_name(str(spec["name"]))
     arguments = {key: build_value(value) for key, value in spec.items() if key != "name"}
+    for key, value in (context or {}).items():
+        if key in inspect.signature(symbol).parameters and key not in arguments:
+            arguments[key] = value
     return partial(symbol, **arguments) if arguments else symbol
 
 

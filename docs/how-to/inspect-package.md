@@ -14,7 +14,7 @@ print(manifest["model_class"])
 print(manifest["dataset_class"])
 print(manifest["input_channels"])
 print(manifest["capabilities"])
-print(manifest["classification"])
+print(manifest["output_contract"])
 print(manifest["git_commit"])
 ```
 
@@ -25,10 +25,10 @@ The checksum detects changes to `model.pt`; it does not prove who created the pa
 Load a trusted package and inspect its dataset:
 
 ```python
-from sleepwalker.deployment import load_packaged_model
+from sleepwalker.deployment import PackagedModel
 
 
-package = load_packaged_model("artifacts/model", map_location="cpu")
+package = PackagedModel.load("artifacts/model", map_location="cpu")
 dataset = package.dataset
 
 print("channels:", dataset.get_input_channels())
@@ -54,17 +54,17 @@ shape, metadata = package.model.input_spec()
 print(shape)
 print(metadata)
 print(package.capabilities)
-print(package.classification_contract)
+print(package.output_contract)
 ```
 
 Most models receive a tensor with layout `[batch, time, channel]`. The leading `1` shown by `input_spec()` is an example batch size, not a limit. Models that receive named inputs return a mapping of names to shapes.
 
-For a single-head classifier, `classification_contract` records:
+For a single-head classifier, `output_contract` records:
 
 - `classes`: output labels in logit order;
 - `sequence_len`: predictions produced for each input window;
-- `target_resolution`: duration represented by each prediction;
-- `target_offset`: first prediction time relative to the window start.
+- `step`: duration represented by each prediction;
+- `offset`: first prediction time relative to the window start.
 
 Do not infer class names or timestamps from tensor dimensions.
 

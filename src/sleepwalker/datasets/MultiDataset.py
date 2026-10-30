@@ -111,10 +111,6 @@ class MultiDataset(Dataset):
             dataset.set_n_views(n_views)
         self.n_views = int(n_views)
 
-    def set_input_offsets(self, input_offsets) -> None:
-        for dataset in self.datasets:
-            dataset.set_input_offsets(input_offsets)
-
     def get_patient_ranges(self) -> list[tuple[int, int]]:
         """Return component patient ranges shifted into the combined index."""
         ranges = []

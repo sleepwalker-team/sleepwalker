@@ -18,7 +18,7 @@ from typing import Any
 import torch
 from torch import nn
 
-from sleepwalker.models.BaseModel import BaseModel, EmbeddingModel
+from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 from sleepwalker.models.utils import resolve_checkpoint
 
 
@@ -149,13 +149,24 @@ class SleepFM(BaseModel, EmbeddingModel):
             self.backbone.load_state_dict({key.removeprefix("module."): value for key, value in payload["state_dict"].items()}, strict=True)
             self.eval()
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode_tokens(self, x: torch.Tensor) -> torch.Tensor:
         """Return contextual modality embeddings for prepared BTC signals."""
         if x.ndim != 3 or tuple(x.shape[1:]) != (self.ts_len, self.n_channels):
             raise ValueError(f"Expected input shaped [B, {self.ts_len}, {self.n_channels}], got {tuple(x.shape)}.")
         if not x.is_floating_point():
             raise TypeError("SleepFM requires floating point signals.")
-        return torch.cat([self.backbone(x[:, :, indices].transpose(1, 2).contiguous()).flatten(start_dim=1) for indices in self.modality_channel_indices], dim=1)
+        return torch.stack([self.backbone(x[:, :, indices].transpose(1, 2).contiguous()) for indices in self.modality_channel_indices], dim=1)
+
+    def encode(self, x: torch.Tensor) -> torch.Tensor:
+        return self.encode_tokens(x).flatten(start_dim=1)
+
+    def temporal_shape(self) -> tuple[int, int]:
+        return self.ts_len // 640, 4 * 128
+
+    def temporal_features(self, x: torch.Tensor) -> torch.Tensor:
+        """Apply preprocessing and return [batch, time, modality * feature]."""
+        tokens = self.encode_tokens(self.apply_preprocessors(x))
+        return tokens.permute(0, 2, 1, 3).flatten(start_dim=2)
 
     def compute(self, x: torch.Tensor) -> torch.Tensor:
         """Return embeddings without a classification head."""
@@ -168,3 +179,67 @@ class SleepFM(BaseModel, EmbeddingModel):
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
         """Return BTC shape, channel order, and sample frequency."""
         return (1, self.ts_len, self.n_channels), {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels, "input_channels": list(self.input_channels), "sampling_frequency": self.sampling_frequency}
+
+
+class SleepFMClassifier(BaseModel, EmbeddingModel, ClassifierModel):
+    """Pool SleepFM tokens and apply a shared classification head at each time step."""
+
+    def __init__(self, *, encoder: SleepFM, classes: list[str], sequence_len: int, freeze_encoder: bool = True, head: str = "linear", hidden_dim: int = 256, dropout: float = 0.0):
+        super().__init__()
+        if not isinstance(encoder, SleepFM):
+            raise TypeError("encoder must be a SleepFM model.")
+        self.encoder = encoder
+        self.classes = list(classes)
+        self.sequence_len = int(sequence_len)
+        self.freeze_encoder = bool(freeze_encoder)
+        self.token_count, self.step_feature_dim = encoder.temporal_shape()
+        if min(self.sequence_len, self.token_count, self.step_feature_dim) < 1 or len(self.classes) < 2:
+            raise ValueError("Temporal dimensions must be positive and at least two classes are required.")
+        if self.token_count % self.sequence_len:
+            raise ValueError("Encoder token count must be divisible by sequence_len.")
+        self.tokens_per_step = self.token_count // self.sequence_len
+        self.stacked_feature_dim = self.sequence_len * self.step_feature_dim
+        if head == "linear":
+            self.head = torch.nn.Linear(self.step_feature_dim, len(self.classes))
+        elif head == "mlp":
+            self.head = torch.nn.Sequential(
+                torch.nn.Linear(self.step_feature_dim, int(hidden_dim)),
+                torch.nn.ReLU(),
+                torch.nn.Dropout(float(dropout)),
+                torch.nn.Linear(int(hidden_dim), len(self.classes)),
+            )
+        else:
+            raise ValueError("head must be 'linear' or 'mlp'.")
+
+        if self.freeze_encoder:
+            self.encoder.requires_grad_(False)
+            self.encoder.eval()
+
+    def train(self, mode: bool = True):
+        super().train(mode)
+        if self.freeze_encoder:
+            self.encoder.eval()
+        return self
+
+    def encode_steps(self, x: torch.Tensor) -> torch.Tensor:
+        if self.freeze_encoder:
+            with torch.no_grad():
+                embeddings = self.encoder.temporal_features(x)
+        else:
+            embeddings = self.encoder.temporal_features(x)
+        expected = (x.shape[0], self.token_count, self.step_feature_dim)
+        if tuple(embeddings.shape) != expected:
+            raise ValueError(f"Encoder returned temporal features shaped {tuple(embeddings.shape)}, expected {expected}.")
+        return embeddings.reshape(x.shape[0], self.sequence_len, self.tokens_per_step, self.step_feature_dim).mean(dim=2)
+
+    def encode(self, x: torch.Tensor) -> torch.Tensor:
+        return self.encode_steps(x).reshape(x.shape[0], self.stacked_feature_dim)
+
+    def feature_dim(self) -> int:
+        return self.stacked_feature_dim
+
+    def compute(self, x: torch.Tensor) -> torch.Tensor:
+        return self.head(self.encode_steps(x))
+
+    def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
+        return self.encoder.input_spec()

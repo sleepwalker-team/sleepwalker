@@ -43,7 +43,7 @@ class BaseModel(nn.Module):
         if up < 0 or up > len(self.preprocessors):
             raise ValueError(f"up must be between 0 and {len(self.preprocessors)}, got {up}.")
         for step in self.preprocessors[:up]:
-            x = step.transform(x) if hasattr(step, "transform") else step(x)
+            x = step(x)
         return x
 
     def forward(self, x: torch.Tensor):

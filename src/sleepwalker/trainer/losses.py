@@ -90,7 +90,7 @@ def build_multilabel_task_masks(
     Args:
         y: Probability targets shaped `[B, n_tasks, max_steps, max_classes]`.
         target_mask: Valid target steps shaped `[B, n_tasks, max_steps]`.
-        task_config: Normalized task configuration.
+        task_config: The output contract's ordered tasks mapping.
         condition_task: Optional task whose labels gate the conditioned tasks.
         condition_labels: Labels within `condition_task` that activate the
             conditioned tasks.
@@ -109,10 +109,10 @@ def build_multilabel_task_masks(
     if tuple(target_mask.shape) != tuple(y.shape[:-1]):
         raise ValueError(f"Expected target_mask shaped {tuple(y.shape[:-1])}, got {tuple(target_mask.shape)}.")
 
-    task_specs = list(task_config.values())
+    task_specs = list(task_config.items())
     task_masks = {
-        cfg["task"]: target_mask[:, task_idx, :cfg["n_steps"]].clone()
-        for task_idx, cfg in enumerate(task_specs)
+        task: target_mask[:, task_idx, :cfg["sequence_len"]].clone()
+        for task_idx, (task, cfg) in enumerate(task_specs)
     }
     if condition_task is None:
         return task_masks
@@ -121,23 +121,23 @@ def build_multilabel_task_masks(
         raise ValueError("condition_labels must not be empty when condition_task is set.")
 
     condition_idx = None
-    for idx, cfg in enumerate(task_specs):
-        if cfg["task"] == condition_task:
+    for idx, (task, cfg) in enumerate(task_specs):
+        if task == condition_task:
             condition_idx = idx
             condition_cfg = cfg
             break
     if condition_idx is None:
         raise ValueError(f"Unknown condition_task '{condition_task}'.")
 
-    unknown_labels = [label for label in condition_labels if label not in condition_cfg["labels"]]
+    unknown_labels = [label for label in condition_labels if label not in condition_cfg["classes"]]
     if len(unknown_labels) > 0:
         raise ValueError(
             f"condition_labels contains labels not present in task '{condition_task}': {unknown_labels}"
         )
 
-    y_condition = y[:, condition_idx, :condition_cfg["n_steps"], :len(condition_cfg["labels"])].argmax(dim=-1)
+    y_condition = y[:, condition_idx, :condition_cfg["sequence_len"], :len(condition_cfg["classes"])].argmax(dim=-1)
     condition_mask = torch.zeros_like(y_condition, dtype=torch.bool)
-    for idx in [condition_cfg["labels"].index(label) for label in condition_labels]:
+    for idx in [condition_cfg["classes"].index(label) for label in condition_labels]:
         condition_mask |= y_condition == idx
     condition_mask &= task_masks[condition_task]
     condition_mask = condition_mask.any(dim=1, keepdim=True)
@@ -164,7 +164,7 @@ def estimate_multilabel_class_cnts(
 
     Args:
         loader: Dataloader producing probability targets and step masks.
-        task_config: Normalized task configuration.
+        task_config: The output contract's ordered tasks mapping.
         condition_task: Optional task used to gate conditioned tasks.
         condition_labels: Activating labels for `condition_task`.
         conditioned_tasks: Tasks whose samples should be masked by the
@@ -178,8 +178,8 @@ def estimate_multilabel_class_cnts(
         masks while counting conditioned tasks.
     """
     class_cnts = {
-        cfg["task"]: torch.zeros(len(cfg["labels"]), dtype=torch.float64)
-        for cfg in task_config.values()
+        task: torch.zeros(len(cfg["classes"]), dtype=torch.float64)
+        for task, cfg in task_config.items()
     }
     batch_size = loader.batch_size or 1
     logger.progress_start(len(loader) * batch_size, desc="Estimating class counts", leave=True)
@@ -198,16 +198,16 @@ def estimate_multilabel_class_cnts(
             condition_labels=condition_labels,
             conditioned_tasks=conditioned_tasks,
         )
-        for task_idx, cfg in enumerate(task_config.values()):
-            y_task = y[:, task_idx, :cfg["n_steps"], :len(cfg["labels"])]
-            y_selected = y_task[task_masks[cfg["task"]]]
+        for task_idx, (task, cfg) in enumerate(task_config.items()):
+            y_task = y[:, task_idx, :cfg["sequence_len"], :len(cfg["classes"])]
+            y_selected = y_task[task_masks[task]]
             if y_selected.numel() == 0:
                 continue
-            class_cnts[cfg["task"]] += y_selected.sum(dim=0).to(dtype=torch.float64)
+            class_cnts[task] += y_selected.sum(dim=0).to(dtype=torch.float64)
         logger.progress_advance(y.shape[0])
     logger.progress_close()
 
     return {
-        task: {label: float(class_cnts[task][idx].item()) for idx, label in enumerate(task_config[task]["labels"])}
+        task: {label: float(class_cnts[task][idx].item()) for idx, label in enumerate(task_config[task]["classes"])}
         for task in task_config
     }

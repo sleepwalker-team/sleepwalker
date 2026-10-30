@@ -88,7 +88,7 @@ Pass it as the dataset's `prepare_events` argument. Each annotator is transforme
 
 Optional metadata is available to `prepare_events` before core projection. DRIVEN uses `desaturation_drop_pp` to associate hypopneas with at least a 3 percentage-point desaturation or a nearby arousal. Its latest-pending matching rule, unknown-evidence handling, and mapping are together in `models.DRIVEN`; this is a DRIVEN protocol choice, not an implicit reader behavior. See the [DRIVEN source and recipe](https://github.com/sleepwalker-team/models/tree/main/literature/osa/driven).
 
-DRIVEN's `models.DRIVEN.prepare_target` callback checks sleep coverage and unknown hypopneas over the first 30 seconds, before delegating to the generic multitask builder. The final 25 seconds supplies future SpO2 context. These method-specific eligibility rules are not fields in the generic multitask configuration.
+DRIVEN recipes declare sleep coverage and unknown-hypopnea eligibility in each output's `filters`. The generic contract target callback checks these rules over the supervised 30-second interval; the remaining 25 seconds supplies future SpO2 context. The filters travel with the output contract into evaluation.
 
 A reader's support for `desaturation` does not guarantee amplitude measurements. A recipe must distinguish a missing measurement column from an unavailable individual value. DRIVEN can error or reject a recording when the column is absent; missing values within a present column can leave hypopneas unknown and masked. Never infer a drop from source-label text in the task callback or substitute zero.
 

@@ -7,13 +7,13 @@ import pandas as pd
 import torch
 
 from sleepwalker.datasets import batch_collate
-from sleepwalker.deployment import load_packaged_model
+from sleepwalker.deployment import PackagedModel
 from sleepwalker.models.BaseModel import EmbeddingModel
 from sleepwalker.training.loader import build_loader
 
 
 def embed_patient(package_path, edf_path, device="cpu"):
-    package = load_packaged_model(package_path, map_location=device)
+    package = PackagedModel.load(package_path, map_location=device)
     if not isinstance(package.model, EmbeddingModel):
         raise TypeError(f"{package.model.__class__.__name__} is not an EmbeddingModel")
 

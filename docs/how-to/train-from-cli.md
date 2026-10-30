@@ -29,30 +29,37 @@ The equivalent YAML replaces every constructed object with a mapping whose `name
 
 ```yaml
 seed: 17
-
 data:
   name: sleepwalker.datasets.SleepEDFx.SleepEDFx
   channels:
-    - logical_name: eeg
-      physical_names: [EEG Fpz-Cz]
-      preprocessors:
-        - name: sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit
-          target: uV
-        - name: sleepwalker.datasets.normalizer.EEGFilterNormalizer.EEGFilterNormalizer
-          fs: 100
+  - logical_name: eeg
+    physical_names:
+    - EEG Fpz-Cz
+    preprocessors:
+    - name: sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit
+      target: uV
+    - name: sleepwalker.datasets.normalizer.EEGFilterNormalizer.EEGFilterNormalizer
+      fs: 100
   sample_frequency: 100
-  annotation_labels: [wake, n1, n2, n3, rem]
+  annotation_labels:
+  - wake
+  - n1
+  - n2
+  - n3
+  - rem
   prepare_events:
     name: sleepwalker.training.callbacks.map_events
-    mapping: {wake: wake, n1: n1, n2: n2, n3: n3, rem: rem}
+    mapping:
+      wake: wake
+      n1: n1
+      n2: n2
+      n3: n3
+      rem: rem
     remove_unmapped: true
   total_input: 30s
   stride: 30s
-  output_classes: &classes [wake, n1, n2, n3, rem]
   prepare_target:
-    name: sleepwalker.trainer.utils.targets.prepare_multiclass_target
-    target_resolution: 30s
-    target_classes: *classes
+    name: sleepwalker.trainer.utils.targets.prepare_target
   patient_filter:
     name: sleepwalker.training.files.filter_edf_files
   files:
@@ -63,13 +70,10 @@ data:
     test_fraction: 0.2
   label: sleep-edfx
   num_workers: 2
-
 model:
   name: sleepwalker.models.AttnSleep.AttnSleep
-
 trainer:
   name: sleepwalker.trainer.MulticlassTrainer.MulticlassTrainer
-  target_resolution: 30s
   epochs: 5
   optimizer:
     name: torch.optim.Adam
@@ -77,7 +81,6 @@ trainer:
   loss_function: torch.nn.functional.cross_entropy
   early_stopping: 3
   device: cpu
-
 run:
   experiment_name: sleep-edfx-attnsleep
   model_name: attnsleep
@@ -85,10 +88,22 @@ run:
   n_samples: 4096
   n_samples_test: 1024
   num_workers_dataloader: 2
-  test_repeats: [1]
+  test_repeats:
+  - 1
   use_mlflow: false
   log_path: results/tutorial
   expert_task: sleep
+output_contract:
+  type: single-head-multiclass
+  classes:
+  - wake
+  - n1
+  - n2
+  - n3
+  - rem
+  sequence_len: 1
+  step: 0 days 00:00:30
+  offset: 0s
 ```
 
 Three things the CLI does for you that the Python version did by hand:

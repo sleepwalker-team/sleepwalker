@@ -48,7 +48,7 @@ A `ConvertUnit` step returns `None` when the source unit is unknown or incompati
 
 ## Package payload hash mismatch
 
-`load_packaged_model()` checks `model.pt` against the SHA256 value in `manifest.json`. A mismatch means one of the two files changed or the copy is incomplete. Copy or export the complete package directory again; do not edit the checksum to suppress the error.
+`PackagedModel.load()` checks `model.pt` against the SHA256 value in `manifest.json`. A mismatch means one of the two files changed or the copy is incomplete. Copy or export the complete package directory again; do not edit the checksum to suppress the error.
 
 ## Unsupported package format or missing Python class
 
@@ -60,7 +60,7 @@ Check:
 
 ```python
 print(package.capabilities)
-print(package.classification_contract)
+print(package.output_contract)
 ```
 
 An embedding-only package cannot return class predictions. Use [Extract embeddings](extract-embeddings.md) instead.

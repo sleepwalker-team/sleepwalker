@@ -1,3 +1,4 @@
+import pandas as pd
 import json
 import logging
 from pathlib import Path
@@ -115,7 +116,7 @@ class TinyModel(torch.nn.Module):
 def make_run(path, *, enabled, fail=False):
     seed_everything(17)
     dataset = TinyDataset()
-    trainer = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.01), classes=dataset.get_classes(), loss_function=torch.nn.functional.cross_entropy, target_resolution="1s", device="cpu", warmup_device="cpu", save_every=0, eval_every=1, return_best=False)
+    trainer = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.01), loss_function=torch.nn.functional.cross_entropy, device='cpu', warmup_device='cpu', save_every=0, eval_every=1, return_best=False, output_contract={'type': 'single-head-multiclass', 'classes': dataset.get_classes(), 'sequence_len': 1, 'step': str(pd.to_timedelta('1s') / 1), 'offset': '0s'})
     return RunCfg(experiment_name="tiny", model_name="tiny", model=TinyModel(fail), trainer=trainer, train_datasets=[dataset], val_datasets=[dataset], test_datasets=[("test", dataset)], batch_size=2, n_samples=4, num_workers_dataloader=0, collate_fn=torch.utils.data.default_collate, log_path=str(path), export_package=False, telemetry={"resources": False} if enabled else None)
 
 
@@ -327,7 +328,7 @@ def test_evaluation_telemetry_covers_loading_failure_and_stops(tmp_path, monkeyp
 
     monkeypatch.setattr(telemetry, "TelemetrySink", make_sink)
     if module is evaluate_cli:
-        monkeypatch.setattr(module, "load_packaged_model", fail_load)
+        monkeypatch.setattr(module.PackagedModel, "load", fail_load)
         execute = lambda: module.execute("package", config)
     else:
         monkeypatch.setattr(module, "load_system_packages", fail_load)

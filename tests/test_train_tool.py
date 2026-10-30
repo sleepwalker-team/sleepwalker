@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+from types import SimpleNamespace
 from pathlib import Path
 
 import numpy as np
@@ -57,8 +58,8 @@ def test_tutorial_training_component_graphs_construct():
     for path in configs:
         config = train_tool.read_yaml(path)
         entries = config["data"] if isinstance(config["data"], list) else [config["data"]]
-        datasets = [train_tool.build_dataset(entry) for entry in entries]
-        context = dataset_context(datasets[0])
+        datasets = [train_tool.build_dataset(entry, config["output_contract"]) for entry in entries]
+        context = {**dataset_context(datasets[0]), "output_contract": config["output_contract"]}
         train_tool.build_component(config["model"], context)
         build_trainer(train_tool, config["trainer"], context)
 
@@ -236,7 +237,7 @@ def test_dataset_initialization_filters_each_precomputed_partition(monkeypatch):
 
     built = {}
 
-    def build_dataset(_entry):
+    def build_dataset(_entry, output_contract=None):
         dataset = DummyDataset()
         built.setdefault("datasets", []).append(dataset)
         return dataset
@@ -317,11 +318,11 @@ def test_dry_run_changes_training_not_just_validation(monkeypatch):
     config = train_tool.read_yaml(
         REPO_ROOT / "configs" / "examples" / "sleep_edfx_multiclass.yml"
     )
-    dataset = train_tool.build_dataset(config["data"])
+    dataset = train_tool.build_dataset(config["data"], config.get("output_contract"))
     monkeypatch.setattr(
         train_tool,
         "initialize_datasets",
-        lambda _config, dry_run, fold=None, model=None: ([dataset], [], []),
+        lambda _config, dry_run, fold=None, input_template=None: ([dataset], [], []),
     )
 
     run_config = train_tool.runcfg_from_dict(config, dry_run=True, fold="fold_2")
@@ -345,8 +346,8 @@ def test_final_channel_callback_does_not_inject_source_count_into_model(monkeypa
     entry["channels"] = [{**copy.deepcopy(prototype), "logical_name": f"source{index}"} for index in range(3)]
     entry["prepare_channels"] = lambda channels: {"eeg": channels["source0"]}
     entry["input_channels"] = ["eeg"]
-    dataset = train_tool.build_dataset(entry)
-    monkeypatch.setattr(train_tool, "initialize_datasets", lambda _config, dry_run, fold=None, model=None: ([dataset], [], []))
+    dataset = train_tool.build_dataset(entry, config.get("output_contract"))
+    monkeypatch.setattr(train_tool, "initialize_datasets", lambda _config, dry_run, fold=None, input_template=None: ([dataset], [], []))
 
     run_config = train_tool.runcfg_from_dict(config, dry_run=True)
 
@@ -357,15 +358,14 @@ def test_final_channel_callback_does_not_inject_source_count_into_model(monkeypa
 def test_runcfg_from_checkpoint_reuses_serialized_trainer_and_model(tmp_path, monkeypatch):
     train_tool = load_train_tool()
     config = train_tool.read_yaml(REPO_ROOT / "configs" / "examples" / "sleep_edfx_multiclass.yml")
-    dataset = train_tool.build_dataset(config["data"])
+    dataset = train_tool.build_dataset(config["data"], config.get("output_contract"))
     model = object()
-    trainer = object()
+    trainer = SimpleNamespace()
     checkpoint_path = tmp_path / "run" / "10" / "checkpoint.pt"
     checkpoint_path.parent.mkdir(parents=True)
-    (checkpoint_path.parent.parent / "hparams.yml").write_text(yaml.safe_dump(config), encoding="utf-8")
 
-    monkeypatch.setattr(train_tool, "load_checkpoint", lambda path: (trainer, model))
-    monkeypatch.setattr(train_tool, "initialize_datasets", lambda current_config, dry_run=False, fold=None: ([dataset], [], []))
+    monkeypatch.setattr(train_tool, "load_checkpoint", lambda path: {"trainer": trainer, "model": model, "metadata": {"config": config, "input_template": None}})
+    monkeypatch.setattr(train_tool, "initialize_datasets", lambda current_config, dry_run=False, fold=None, input_template=None: ([dataset], [], []))
     monkeypatch.setattr(train_tool, "build_component", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("resume must not build a model or trainer")))
 
     run_config = train_tool.runcfg_from_checkpoint(checkpoint_path)
@@ -379,9 +379,9 @@ def test_runcfg_from_checkpoint_requires_run_configuration(tmp_path, monkeypatch
     train_tool = load_train_tool()
     checkpoint_path = tmp_path / "run" / "10" / "checkpoint.pt"
     checkpoint_path.parent.mkdir(parents=True)
-    monkeypatch.setattr(train_tool, "load_checkpoint", lambda path: (object(), object()))
+    monkeypatch.setattr(train_tool, "load_checkpoint", lambda path: {"trainer": object(), "model": object(), "metadata": {}})
 
-    with pytest.raises(FileNotFoundError, match="hparams.yml"):
+    with pytest.raises(ValueError, match="checkpoint metadata"):
         train_tool.runcfg_from_checkpoint(checkpoint_path)
 
 

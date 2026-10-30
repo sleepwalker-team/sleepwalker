@@ -20,7 +20,7 @@ from functools import partial
 
 
 DATA = Path(__file__).parent / "data"
-SINGLE_CONTRACT = {"type": "single-head-multiclass", "classes": ["negative", "positive"], "sequence_len": 1, "target_resolution": "60s"}
+SINGLE_CONTRACT = {"type": "single-head-multiclass", "classes": ["negative", "positive"], "sequence_len": 1, "step": "60s", 'offset': '0s'}
 
 
 class MeanClassifier(BaseModel, ClassifierModel):
@@ -50,7 +50,7 @@ def make_package(dataset=None):
         task="unit-test",
         model=MeanClassifier(),
         dataset=make_dataset() if dataset is None else dataset,
-        classification_contract=SINGLE_CONTRACT,
+        output_contract=SINGLE_CONTRACT,
         config={"seed": 7, "comment": "Synthetic round-trip test."},
     )
 
@@ -117,32 +117,27 @@ def test_package_roundtrip_preserves_contract_manifest_and_weights(tmp_path):
     loaded = PackagedModel.load(path)
     manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
 
-    assert manifest["format_version"] == "sleepwalker-packaged-model-v1"
+    assert manifest["format_version"] == "sleepwalker-packaged-model-v2"
     assert manifest["input_channels"] == ["EEG"]
-    assert manifest["classification"] == SINGLE_CONTRACT
+    assert manifest["output_contract"] == SINGLE_CONTRACT
     assert manifest["capabilities"] == ["classification"]
     assert isinstance(loaded.dataset, UnlabelledDataset)
     assert torch.allclose(loaded.model.linear.weight, package.model.linear.weight)
 
 
-def test_loading_legacy_package_moves_target_resolution_out_of_the_dataset(tmp_path):
-    package = make_package()
-    package.dataset.target_resolution = pd.Timedelta("20s")
-    package.dataset._init_kwargs["target_resolution"] = "20s"
-    package.classification_contract = dict(package.classification_contract)
-    package.classification_contract.pop("target_resolution")
-
-    loaded = PackagedModel.load(package.save(tmp_path / "legacy-package"))
-
-    assert loaded.classification_contract["target_resolution"] == "0 days 00:00:20"
-    assert loaded.classification_contract["target_offset"] == "0 days 00:00:20"
-    assert not hasattr(loaded.dataset, "target_resolution")
-    assert "target_resolution" not in loaded.dataset.dataset_kwargs()
+def test_loading_old_package_format_fails_explicitly(tmp_path):
+    path = make_package().save(tmp_path / "legacy-package")
+    manifest_path = path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["format_version"] = "sleepwalker-packaged-model-v1"
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="Unsupported package format"):
+        PackagedModel.load(path)
 
 
 def test_packaging_discards_label_pipeline(tmp_path):
     labelled = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, total_input="60s", annotation_labels=['desaturation'], prepare_events=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
-    packaged = save_packaged_model(tmp_path / "package", name="tiny", task="unit-test", model=MeanClassifier(), classification_contract=SINGLE_CONTRACT, dataset=labelled)
+    packaged = save_packaged_model(tmp_path / "package", name="tiny", task="unit-test", model=MeanClassifier(), output_contract=SINGLE_CONTRACT, dataset=labelled)
 
     assert isinstance(packaged.dataset, UnlabelledDataset)
     assert packaged.dataset.load_annotations is False
@@ -150,13 +145,15 @@ def test_packaging_discards_label_pipeline(tmp_path):
     assert packaged.dataset.prepare_events_callback is None
 
 
-def test_packaging_uses_first_component_of_multidataset(tmp_path):
+def test_packaging_requires_explicit_component_of_multidataset(tmp_path):
     first = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, total_input="60s", annotation_labels=['desaturation'], prepare_events=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
     second = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, total_input="60s", annotation_labels=['desaturation'], prepare_events=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
     first.initialized = True
     second.initialized = True
 
-    packaged = save_packaged_model(tmp_path / "package", name="tiny", task="unit-test", model=MeanClassifier(), classification_contract=SINGLE_CONTRACT, dataset=MultiDataset([first, second]))
+    with pytest.raises(ValueError, match="representative deployment dataset"):
+        save_packaged_model(tmp_path / "package", name="tiny", task="unit-test", model=MeanClassifier(), output_contract=SINGLE_CONTRACT, dataset=MultiDataset([first, second]))
+    packaged = save_packaged_model(tmp_path / "package", name="tiny", task="unit-test", model=MeanClassifier(), output_contract=SINGLE_CONTRACT, dataset=first)
 
     assert isinstance(packaged.dataset, UnlabelledDataset)
     assert packaged.dataset.get_input_channels() == first.get_input_channels()
@@ -199,7 +196,7 @@ def test_dataset_prediction_reports_received_input_windows():
 
 
 def test_sequence_predictions_use_target_start_timestamps():
-    contract = {"type": "single-head-multiclass", "task": "event", "classes": ["negative", "positive"], "sequence_len": 2, "target_resolution": "20s", "target_offset": "30s"}
+    contract = {"type": "single-head-multiclass", "task": "event", "classes": ["negative", "positive"], "sequence_len": 2, "step": str(pd.to_timedelta("20s") / (2)), "offset": "30s"}
     start = pd.Timestamp("2024-01-01T00:00:20")
     frame = format_prediction_batch(contract, {"patient": ["patient"], "time": [start]}, torch.tensor([[[2.0, 0.0], [0.0, 2.0]]]))
     assert frame["time"].tolist() == [start + pd.Timedelta(seconds=30), start + pd.Timedelta(seconds=40)]
@@ -212,8 +209,8 @@ def test_multitask_predictions_include_centered_task_offset():
     contract = {
         "type": "multitask",
         "tasks": {
-            "sleep": {"classes": ["wake", "n2"], "n_steps": 1, "target_resolution": "30s", "target_offset": "5s"},
-            "arousal": {"classes": ["no_arousal", "arousal"], "n_steps": 40, "target_resolution": "1s", "target_offset": "0s"},
+            "sleep": {"classes": ["wake", "n2"], 'sequence_len': 1, 'step': "30s", 'offset': "5s"},
+            "arousal": {"classes": ["no_arousal", "arousal"], 'sequence_len': 40, 'step': "1s", 'offset': "0s"},
         },
     }
     start = pd.Timestamp("2024-01-01T00:00:20")

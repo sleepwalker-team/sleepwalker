@@ -38,7 +38,7 @@ Gradient trainers own the loss, optimizer, schedule, epochs, validation and chec
       members:
         - fit
         - test
-        - classification_contract
+        - output_contract
 
 ### `MultiLabelTrainer` {#multilabel-trainer}
 
@@ -48,7 +48,7 @@ Gradient trainers own the loss, optimizer, schedule, epochs, validation and chec
       members:
         - fit
         - test
-        - classification_contract
+        - output_contract
         - run_epoch
 
 ### `MaskedAutoencoderTrainer` {#masked-autoencoder-trainer}
@@ -79,9 +79,9 @@ These functions plug into the dataset's `prepare_target` slot. They receive the 
     options:
       show_root_heading: false
 
-### `normalize_multitask_config()` {#normalize-multitask-config}
+### `prepare_target()` {#prepare-target}
 
-::: sleepwalker.trainer.utils.targets.normalize_multitask_config
+::: sleepwalker.trainer.utils.targets.prepare_target
     options:
       show_root_heading: false
 

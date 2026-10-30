@@ -12,12 +12,12 @@ import torch
 
 from sleepwalker.datasets.Basedataset import ChannelConfig
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
-from sleepwalker.deployment import load_packaged_model, save_packaged_model
+from sleepwalker.deployment import PackagedModel, save_packaged_model
 from sleepwalker.models import OSF, SleepFM
 from sleepwalker.models.BaseModel import BaseModel, EmbeddingModel
 from sleepwalker.models.utils import resolve_checkpoint
-from sleepwalker.models.PackagedClassifierModel import PackagedClassifierModel
-from sleepwalker.models.PackagedSequenceClassifierModel import PackagedSequenceClassifierModel
+from sleepwalker.models.WindowClassifierModel import WindowClassifierModel
+from sleepwalker.models.SleepFM import SleepFMClassifier
 
 
 class InterruptedTransfer(io.BytesIO):
@@ -108,7 +108,7 @@ def test_models_initialize_without_external_weights_and_use_standard_model_inter
     original_threads = torch.get_num_threads()
     torch.set_num_threads(2)
     try:
-        model = model_class(**({"ts_len": 640} if model_class is SleepFM else {}))
+        model = model_class(**({"ts_len": 1280} if model_class is SleepFM else {}))
         assert isinstance(model, (BaseModel, EmbeddingModel))
         assert model.training
         assert model.checkpoint_path is None
@@ -118,6 +118,14 @@ def test_models_initialize_without_external_weights_and_use_standard_model_inter
         with torch.inference_mode():
             torch.testing.assert_close(model(x), model.features(x))
         assert model.feature_dim() == model.features(x[:1]).shape[1]
+        if model_class is SleepFM:
+            with torch.no_grad():
+                temporal = model.temporal_features(x)
+                assert model.temporal_shape() == (2, 512)
+                torch.testing.assert_close(temporal.reshape(2, 2, 4, 128).permute(0, 2, 1, 3).reshape(2, -1), model.features(x))
+            head = SleepFMClassifier(encoder=model, classes=["a", "b"], sequence_len=2, freeze_encoder=False)
+            head(x).sum().backward()
+            assert model.backbone.patch_embedding.tokenizer[0].weight.grad is not None
     finally:
         torch.set_num_threads(original_threads)
 
@@ -171,20 +179,37 @@ def test_released_model_package_loads_without_checkpoint_and_trains_a_head(tmp_p
         monkeypatch.setattr(importlib.import_module("sleepwalker.models.SleepFM"), "resolve_checkpoint", refuse)
         monkeypatch.setattr(importlib.import_module("sleepwalker.models.OSF"), "resolve_checkpoint", refuse)
         monkeypatch.setattr("urllib.request.urlopen", refuse)
-        loaded = load_packaged_model(tmp_path / "package")
+        loaded = PackagedModel.load(tmp_path / "package")
         loaded.model.checkpoint_path = Path("/missing/released-checkpoint.pt")
         with torch.inference_mode():
             torch.testing.assert_close(loaded.model.features(x), expected, atol=1e-5, rtol=1e-4)
-        head = PackagedClassifierModel(package=loaded, classes=["a", "b"], ts_len=model.ts_len, freeze_encoder=True)
+        head = WindowClassifierModel(encoder=loaded.model, classes=["a", "b"], ts_len=model.ts_len, freeze_encoder=True)
         head.train()
         head(x).sum().backward()
         assert head.head.weight.grad is not None
         assert all(parameter.grad is None for parameter in head.encoder.parameters())
         if model_name == "sleepfm":
-            sequence = PackagedSequenceClassifierModel(package=loaded, classes=["a", "b"], ts_len=model.ts_len, sequence_len=10, token_count=60, token_dim=128, modality_count=4)
+            sequence = SleepFMClassifier(encoder=loaded.model, classes=["a", "b"], sequence_len=10)
             assert sequence(x).shape == (2, 10, 2)
         # Moving the native model must also move every buffer used by its forward pass.
         loaded.model.to(device="meta")
         assert loaded.model.features(torch.empty_like(x, device="meta")).shape == expected_shape
     finally:
         torch.set_num_threads(original_threads)
+
+
+def test_sleepfm_classifier_pools_adjacent_tokens_without_mixing_positions():
+    encoder = SleepFM(ts_len=3840).eval()
+    classifier = SleepFMClassifier(encoder=encoder, classes=["wake", "sleep"], sequence_len=3)
+    x = torch.randn(2, 3840, 13)
+    with torch.no_grad():
+        tokens = encoder.temporal_features(x)
+        expected = torch.stack([tokens[:, :2].mean(1), tokens[:, 2:4].mean(1), tokens[:, 4:].mean(1)], dim=1)
+        torch.testing.assert_close(classifier.encode_steps(x), expected)
+        torch.testing.assert_close(classifier(x), classifier.head(expected))
+    assert classifier.feature_dim() == 3 * 512
+
+
+def test_sleepfm_classifier_rejects_an_unrelated_embedding_encoder():
+    with pytest.raises(TypeError, match="SleepFM model"):
+        SleepFMClassifier(encoder=torch.nn.Identity(), classes=["wake", "sleep"], sequence_len=1)

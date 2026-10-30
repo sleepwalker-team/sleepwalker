@@ -70,7 +70,7 @@ def loader(dataset):
 @pytest.mark.parametrize("multitask", [False, True])
 def test_parallel_warmup_configures_workers_and_resume_reuses_counts(tmp_path, monkeypatch, multitask):
     options = dict(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), device="cpu", warmup_device="cpu", balance_batches=True, save_every=0, eval_every=0)
-    tasks = {"breathing": {"labels": ["regular", "event"], "default": "regular", "sequence_len": 1, "target_resolution": "1s", "loss_function": torch.nn.functional.cross_entropy}}
+    tasks = {"breathing": {'classes': ['regular', 'event'], 'default': 'regular', 'sequence_len': 1, 'step': '1s', 'loss_function': torch.nn.functional.cross_entropy, 'offset': '0 days 00:00:00'}}
     trainer = ObserveMultitask(task_config=tasks, **options) if multitask else ObserveMulticlass(classes=["regular", "event"], target_resolution="1s", loss_function=torch.nn.functional.cross_entropy, **options)
     model = ProbeModel()
     train_loader = loader(WindowDataset(tasks if multitask else None))

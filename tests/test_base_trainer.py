@@ -21,8 +21,7 @@ class ScalarModel(torch.nn.Module):
 
 
 class ScalarTrainer(BaseTrainer):
-    def classification_contract(self):
-        return {"type": "test"}
+    output_contract = {"type": "test"}
 
     def run_epoch(self, loader, opt, model, prefix="", lr_scheduler=None):
         if opt is not None:
@@ -106,13 +105,13 @@ def test_run_exports_the_training_dataset(monkeypatch):
     monkeypatch.setattr("sleepwalker.trainer.Run.save_packaged_model", save_package)
     monkeypatch.setattr("sleepwalker.trainer.Run.logger.artifact", log_artifact)
     dataset = object()
-    cfg = SimpleNamespace(experiment_name="model", expert_task="task", model_name="model", model=ScalarModel(), trainer=trainer, meta_data={"seed": 17}, package_path=None)
+    cfg = SimpleNamespace(experiment_name="model", expert_task="task", model_name="model", model=ScalarModel(), trainer=trainer, meta_data={"seed": 17}, package_path=None, output_contract={"type": "test"}, deployment_dataset=dataset)
 
-    export_final_model(cfg, dataset)
+    export_final_model(cfg)
 
     assert captured["save"]["dataset"] is dataset
     assert captured["save"]["name"] == "model"
-    assert captured["save"]["classification_contract"] == {"type": "test"}
+    assert captured["save"]["output_contract"] == {"type": "test"}
     assert captured["dest"] == "final"
 
 
@@ -134,17 +133,16 @@ def test_run_can_export_a_stable_package(monkeypatch, tmp_path):
     monkeypatch.setattr("sleepwalker.trainer.Run.logger.artifact", lambda path, dest=None: None)
     monkeypatch.setattr("sleepwalker.trainer.Run.logger.info", lambda message: captured.setdefault("message", message))
     target = tmp_path / "stable-package"
-    cfg = SimpleNamespace(experiment_name="model", expert_task="task", model_name="model", model=ScalarModel(), trainer=trainer, meta_data={"seed": 17}, package_path=str(target))
+    cfg = SimpleNamespace(experiment_name="model", expert_task="task", model_name="model", model=ScalarModel(), trainer=trainer, meta_data={"seed": 17}, package_path=str(target), output_contract={"type": "test"}, deployment_dataset=object())
 
-    export_final_model(cfg, object())
+    export_final_model(cfg)
 
     assert captured["package_path"] == str(target)
     assert str(target) in captured["message"]
 
 
 class OptimizingScalarTrainer(BaseTrainer):
-    def classification_contract(self):
-        return {"type": "test"}
+    output_contract = {"type": "test"}
 
     def run_epoch(self, loader, opt, model, prefix="", lr_scheduler=None):
         if opt is not None:

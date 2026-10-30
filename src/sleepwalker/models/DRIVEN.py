@@ -23,7 +23,6 @@ from sleepwalker.models.preprocessors.DelayedChannelSlices import DelayedChannel
 from sleepwalker.models.preprocessors.ScaleChannels import ScaleChannels
 from sleepwalker.datasets.events import validate_event_table
 from sleepwalker.training.callbacks import map_events
-from sleepwalker.trainer.utils.targets import normalize_multitask_config, passes_filters, prepare_multitask_target, slice_target_interval
 
 
 class SamePadConv2d(nn.Conv2d):
@@ -76,7 +75,7 @@ class DRIVEN(BaseModel, ClassifierModel, EmbeddingModel):
     and declare ts_len/n_channels accordingly. No missing context is padded.
     """
 
-    def __init__(self, ts_len=3520, n_channels=2, sampling_frequency=64, window_duration=30, delays=(0, 10, 15, 20, 25), task_config=None, preprocessors=None, feature_variant="probabilities", input_channels=None, dropout=0.2, image_scale=1 / 128, image_offset=-1):
+    def __init__(self, ts_len=3520, n_channels=2, sampling_frequency=64, window_duration=30, delays=(0, 10, 15, 20, 25), outputs=None, preprocessors=None, feature_variant="probabilities", input_channels=None, dropout=0.2, image_scale=1 / 128, image_offset=-1):
         if any(not math.isfinite(float(value)) or float(value) <= 0 for value in [sampling_frequency, window_duration]):
             raise ValueError("Sampling frequency and window duration must be finite and positive.")
         if int(ts_len) != ts_len or int(n_channels) != n_channels:
@@ -104,12 +103,13 @@ class DRIVEN(BaseModel, ClassifierModel, EmbeddingModel):
         if self.slice_samples < 32 or min(self.ts_len, self.n_channels) < 1:
             raise ValueError("Temporal images need at least 32 samples and positive input dimensions.")
         self.input_channels = None if input_channels is None else list(input_channels)
-        self.branch_names = names if task_config is None else list(task_config)
+        self.branch_names = names if outputs is None else list(outputs)
         if len(self.branch_names) != len(names):
             raise ValueError("Declare exactly one task per configured branch, in slice order.")
-        self.task_config = normalize_multitask_config(task_config or {name: {"labels": ["regular", "respiratory_event"], "default": "regular", "target_resolution": f"{window_duration}s", "sequence_len": 1, "percentage": 1 / self.slice_samples, "loss_function": F.cross_entropy} for name in names})
-        labels = [list(spec["labels"]) for spec in self.task_config.values()]
-        if any(len(value) != 2 or value != labels[0] for value in labels) or any(spec["n_steps"] != 1 for spec in self.task_config.values()):
+        outputs = outputs if outputs is not None else {name: {"classes": ["regular", "respiratory_event"], "sequence_len": 1} for name in names}
+        self.outputs = {name: {"classes": list(spec["classes"]), "sequence_len": spec["sequence_len"]} for name, spec in outputs.items()}
+        labels = [list(spec["classes"]) for spec in self.outputs.values()]
+        if any(len(value) != 2 or value != labels[0] for value in labels) or any(spec["sequence_len"] != 1 for spec in self.outputs.values()):
             raise ValueError("Every DRIVEN branch needs the same two labels and one target per window.")
         self.classes = labels[0]
         self.feature_variant = feature_variant
@@ -197,22 +197,3 @@ def prepare_events(label_df, label_extra_df, *, mapping, remove_unmapped=True, o
         return None
     transformed = [associate_hypopneas(table, **association_options) for table in tables]
     return map_events(transformed[0], transformed[1] if len(transformed) == 2 else None, mapping=mapping, remove_unmapped=remove_unmapped)
-
-
-def prepare_target(target, target_extra=None, patient=None, time=None, *, task_config, class_cnts=None, annotation_labels=None, allow_partial=False):
-    """Supervise DRIVEN's first 30 s only during sleep without unknown hypopneas.
-
-    The remaining 25 s supplies future SpO2 context. This eligibility rule is
-    applied before the generic multitask target builder, identically for all
-    six heads; it is independent of tensor/sample formatting.
-    """
-    selected = slice_target_interval(target, target_resolution="30s", target_offset="0s")
-    filters = [{"columns": ["sleep"], "percentage": 1.0, "mode": "min"},
-               {"columns": ["hypopnea_unknown"], "percentage": 0.0, "mode": "max"}]
-    if not passes_filters(selected, filters):
-        return None
-    if target_extra is not None:
-        extra = slice_target_interval(target_extra, target_resolution="30s", target_offset="0s")
-        if not passes_filters(extra, filters):
-            target_extra = None
-    return prepare_multitask_target(target, target_extra, patient, time, class_cnts=class_cnts, task_config=task_config, annotation_labels=annotation_labels, allow_partial=allow_partial)

@@ -16,7 +16,7 @@ This page records useful features discovered while writing and testing the docum
 
 ## Stabilize command-line prediction and evaluation {#stabilize-command-line-prediction-and-evaluation}
 
-**Current state:** `PackagedModel.predict_patient()` is the documented prediction path. There is no `sleepwalker predict` command. `tools/predict.py` is marked as a legacy table transformation. `sleepwalker evaluate` and `sleepwalker evaluate-system` exist, but their intended public scope and end-to-end coverage still need review before they are presented as the standard route for users.
+**Current state:** `PackagedModel.predict_patient()` is the documented prediction path. There is no `sleepwalker predict` command. `sleepwalker evaluate` and `sleepwalker evaluate-system` exist, but their intended public scope and end-to-end coverage still need review before they are presented as the standard route for users.
 
 **Target:** Add a prediction command that loads a package, accepts one EDF or a manifest, and writes the same table as `predict_patient()`. Decide which evaluation commands are public, give them stable configuration examples, and cover package loading, EDF preparation, output files, failures, and CPU execution with end-to-end tests.
 
@@ -46,7 +46,7 @@ This page records useful features discovered while writing and testing the docum
 
 ## Document multitask and overlapping-event targets {#document-multitask-targets}
 
-**Current state:** The [multilabel target guide](how-to/multilabel.md) now documents the task configuration, the padded target and mask tensor shapes, `prepare_multitask_target()`, and `MultiLabelTrainer`, and the trainer and target helpers are rendered in the [trainers reference](reference/trainers.md). What is still missing is a verified end-to-end example: no YAML in `configs/` trains `MultiLabelTrainer`, and `MultiTaskClassifierModel` and `StackedClassifierModel` now return task dictionaries, but no end-to-end YAML example has been run against real data.
+**Current state:** The [multilabel target guide](how-to/multilabel.md) now documents the task configuration, the padded target and mask tensor shapes, `prepare_multitask_target()`, and `MultiLabelTrainer`, and the trainer and target helpers are rendered in the [trainers reference](reference/trainers.md). What is still missing is a verified end-to-end example: no YAML in `configs/` trains `MultiLabelTrainer`, and `MultiTaskClassifierModel` and `ProbabilityCompositionModel` now return task dictionaries, but no end-to-end YAML example has been run against real data.
 
 **Target:** Add one working configuration with overlapping annotations (dataset + two-head model + `MultiLabelTrainer`), verify it end to end, and link it from the guide.
 
@@ -70,9 +70,9 @@ This page records useful features discovered while writing and testing the docum
 
 ## Make batch balancing work in DataLoader workers {#make-batch-balancing-work-in-dataloader-workers}
 
-**Current state:** `MulticlassTrainer` implements `balance_batches` by wrapping the dataset `prepare_target` callback during warmup, after class counts have been estimated. `build_loader` uses `persistent_workers=True` whenever `num_workers > 0`, so the workers keep their own dataset copy with the unwrapped callback and the balancing is silently skipped; the code carries a matching `TODO`. Batch balancing also requires a live EDF-backed dataset and is rejected for numpy caches.
+**Current state:** Single-head and multitask trainers use the existing frequency-based target acceptance policy. All warmup passes use parallel nonpersistent workers; training workers start after callbacks are configured. Counts are saved and rebound to newly reconstructed datasets on resume. Callback-based balancing requires live datasets with mutable `prepare_target` callbacks.
 
-**Target:** Implement balancing where it takes effect, either by rebuilding the loader after count estimation or by moving acceptance into a sampler, cover it with a test that uses `num_workers > 0`, and report the achieved class distribution so a silently disabled option becomes visible.
+**Remaining scope:** Frozen numpy caches need a different acceptance location if balancing is required. Exact per-minibatch quotas and arbitrary jointly balanced multitask distributions are not implied by frequency-based rejection.
 
 ## Separate test evaluation from the training runner {#separate-test-evaluation-from-the-training-runner}
 
@@ -88,7 +88,7 @@ This page records useful features discovered while writing and testing the docum
 
 ## Resume a run without discarding completed work {#resume-runs-reliably}
 
-**Current state:** `sleepwalker resume <checkpoint>` restores trainer state and rebuilds the datasets from `hparams.yml`, then calls the same `run()`, which raises `FileExistsError` when `<run>/results.json` already exists. A finished run therefore cannot be resumed, not even to train more epochs, and with the default `save_every=10` a short run that dies inside the first nine epochs leaves no intermediate checkpoint at all.
+**Current state:** `sleepwalker resume <checkpoint>` restores trainer state and rebuilds the datasets from checkpoint metadata, then calls the same `run()`, which raises `FileExistsError` when `<run>/results.json` already exists. A finished run therefore cannot be resumed, not even to train more epochs, and with the default `save_every=10` a short run that dies inside the first nine epochs leaves no intermediate checkpoint at all.
 
 **Target:** Make continuation explicit: allow a resumed run to append to or version its result file, report the epoch range that will actually run before starting, and document which checkpoints exist for a run of a given length.
 

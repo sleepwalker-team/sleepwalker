@@ -44,7 +44,7 @@ Load a trusted model package and call `predict_patient()`:
 ```python
 from sleepwalker.deployment import load_packaged_model
 
-package = load_packaged_model("artifacts/sleep-staging", map_location="cpu")
+package = PackagedModel.load("artifacts/sleep-staging", map_location="cpu")
 predictions = package.predict_patient("recordings/night.edf", device="cpu")
 
 print(predictions[["time", "prediction"]].head())

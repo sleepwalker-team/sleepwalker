@@ -13,7 +13,7 @@ import pandas as pd
 import torch
 
 from sleepwalker.config import build_callback, import_name, read_yaml
-from sleepwalker.deployment import PackagedModel, load_packaged_model
+from sleepwalker.deployment import PackagedModel
 from sleepwalker.deployment.evaluation import analyze_patient, predict_package, task_classes, validate_dataset_entry, validate_dependencies, write_prediction_feather, write_record
 from sleepwalker.telemetry import telemetry_run
 from sleepwalker.trainer.Run import seed_everything
@@ -56,9 +56,9 @@ def read_config(path: str | Path) -> dict[str, Any]:
 
 def load_system_packages(system: Mapping[str, Any]) -> dict[str, PackagedModel]:
     if system["type"] == "independent":
-        packages = {name: load_packaged_model(path, map_location="cpu") for name, path in system["packages"].items()}
+        packages = {name: PackagedModel.load(path, map_location="cpu") for name, path in system["packages"].items()}
     elif system["type"] == "package":
-        packages = {"system": load_packaged_model(system["package"], map_location="cpu")}
+        packages = {"system": PackagedModel.load(system["package"], map_location="cpu")}
     else:
         factory = import_name(system["factory"])
         packages = factory(system)

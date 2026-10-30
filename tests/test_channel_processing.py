@@ -354,8 +354,8 @@ class ProcessingClassifier(BaseModel, ClassifierModel):
 def test_new_processing_package_predictions_survive_save_reload(tmp_path):
     path = write_edf(tmp_path / "apples.edf", [{"label": "LOC", "dimension": "."}])
     source = Apples(load_annotations=False, channels=[ChannelConfig('EOG', ['LOC'], preprocessors=[*apples_preprocessors('LOC'), ConvertUnit('uV'), RecordingZScore()])], sample_frequency=40, total_input="5s", stride="5s")
-    contract = {"type": "single-head-multiclass", "classes": ["positive", "negative"], "sequence_len": 1, "target_resolution": "5s"}
-    package = PackagedModel(name="processing", model=ProcessingClassifier(), dataset=UnlabelledDataset.from_dataset(source), task="test", classification_contract=contract)
+    contract = {"type": "single-head-multiclass", "classes": ["positive", "negative"], "sequence_len": 1, "step": "5s", 'offset': '0s'}
+    package = PackagedModel(name="processing", model=ProcessingClassifier(), dataset=UnlabelledDataset.from_dataset(source), task="test", output_contract=contract)
     before = package.predict_patient(path, progress=False)
     loaded = PackagedModel.load(package.save(tmp_path / "package"))
     after = loaded.predict_patient(path, progress=False)
@@ -746,8 +746,8 @@ def test_ten_sources_become_three_model_channels_in_metadata_and_package(tmp_pat
     assert item["data"][0, 0] < 0 < item["data"][0, 1] < item["data"][0, 2]
     source_count = len(data.channels)
     assert source_count == 10
-    contract = {"type": "single-head-multiclass", "classes": ["positive", "negative"], "sequence_len": 1, "target_resolution": "5s"}
-    package = PackagedModel(name="three", model=ThreeChannelClassifier(), dataset=UnlabelledDataset.from_dataset(data), task="test", classification_contract=contract)
+    contract = {"type": "single-head-multiclass", "classes": ["positive", "negative"], "sequence_len": 1, "step": "5s", 'offset': '0s'}
+    package = PackagedModel(name="three", model=ThreeChannelClassifier(), dataset=UnlabelledDataset.from_dataset(data), task="test", output_contract=contract)
     candidate = data.clone(channels=data.channels)
     package.assert_compatible(candidate)  # Names are declared; compatibility does not read data.
     candidate.initialize([path], num_workers=0, strict=True)

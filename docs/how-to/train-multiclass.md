@@ -329,12 +329,7 @@ data:
     name: sleepwalker.trainer.utils.targets.prepare_target
   patient_filter:
     name: sleepwalker.training.files.filter_edf_files
-  files:
-    train:
-      name: sleepwalker.datasets.utils.get_edf_files_in_repo
-      root: data/sleep-edfx/SC
-    validation_fraction: 0.1
-    test_fraction: 0.2
+  files: splits/sleep-edfx.yml
   label: sleep-edfx
   num_workers: 2
 model:
@@ -416,11 +411,11 @@ sleepwalker resume results/tutorial/sleep-edfx-attnsleep-multiclass/final/checkp
 
 It continues at the first epoch that did not complete, and it re-enters `run()`, so it refuses to start once the run has written its `results.json`. A finished run cannot be extended this way, and a run shorter than `save_every` epochs (ten by default) has no intermediate checkpoint; see the [roadmap](../roadmap.md#resume-runs-reliably).
 
-Patient lists are resolved once per configuration: `files` is evaluated against the dataset, `validation_fraction` and `test_fraction` are drawn from the remaining training pool with the config `seed`, and `patient_filter` narrows each partition without ever moving patients between them. For cross-validation, write that partition once as a manifest, point `data.files` at the manifest, and train one fold at a time:
+Create cohort partitions once with `sleepwalker split`. Training reads the resulting path manifest and selects a fold; it does not discover recordings or split participants:
 
 ```bash
-sleepwalker split data/sleep-edfx/SC splits/sleep-edfx.yml --folds 3 --seed 42
-sleepwalker train configs/examples/sleep_edfx_multiclass.yml --fold fold_0
+sleepwalker split configs/examples/split_sleep_edfx.yml
+sleepwalker train configs/examples/sleep_edfx_multiclass.yml --fold holdout
 ```
 
 `--fold` selects one `folds:` entry of the manifest, appends the fold name to `experiment_name`, and records it as a run tag, so the folds of one configuration land in separate run directories.

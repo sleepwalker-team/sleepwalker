@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from sleepwalker.datasets.Basedataset import BaseDataset
+
 import copy
 import json
 from types import SimpleNamespace
@@ -137,51 +139,6 @@ def test_nested_fully_qualified_callable_is_resolved():
     assert value["task"]["loss_function"] is torch.nn.functional.cross_entropy
 
 
-def test_fraction_split_is_visible_and_disjoint():
-    train_tool = load_train_tool()
-    files = {
-        "train": [f"patient-{idx}.edf" for idx in range(10)],
-        "validation_fraction": 0.2,
-        "test_fraction": 0.25,
-    }
-    split = train_tool.load_patient_split(files, dataset=object(), seed=17)
-
-    assert {name: len(paths) for name, paths in split.items()} == {
-        "train": 6,
-        "validation": 2,
-        "test": 2,
-    }
-    assert set(split["train"]).isdisjoint(split["validation"])
-    assert set(split["train"]).isdisjoint(split["test"])
-    assert set(split["validation"]).isdisjoint(split["test"])
-
-
-def test_precomputed_split_is_loaded_without_selection(tmp_path):
-    train_tool = load_train_tool()
-    expected = {
-        "train": ["train.edf"],
-        "validation": ["validation.edf"],
-        "test": ["test.edf"],
-    }
-    split_path = tmp_path / "hsp_split.yml"
-    split_path.write_text(yaml.safe_dump({"folds": {"holdout": expected}}), encoding="utf-8")
-
-    assert train_tool.load_patient_split(split_path.as_posix(), object(), 17) == expected
-
-
-def test_precomputed_cross_validation_fold_is_selected(tmp_path):
-    train_tool = load_train_tool()
-    expected = {
-        "train": ["train.edf"],
-        "validation": ["validation.edf"],
-        "test": ["test.edf"],
-    }
-    split_path = tmp_path / "cross_validation.yml"
-    split_path.write_text(yaml.safe_dump({"folds": {"fold_0": expected, "fold_1": {"train": ["other-train.edf"], "validation": ["other-validation.edf"], "test": ["other-test.edf"]}}}), encoding="utf-8")
-
-    assert train_tool.load_patient_split(split_path.as_posix(), object(), 17, fold="fold_0") == expected
-
-
 def test_configured_patient_filter_receives_existing_split(monkeypatch):
     train_tool = load_train_tool()
     dataset = object()
@@ -245,12 +202,12 @@ def test_dataset_initialization_filters_each_precomputed_partition(monkeypatch):
     monkeypatch.setattr(train_tool, "build_dataset", build_dataset)
     monkeypatch.setattr(
         train_tool,
-        "load_patient_split",
-        lambda *_args, **_kwargs: {
+        "read_yaml",
+        lambda *_args, **_kwargs: {"folds": {"holdout": {
             "train": ["train-keep.edf", "train-drop.edf"],
             "validation": ["validation-keep.edf", "validation-drop.edf"],
             "test": ["test-keep.edf", "test-drop.edf"],
-        },
+        }}},
     )
     monkeypatch.setattr(
         train_tool,
@@ -291,6 +248,9 @@ def test_numpy_partition_uses_constructor_loaded_cache(tmp_path, role, in_memory
     cache = write_numpy_cache(tmp_path / "cache", ["patient-a.edf", "patient-a.edf", "patient-b.edf"])
     config = {"data": {"name": "sleepwalker.datasets.NumpyDataset.NumpyDataset", "cache_path": str(cache), "in_memory": in_memory, "files": {role: ["patient-a.edf", "patient-b.edf"]}, "label": "cached"}}
 
+    manifest = tmp_path / "split.yml"
+    manifest.write_text(yaml.safe_dump({"folds": {"holdout": {"train": [], "validation": [], "test": [], **config["data"]["files"]}}}))
+    config["data"]["files"] = str(manifest)
     train, validation, test = train_tool.initialize_datasets(config)
 
     partitions = {"train": train, "validation": validation, "test": [dataset for _, dataset in test]}
@@ -309,6 +269,9 @@ def test_numpy_cache_cannot_bypass_patient_partition(tmp_path):
     cache = write_numpy_cache(tmp_path / "cache", ["training.edf", "held-out.edf"])
     config = {"data": {"name": "sleepwalker.datasets.NumpyDataset.NumpyDataset", "cache_path": str(cache), "files": {"train": ["training.edf"]}}}
 
+    manifest = tmp_path / "split.yml"
+    manifest.write_text(yaml.safe_dump({"folds": {"holdout": {"train": [], "validation": [], "test": [], **config["data"]["files"]}}}))
+    config["data"]["files"] = str(manifest)
     with pytest.raises(ValueError, match="outside the train partition"):
         train_tool.initialize_datasets(config)
 

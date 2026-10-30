@@ -13,12 +13,7 @@ fully qualified ``name`` and put constructor arguments directly beside it::
           preprocessors:
             - name: sleepwalker.datasets.normalizer.SaturationFilterNormalizer.SaturationFilterNormalizer
               fs: 100
-      files:
-        train:
-          name: sleepwalker.datasets.HSP.get_annotated_hsp_edf_files
-          root: /raid/sleepwalker/hsp
-        validation_fraction: 0.1
-        test_fraction: 0.1
+      files: data/hsp-split.yml
       patient_filter:
         - name: sleepwalker.training.files.filter_edf_files
           min_duration: 30min
@@ -88,7 +83,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import inspect
 import os
 from pathlib import Path
 import tempfile
@@ -98,18 +92,16 @@ os.environ.setdefault("MPLCONFIGDIR", "/tmp/sleepwalker-matplotlib")
 
 import torch
 
-from sleepwalker.config import apply_patient_filter, build_callback, build_channel, build_component, build_factory, build_value, import_name, read_yaml
+from sleepwalker.config import apply_patient_filter, build_callback, build_channel, build_component, build_factory, build_value, import_name, read_yaml, select_fold
 from sleepwalker.datasets.Basedataset import batch_collate
 from sleepwalker.datasets.MultiDataset import combine_datasets
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.datasets.NumpyDataset import NumpyDataset
 from sleepwalker.deployment import PackagedModel
 from sleepwalker.deployment.contract import validate_model_input, validate_output_contract
-from sleepwalker.datasets.utils import random_split
 from sleepwalker.trainer.BatchTrainer import BatchTrainer
 from sleepwalker.trainer.utils.disk import load_checkpoint
 from sleepwalker.trainer.Run import RunCfg, run, seed_everything
-from sleepwalker.trainer.utils.splits import load_split
 from sleepwalker.utils import logger
 
 #TODO: Sometimes delayed output -> review
@@ -138,53 +130,15 @@ def build_dataset(entry: Mapping[str, Any], output_contract=None):
     return dataset
 
 
-def select_patients(spec: Any, dataset) -> list[str]:
-    """Resolve one explicit patient list or call one configured selector."""
-    if isinstance(spec, list):
-        return [str(path) for path in spec]
-    selector = import_name(str(spec["name"]))
-    arguments = {
-        key: build_value(value)
-        for key, value in spec.items()
-        if key != "name"
-    }
-    if "dataset" in inspect.signature(selector).parameters:
-        arguments["dataset"] = dataset
-    return [str(path) for path in selector(**arguments)]
-
-
-def load_patient_split(files: str | Mapping[str, Any], dataset, seed: int, fold: str | None = None) -> dict[str, list[str]]:
-    """Load an authoritative split or visibly create one from selectors."""
-    if isinstance(files, str):
-        return load_split(files, fold=fold)
-
-    split_options = dict(files)
-    validation_fraction = float(split_options.pop("validation_fraction", 0))
-    test_fraction = float(split_options.pop("test_fraction", 0))
-    patients = {
-        role: select_patients(spec, dataset)
-        for role, spec in split_options.items()
-    }
-    if validation_fraction and "validation" not in patients:
-        patients["train"], patients["validation"] = random_split(
-            patients["train"], validation_fraction, seed=seed
-        )
-    if test_fraction and "test" not in patients:
-        patients["train"], patients["test"] = random_split(
-            patients["train"], test_fraction, seed=seed + 1
-        )
-    return patients
-
-
 def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: str | None = None, input_template=None):
     """Load patient paths and initialize every train/validation/test dataset."""
     entries = config["data"] if isinstance(config["data"], list) else [config["data"]]
-    seed = int(config.get("seed", 17))
     train_datasets, validation_datasets, test_datasets = [], [], []
 
     for entry in entries:
         template = build_dataset(entry, config.get("output_contract"))
-        split = load_patient_split(entry["files"], template, seed, fold=fold)
+        manifest = read_yaml(entry["files"])
+        split = manifest["folds"][select_fold(manifest, fold)]
         workers = (
             min(int(entry.get("num_workers", 4)), 2)
             if dry_run
@@ -195,7 +149,8 @@ def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: 
             for role, limit in DRY_RUN_PATIENTS.items()
         }
 
-        for role, patients in split.items():
+        for role in ("train", "validation", "test"):
+            patients = split[role]
             dataset = template.clone() if hasattr(template, "clone") else build_dataset(entry, config.get("output_contract"))
             if entry.get("patient_filter") is not None:
                 filtered = apply_patient_filter(

@@ -315,30 +315,41 @@ def fixed_split(
     return train, test
 
 def random_split(
-    all_patients: Sequence[str],
+    paths: Sequence[str],
     test_frac: float = 0.3,
     seed: Optional[int] = None,
-    include_patterns: Optional[Sequence[str]] = None,
+    *,
+    dataset=BaseDataset,
 ) -> Tuple[List[str], List[str]]:
-    """Randomly split patient paths into train and test partitions."""
-    pats = [p for p in all_patients if _matches_any(p, include_patterns)]
-    rng = np.random.default_rng(seed)
-    idx = np.arange(len(pats))
-    rng.shuffle(idx)
-    n_test = int(round(test_frac * len(pats)))
-    test = [pats[i] for i in idx[:n_test]]
-    train = [pats[i] for i in idx[n_test:]]
+    """Split recording paths while keeping each participant in one partition.
+
+    Fractions count participants. Identification is internal to splitting;
+    both returned lists contain the original recording paths.
+    """
+    if not 0 <= test_frac <= 1:
+        raise ValueError("test_frac must be between zero and one.")
+    if len(paths) != len(set(paths)):
+        raise ValueError("Expected unique recording paths.")
+    identities = {path: dataset.identify_patient(path) for path in paths}
+    participants = sorted(set(identities.values()))
+    np.random.default_rng(seed).shuffle(participants)
+    n_test = int(round(test_frac * len(participants)))
+    test_participants = set(participants[:n_test])
+    train = [path for path in paths if identities[path] not in test_participants]
+    test = [path for path in paths if identities[path] in test_participants]
     return train, test
 
-def kfold_split(all_patients: list[str],n_splits: int = 5) -> List[Tuple[str,str]]:
-    """Create K-fold train/test patient splits."""
-    kf = KFold(n_splits)
-    
+
+def kfold_split(paths: list[str], n_splits: int = 5, *, dataset=BaseDataset) -> List[Tuple[List[str], List[str]]]:
+    """Return recording-path folds, keeping each participant's recordings together."""
+    identities = {path: dataset.identify_patient(path) for path in paths}
+    participants = sorted(set(identities.values()))
     folds = []
-    for train_idx, test_idx in kf.split(all_patients):
-        train_patients = [all_patients[idx] for idx in train_idx]
-        test_patients = [all_patients[idx] for idx in test_idx]
-        folds.append( (train_patients, test_patients) )
+    for _, test_idx in KFold(n_splits).split(participants):
+        test_participants = {participants[index] for index in test_idx}
+        train = [path for path in paths if identities[path] not in test_participants]
+        test = [path for path in paths if identities[path] in test_participants]
+        folds.append((train, test))
     return folds
 
 # def publish_split(all_patients: Sequence[str], include_patterns: Optional[Sequence[str]] = None) -> Tuple[List[List[str]], List[List[str]]]:

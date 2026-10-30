@@ -511,6 +511,19 @@ class SleepEDFx(BaseDataset):
             - sleep stage r
             - sleep stage w
     """
+    @staticmethod
+    def identify_patient(recording_path: str) -> str:
+        """Identify SC/ST participants independently of night and scorer.
+
+        PhysioNet names recordings SC4ssNEO / ST7ssNJ0: ss identifies
+        the participant and N the night. Keep the study prefix distinct.
+        https://physionet.org/content/sleep-edfx/1.0.0/
+        """
+        match = re.fullmatch(r"(SC4|ST7)(\d{2})\d[A-Z][0-9A-Z]-(?:PSG|Hypnogram)\.edf", os.path.basename(recording_path))
+        if match is None:
+            raise ValueError(f"Unrecognized Sleep-EDFx recording path: {recording_path!r}.")
+        return "".join(match.groups())
+
     def __init__(self, 
             **kwargs
         ): 

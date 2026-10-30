@@ -2136,6 +2136,14 @@ class HSP(BaseDataset):
             - new sensitivity 150 µvp-p e1-m2 - 1002
             - new sensitivity 50 µvp-p chin1-chin3, new high filters 50.0hz notch 60hz chin1-chin3 - 1001
     '''
+    @staticmethod
+    def identify_patient(recording_path: str) -> str:
+        """Group all sessions under the same HSP sub-* directory."""
+        subjects = {part for part in Path(recording_path).parts[:-1] if part.startswith("sub-") and len(part) > 4}
+        if len(subjects) != 1:
+            raise ValueError(f"Expected one HSP sub-* directory in {recording_path!r}.")
+        return subjects.pop()
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 

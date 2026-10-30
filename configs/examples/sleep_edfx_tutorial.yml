@@ -39,12 +39,7 @@ data:
     name: sleepwalker.trainer.utils.targets.prepare_target
   patient_filter:
     name: sleepwalker.training.files.filter_edf_files
-  files:
-    train:
-      name: sleepwalker.datasets.utils.get_edf_files_in_repo
-      root: /path/to/sleep-edfx/SC
-    validation_fraction: 0.1
-    test_fraction: 0.2
+  files: splits/sleep-edfx.yml
   label: sleep-edfx
   num_workers: 2
 model:

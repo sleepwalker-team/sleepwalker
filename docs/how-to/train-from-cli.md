@@ -62,12 +62,7 @@ data:
     name: sleepwalker.trainer.utils.targets.prepare_target
   patient_filter:
     name: sleepwalker.training.files.filter_edf_files
-  files:
-    train:
-      name: sleepwalker.datasets.utils.get_edf_files_in_repo
-      root: data/sleep-edfx/SC
-    validation_fraction: 0.1
-    test_fraction: 0.2
+  files: splits/sleep-edfx.yml
   label: sleep-edfx
   num_workers: 2
 model:
@@ -110,7 +105,7 @@ Three things the CLI does for you that the Python version did by hand:
 
 - **Context injection.** Before building the model, the CLI derives `classes`, `sequence_len`, `input_channels`, `n_channels`, `ts_len`, and `sampling_frequency` from the dataset and injects any the model's constructor accepts but the YAML omitted. That is why `model:` above needs no arguments — it cannot disagree with the data.
 - **Optimizer factory.** The Python `lambda model: torch.optim.Adam(model.parameters(), lr=1e-3)` becomes a plain `optimizer:` mapping; the CLI wraps it as the factory the trainer expects.
-- **File selection and splits.** `files:` with `validation_fraction` / `test_fraction` reproduces the `random_split` logic from the tutorial, drawn with the config `seed`.
+- **File manifests.** `files:` names the YAML produced by `sleepwalker split`. Training reads its path lists; it never discovers files or generates partitions.
 
 `collate_fn` is the one field the CLI sets for you (to `batch_collate`); in Python you must pass it explicitly or `run()` raises `ValueError`.
 
@@ -146,8 +141,8 @@ sleepwalker resume results/tutorial/sleep-edfx-attnsleep/final/checkpoint.pt
 For cross-validation, write the subject-level split once and train one fold at a time:
 
 ```bash
-sleepwalker split data/sleep-edfx/SC splits/sleep-edfx.yml --folds 3 --seed 42
-sleepwalker train configs/examples/sleep_edfx_tutorial.yml --fold fold_0
+sleepwalker split configs/examples/split_sleep_edfx.yml
+sleepwalker train configs/examples/sleep_edfx_tutorial.yml --fold holdout
 ```
 
 !!! warning "Trainers default to cuda:0"

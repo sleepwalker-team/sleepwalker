@@ -27,6 +27,19 @@ def read_yaml(path: str | Path) -> dict[str, Any]:
         return yaml.load(handle, Loader=ScientificNotationLoader) or {}
 
 
+
+def select_fold(manifest: Mapping[str, Any], fold: str | None = None) -> str:
+    """Select an explicit fold, or the only fold in a path manifest."""
+    folds = manifest["folds"]
+    if fold is None:
+        if len(folds) != 1:
+            raise ValueError(f"Select a fold explicitly; available folds: {list(folds)}.")
+        return next(iter(folds))
+    if fold not in folds:
+        raise ValueError(f"Unknown fold {fold!r}; available folds: {list(folds)}.")
+    return fold
+
+
 def import_name(name: str) -> Any:
     """Import a fully qualified module, class, method, or function name."""
     parts = name.split(".")

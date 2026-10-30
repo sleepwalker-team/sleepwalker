@@ -11,7 +11,7 @@ import pandas as pd
 from sklearn.metrics import confusion_matrix
 import torch
 
-from sleepwalker.config import apply_patient_filter, build_callback, build_channel, build_value, import_name
+from sleepwalker.config import apply_patient_filter, build_callback, build_channel, build_value, import_name, read_yaml, select_fold
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.core.signal import read_edf_meta
@@ -19,7 +19,6 @@ from sleepwalker.deployment.package import PackagedModel
 from sleepwalker.prediction_transforms import apply_pipeline
 from sleepwalker.metrics import accuracy_from_confusion_matrix, cohen_kappa_from_confusion_matrix, f1_per_class_from_confusion_matrix, precision_from_confusion_matrix, recall_from_confusion_matrix, support_from_confusion_matrix, probability_metrics
 from sleepwalker.trainer.utils.disk import NumpyEncoder
-from sleepwalker.trainer.utils.splits import fold_names, load_files
 from sleepwalker.trainer.utils.targets import prepare_target
 from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.utils import logger
@@ -61,14 +60,11 @@ def resolve_entry_files(package: PackagedModel, entry: Mapping[str, Any]) -> tup
     if ("files" in entry) == ("split" in entry):
         raise ValueError(f"Dataset '{entry['label']}' must use exactly one of files or split.")
     if "files" in entry:
-        return load_files(entry["files"]), None
+        return read_yaml(entry["files"])["files"], None
     split = entry["split"]
-    selected_fold = split.get("fold", package_fold(package))
-    available_folds = fold_names(split["file"])
-    if selected_fold is None and len(available_folds) == 1:
-        selected_fold = available_folds[0]
-    files = load_files(split["file"], fold=selected_fold, partition=str(split.get("partition", "test")))
-    return files, selected_fold
+    manifest = read_yaml(split["file"])
+    fold = select_fold(manifest, split.get("fold", package_fold(package)))
+    return manifest["folds"][fold][split.get("partition", "test")], fold
 
 
 def build_dataset_arguments(spec: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:

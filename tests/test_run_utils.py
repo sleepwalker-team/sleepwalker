@@ -1,7 +1,9 @@
 import pandas as pd
+import pytest
 
 from sleepwalker.trainer.utils.filtering import filter_patients_by_sleep_time
-from sleepwalker.trainer.utils.splits import combine_datasets, load_split
+from sleepwalker.datasets.MultiDataset import combine_datasets
+from sleepwalker.config import read_yaml, select_fold
 
 
 class DummyDataset:
@@ -47,10 +49,18 @@ def test_load_split_reads_yaml(tmp_path):
         encoding="utf-8",
     )
 
-    split = load_split(path)
+    manifest = read_yaml(path)
+    split = manifest["folds"][select_fold(manifest)]
 
     assert split == {
         "train": ["a.edf"],
         "validation": ["b.edf"],
         "test": ["c.edf"],
     }
+
+
+def test_multiple_folds_require_explicit_selection():
+    manifest = {"folds": {"fold_0": {}, "fold_1": {}}}
+    with pytest.raises(ValueError, match="Select a fold"):
+        select_fold(manifest)
+    assert select_fold(manifest, "fold_1") == "fold_1"

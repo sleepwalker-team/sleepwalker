@@ -80,7 +80,7 @@ The `sleepwalker` command dispatches to subcommands:
 | `train` | `CONFIG [--fold FOLD]` | Full run from a YAML config. |
 | `dry` | `CONFIG [--fold FOLD]` | One-epoch smoke test: caps patients (≤30/10/10), batch ≤16, tiny sample budgets, no MLflow, no package export, temp log dir. |
 | `resume` | `CHECKPOINT` | Continue a run from `checkpoint.pt`. |
-| `split` | `INPUT_DIR OUTPUT_FILE [--fractions T V T \| --folds N] [--seed S] [--filter-config YML] [--workers N]` | Build a deterministic, subject-level split manifest (holdout or ≥3-fold CV). |
+| `split` | `CONFIG` | Build a deterministic, subject-level split manifest (holdout or ≥3-fold CV). |
 | `evaluate` | `[--overwrite] CONFIG` | Evaluate a packaged classifier on EDF manifests → JSONL metrics. |
 | `evaluate-system` | `[--overwrite] CONFIG` | Evaluate a dependency-aware system of packaged classifiers. |
 | `mirror-edf` | `SOURCE DEST CONFIG [...]` | Copy an EDF repo keeping only the channels/rate a config needs. |
@@ -163,7 +163,7 @@ trainer:
   loss_function: torch.nn.functional.cross_entropy
 ```
 
-**Dataset entries.** Keys consumed by the CLI itself are `files`, `num_workers`, `strict`, `label`, `output_classes`, and `patient_filter`; everything else goes to the dataset constructor. `files` is either a path to a split manifest (from `sleepwalker split`) or a mapping of role → selector function with optional `validation_fraction` / `test_fraction` that carve held-out subsets from the training pool using the config `seed`. A `patient_filter` may only *remove* paths from a partition, never add or move them.
+**Dataset entries.** Keys consumed by the CLI itself are `files`, `num_workers`, `strict`, `label`, `output_classes`, and `patient_filter`; everything else goes to the dataset constructor. `files` names a generated path manifest. A `patient_filter` may only *remove* paths from a partition, never add or move them.
 
 !!! note "Cached datasets"
     For cached datasets such as `NumpyDataset`, the adapter skips EDF initialization because the constructor already loads the arrays. It verifies that cached patients belong to the configured partition; use a separate cache for each partition.
@@ -205,13 +205,13 @@ model channel count from that list; see [derived channels](data.md#derived-chann
 
 ```bash
 # 1. Write a subject-level split once
-sleepwalker split data/sleep-edfx/SC splits/edfx.yml --folds 3 --seed 42
+sleepwalker split configs/examples/split_sleep_edfx.yml
 
 # 2. Smoke-test the configuration
 sleepwalker dry configs/examples/sleep_edfx_multiclass.yml
 
 # 3. Train one fold for real
-sleepwalker train configs/examples/sleep_edfx_multiclass.yml --fold fold_0
+sleepwalker train configs/examples/sleep_edfx_multiclass.yml --fold holdout
 
 # 4. Resume if the run died before finishing
 sleepwalker resume results/tutorial/my-run/final/checkpoint.pt
@@ -221,3 +221,22 @@ sleepwalker resume results/tutorial/my-run/final/checkpoint.pt
 
 !!! warning "Trainers default to cuda:0"
     `MulticlassTrainer` and friends default to `device="cuda:0"`, and the CLI does not override this. On a CPU-only machine, set `device: cpu` in the trainer section or the run fails inside CUDA initialization. See the [roadmap](../roadmap.md#detect-the-training-device).
+
+
+### Participant identity for splitting
+
+Run `sleepwalker split CONFIG` with a dedicated split YAML. All options live in that file:
+
+```yaml
+dataset: sleepwalker.datasets.SleepEDFx.SleepEDFx
+input_dir: data/sleep-edfx/SC
+output_file: splits/sleep-edfx.yml
+seed: 17
+folds: 20
+```
+
+For a holdout, replace `folds` with `fractions: [0.8, 0.1, 0.1]`. An optional `test_dir` preserves a separate test cohort; use zero for the random test fraction in that case. Optional `patient_filter` functions receive paths; configure their channel requirements explicitly (see `configs/examples/split_sleep_edfx.yml`). `workers` controls filter parallelism. Paths are relative to the working directory.
+
+Only split creation uses the dataset's static `identify_patient` method. HSP groups sessions by `sub-*`; Sleep-EDFx groups nights by participant and study. The base fallback uses the path unchanged. No dataset is constructed for identification.
+
+The generated manifest contains `folds`, each with `train`, `validation`, and `test` path lists. Training sets `data.files` to this manifest. A single fold is selected automatically; multiple folds require an explicit selection. Evaluation reads the same manifest's selected partition. Neither consumer identifies participants, generates partitions or repeatedly validates overlaps. Manually supplied manifests are authoritative.

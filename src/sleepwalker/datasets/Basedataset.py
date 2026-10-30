@@ -739,6 +739,11 @@ class BaseDataset(Dataset, ABC):
         return item
     ```
     """
+    @staticmethod
+    def identify_patient(recording_path: str) -> str:
+        """Return a cohort-local participant ID; by default each path is distinct."""
+        return str(recording_path)
+
     def __init__(
         self,
         *,

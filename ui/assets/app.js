@@ -1,12 +1,12 @@
-import {t, language, locale, setLanguage, applyTranslations, translationFor, renderTranslation} from "./i18n.js?v=20261111-background";
-import {taskLabelColor} from "./colors.js?v=20261111-background";
-import {Timeline, currentPrediction, formatTime, thresholdEvents} from "./timeline.js?v=20261111-background";
-import {submitCompatibleModels} from "./inference.js?v=20261111-background";
-import {isMatched} from "./channels.js?v=20261111-background";
-import {openChannelDialog} from "./channel_dialog.js?v=20261111-background";
-import {correctionRange, saveCorrection, selectionAt, selectedCorrections} from "./corrections.js?v=20261111-background";
+import {t, language, locale, setLanguage, applyTranslations, translationFor, renderTranslation} from "./i18n.js?v=20261118-keys3";
+import {taskLabelColor} from "./colors.js?v=20261118-keys3";
+import {Timeline, currentPrediction, formatTime, thresholdEvents} from "./timeline.js?v=20261118-keys3";
+import {submitCompatibleModels} from "./inference.js?v=20261118-keys3";
+import {isMatched} from "./channels.js?v=20261118-keys3";
+import {openChannelDialog} from "./channel_dialog.js?v=20261118-keys3";
+import {correctionRange, saveCorrection, selectionAt, selectedCorrections} from "./corrections.js?v=20261118-keys3";
 
-import {knownSessions, sessionSnapshot, rememberKnownSession, sessionURL} from "./sessions.js?v=20261111-background";
+import {knownSessions, sessionSnapshot, rememberKnownSession, sessionURL} from "./sessions.js?v=20261118-keys3";
 
 const $ = id => document.getElementById(id);
 const localizedText = new Map();
@@ -346,12 +346,14 @@ function setRange(start,end,fromPlot=false) {
   if(!state.session||!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return;
   const previewed=state.displayRange;state.displayRange=null;
   const next=clampRange(start,end);if(next.every((x,i)=>Math.abs(x-state.range[i])<1e-6)){if(previewed){renderRange();drawTimeline();}return;}
+  if(state.selection||state.interval)selectTime(state.time);
   state.range=next;renderRange();schedulePredictions();drawTimeline();rememberSession();
   if(!fromPlot)requestPlot();
 }
 // Moves timeline and signals during a drag or wheel gesture, without requests; setRange settles it.
 function previewRange(start,end,fromPlot=false) {
   if(!state.session||!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return state.range;
+  if(state.selection||state.interval)selectTime(state.time);
   state.displayRange=clampRange(start,end);
   text("range-label",`${timeLabel(state.displayRange[0])} – ${timeLabel(state.displayRange[1])}`);
   drawTimeline();
@@ -366,6 +368,18 @@ function renderRange() {
   $("previous").disabled=state.range[0]<=1e-6;$("next").disabled=state.range[1]>=(state.session?.duration||0)-1e-6;
 }
 function navigate(direction) {const width=state.range[1]-state.range[0];setRange(state.range[0]+direction*width,state.range[1]+direction*width);}
+function zoom(factor) {const width=(state.range[1]-state.range[0])*factor;setRange(state.time-width/2,state.time+width/2);}
+// With a selection, the arrow keys move to the neighbouring section, an interval by its own width; the window follows when it leaves the view.
+function step(direction) {
+  const selected=state.selection,task=state.tasks.find(t=>t.id===selected?.task);
+  if(!selected)return navigate(direction);
+  const width=selected.end-selected.start,time=direction<0?selected.start-1e-6:selected.end;
+  const next=selected.kind==="interval"?{...selected,start:selected.start+direction*width,end:selected.end+direction*width}
+    :task&&time>=0&&selectionAt(task,state.predictions.get(task.id)||[],state.annotations,time,null,displayedEvents(task.id));
+  if(!next||next.start<-1e-6||next.end>state.session.duration+1e-6)return;
+  if(direction<0?next.start<state.range[0]:next.end>state.range[1])navigate(direction);
+  selectRegion(next);
+}
 function schedulePredictions() {
   // Loading starts now, not after the delay, so no "no prediction" flashes up meanwhile.
   state.loading=new Set(state.tasks.map(task=>task.id));
@@ -601,20 +615,30 @@ async function mutateAnnotations(action) {
     finally {state.mutation=false;renderContext();renderHistory();}
   }
 }
+async function correct(task,range,label,selection,progress) {
+  // Only events the server knows can be replaced; one shown only through a threshold is just added.
+  const event=selection.kind==="event"&&selectedCorrections(selection,task,state.annotations,modelEvents(task.id)).length?selection:null;
+  const saved=await mutateAnnotations(post=>saveCorrection({task,range,label,event},post,progress));
+  const last=saved?.[saved.length-1];
+  selectRegion({kind:task.kind==="epoch"?(range.count===1?"label":"interval"):"event",task:task.id,start:range.start,end:range.end,label,editId:last?.edit_id,eventId:last?.event_id});
+  notice(`${task.kind==="epoch"?t`${range.count} ${range.count===1?t("Epoche"):t("Epochen")} korrigiert`:event?t("Ereignis geändert"):t("Ereignis hinzugefügt")}.`);
+}
+// Number keys set the n-th class of the selected section and move on, for scoring epoch by epoch.
+async function setClass(index) {
+  const selected=state.selection,task=state.tasks.find(t=>t.id===selected?.task),label=task?.classes?.[index];
+  if(!label||state.mutation)return;
+  await correct(task,correctionRange(task,selected.start,selected.end,state.session.duration),label,selected);
+  step(1);
+}
 async function applyCorrection() {
   if(!state.correction||state.mutation)return;
   let count=0,total=0;
   try {
-    const {task,range}=dialogRange(),label=$("correction-label").value;
-    // Only events the server knows can be replaced; one shown only through a threshold is just added.
-    const event=state.correction.kind==="event"&&selectedCorrections(state.correction,task,state.annotations,modelEvents(task.id)).length?state.correction:null;
+    const {task,range}=dialogRange();
     show("correction-error",false);
     for(const control of $("correction-form").elements)control.disabled=true;
-    const saved=await mutateAnnotations(post=>saveCorrection({task,range,label,event},post,(done,all)=>{count=done;total=all;text("apply-correction",t`Speichern ${done}/${all}`);}));
-    const last=saved?.[saved.length-1];
-    selectRegion({kind:task.kind==="epoch"?(range.count===1?"label":"interval"):"event",task:task.id,start:range.start,end:range.end,label,editId:last?.edit_id,eventId:last?.event_id});
+    await correct(task,range,$("correction-label").value,state.correction,(done,all)=>{count=done;total=all;text("apply-correction",t`Speichern ${done}/${all}`);});
     $("correction-dialog").close();state.correction=null;
-    notice(`${task.kind==="epoch"?t`${range.count} ${range.count===1?t("Epoche"):t("Epochen")} korrigiert`:event?t("Ereignis geändert"):t("Ereignis hinzugefügt")}.`);
   } catch(error) {
     text("correction-error",`${count&&total>1?t`${count} von ${total} Epochen wurden gespeichert. `:""}${errorMessage(error)}`);show("correction-error");
   } finally {
@@ -928,7 +952,17 @@ bind("close-save",()=>{$("close-dialog").close();openExport(true);});
 bind("close-keep",()=>{rememberSession();closeView();});bind("close-delete",deleteSession);
 bind("help-open",()=>$("help-dialog").showModal());
 bind("inspector-toggle",()=>{const hidden=$("viewer").classList.toggle("inspector-hidden");$("inspector-toggle").setAttribute("aria-expanded",String(!hidden));});
-document.addEventListener("keydown",event=>{if(!state.session||document.querySelector("dialog[open]")||event.target.closest("input,select,textarea,button,summary"))return;if(event.key==="ArrowLeft"||event.key==="ArrowRight"){event.preventDefault();navigate(event.key==="ArrowLeft"?-1:1);}});
+const shortcuts={
+  ArrowLeft:event=>event.shiftKey?zoom(.5):step(-1),ArrowRight:event=>event.shiftKey?zoom(2):step(1),
+  Home:()=>setRange(0,state.range[1]-state.range[0]),End:()=>setRange(state.session.duration-(state.range[1]-state.range[0]),state.session.duration),
+  Escape:()=>selectTime(state.time),Enter:openCorrection,Delete:deleteSelectedCorrection,Backspace:deleteSelectedCorrection,
+  v:()=>setInteractionMode("pan"),m:()=>setInteractionMode("select"),z:()=>setInteractionMode("zoom"),"?":()=>$("help-dialog").showModal(),
+};
+document.addEventListener("keydown",event=>{
+  if(!state.session||event.defaultPrevented||event.ctrlKey||event.altKey||event.metaKey||document.querySelector("dialog[open]")||!$("selection-menu").hidden||event.target.closest("input,select,textarea,summary")||event.target.closest("button")&&event.key==="Enter")return;
+  const action=/^[1-9]$/.test(event.key)?()=>setClass(event.key-1):shortcuts[event.key.length===1?event.key.toLowerCase():event.key];
+  if(action){event.preventDefault();Promise.resolve(action(event)).catch(handleError);}
+});
 window.addEventListener("pagehide",()=>{rememberSession();sendPlot("close");state.jobStream?.close();});
 setInterval(()=>{if(state.session&&document.visibilityState==="visible")requestPlot("heartbeat");},45000);
 document.addEventListener("visibilitychange",()=>{if(state.session&&document.visibilityState==="visible"){requestPlot();refreshAnnotations().catch(handleError);}});

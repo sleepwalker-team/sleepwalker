@@ -1,4 +1,4 @@
-import {labelColor, labelTextColor, taskLabelColor} from "./colors.js?v=20261111-background";
+import {labelColor, labelTextColor, taskLabelColor} from "./colors.js?v=20261118-keys3";
 export {labelColor};
 // Background classes get no row of their own, so only tasks with several real classes expand.
 const realClasses=task=>task.classes.filter(label=>label!==task.background_class);
@@ -114,7 +114,8 @@ export class Timeline {
       event.preventDefault();
       const index = this.data.tasks.findIndex(t => t.id === this.data.taskId);
       const next = Math.max(0, Math.min(this.data.tasks.length - 1, index + (event.key === "ArrowUp" ? -1 : 1)));
-      if (this.data.tasks[next]) this.select(this.data.tasks[next].id, this.data.time);
+      const task = this.data.tasks[next];
+      if (task) this.select(task.id, this.data.time, this.hit({task}, this.data.time));
     });
   }
   panned(x, drag = this.drag) {
@@ -245,5 +246,5 @@ export class Timeline {
     c.textAlign="left";
   }
 }
-import {activeModelEvents, selectionAt} from "./corrections.js?v=20261111-background";
+import {activeModelEvents, selectionAt} from "./corrections.js?v=20261118-keys3";
 

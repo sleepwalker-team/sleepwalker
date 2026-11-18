@@ -172,12 +172,18 @@ def downsample(records: list, max_points: int) -> list:
         return records
     edges = np.linspace(0, len(records), max_points + 1).astype(int)
     reduced = []
-    for group in (records[a:b] for a, b in zip(edges, edges[1:])):
-        probabilities = {label: max(r.probabilities[label] for r in group) for label in group[0].probabilities}
-        if isinstance(group[0], PointPrediction):
-            reduced.append(PointPrediction(group[0].time, probabilities))
-        else:
-            reduced.append(IntervalPrediction(group[0].start, group[-1].end, max(probabilities, key=probabilities.__getitem__), probabilities))
+    for records_group in (records[a:b] for a, b in zip(edges, edges[1:])):
+        # A merged interval never spans a gap without predictions.
+        groups = [[records_group[0]]]
+        for record in records_group[1:]:
+            if isinstance(record, IntervalPrediction) and record.start > groups[-1][-1].end + 1e-6: groups.append([record])
+            else: groups[-1].append(record)
+        for group in groups:
+            probabilities = {label: max(r.probabilities[label] for r in group) for label in group[0].probabilities}
+            if isinstance(group[0], PointPrediction):
+                reduced.append(PointPrediction(group[0].time, probabilities))
+            else:
+                reduced.append(IntervalPrediction(group[0].start, group[-1].end, max(probabilities, key=probabilities.__getitem__), probabilities))
     return reduced
 
 

@@ -1,12 +1,12 @@
-import {t, language, locale, setLanguage, applyTranslations, translationFor, renderTranslation} from "./i18n.js?v=20261118-keys3";
-import {taskLabelColor} from "./colors.js?v=20261118-keys3";
-import {Timeline, currentPrediction, formatTime, thresholdEvents} from "./timeline.js?v=20261118-keys3";
-import {submitCompatibleModels} from "./inference.js?v=20261118-keys3";
-import {isMatched} from "./channels.js?v=20261118-keys3";
-import {openChannelDialog} from "./channel_dialog.js?v=20261118-keys3";
-import {correctionRange, saveCorrection, selectionAt, selectedCorrections} from "./corrections.js?v=20261118-keys3";
+import {t, language, locale, setLanguage, applyTranslations, translationFor, renderTranslation} from "./i18n.js?v=20261118-gaps";
+import {taskLabelColor} from "./colors.js?v=20261118-gaps";
+import {Timeline, currentPrediction, drawOverview, formatTime, thresholdEvents} from "./timeline.js?v=20261118-gaps";
+import {submitCompatibleModels} from "./inference.js?v=20261118-gaps";
+import {isMatched} from "./channels.js?v=20261118-gaps";
+import {openChannelDialog} from "./channel_dialog.js?v=20261118-gaps";
+import {activeModelEvents, correctionRange, saveCorrection, selectionAt, selectedCorrections} from "./corrections.js?v=20261118-gaps";
 
-import {knownSessions, sessionSnapshot, rememberKnownSession, sessionURL} from "./sessions.js?v=20261118-keys3";
+import {knownSessions, sessionSnapshot, rememberKnownSession, sessionURL} from "./sessions.js?v=20261118-gaps";
 
 const $ = id => document.getElementById(id);
 const localizedText = new Map();
@@ -27,7 +27,7 @@ const state = {
   annotations:{edits:[],labels:[],events:[]}, expanded:new Set(), absolute:false,
   view:makeViewId(), revision:0, frameReady:false, plotLoaded:false, generation:0, rangeRequest:0,
   predictionAbort:null, predictionTimer:null, job:null, jobStream:null, jobTimer:null, jobEpoch:0,
-  export:null, busy:false, mutation:false, inputIssues:new Map(), selection:null, mode:"pan", correction:null, displayRange:null, predictionRange:null,
+  export:null, busy:false, mutation:false, inputIssues:new Map(), selection:null, mode:"pan", correction:null, displayRange:null, predictionRange:null, overview:new Map(),
 };
 let profiles = readStorage(localStorage,"sleepwalker.servers",[]);
 if (!Array.isArray(profiles)) profiles = [];
@@ -182,7 +182,7 @@ function updateOpenButtons() {
 function setFile(file) {
   if (!file) return;
   if (!/\.edf$/i.test(file.name)) { notice(t("Bitte eine EDF-Datei auswählen."),true); return; }
-  state.file=file; text("file-name",file.name); text("file-size",`${(file.size/1024/1024).toLocaleString(locale(),{maximumFractionDigits:1})} MiB`); updateOpenButtons();
+  state.file=file; text("file-name",file.name); text("file-size",`${(file.size/1e6).toLocaleString(locale(),{maximumFractionDigits:1})} MB`); updateOpenButtons();
 }
 function upload(path,file,field) {
   return new Promise((resolve,reject) => {
@@ -295,7 +295,7 @@ async function activateSession(session,{title,saved}={}) {
   state.selection=null;state.correction=null;closeSelectionMenu();if($("correction-dialog").open)$("correction-dialog").close();
   state.view=makeViewId();
   state.plotLoaded=false;
-  state.displayRange=null;state.predictionRange=null;state.session=session; state.title=title || saved?.title || t("Aufzeichnung"); state.predictions=new Map();state.modelEvents=new Map();state.thresholds={...saved?.thresholds};state.annotations={edits:[],labels:[],events:[]};state.expanded=new Set((Array.isArray(saved?.expanded)?saved.expanded:[]).filter(id=>typeof id==="string"));state.inputIssues=new Map();renderInputIssues();
+  state.displayRange=null;state.predictionRange=null;state.session=session; state.title=title || saved?.title || t("Aufzeichnung"); state.predictions=new Map();state.modelEvents=new Map();state.overview=new Map();state.thresholds={...saved?.thresholds};state.annotations={edits:[],labels:[],events:[]};state.expanded=new Set((Array.isArray(saved?.expanded)?saved.expanded:[]).filter(id=>typeof id==="string"));state.inputIssues=new Map();renderInputIssues();
   const available=(session.signals||[]).map(s=>s.id);
   state.channels=Array.isArray(saved?.channels)?saved.channels.filter(c=>available.includes(c)):chooseChannels(session.signals||[]);
   if(!state.channels.length&&available.length)state.channels=chooseChannels(session.signals);
@@ -317,7 +317,15 @@ async function refreshTasks() {
   if(!state.session)return;const id=state.session.id,generation=state.generation;
   const result=await api(`${sessionPath(id)}/tasks`);
   if(generation!==state.generation)return;
-  state.tasks=result.tasks;updateTaskOptions();schedulePredictions();
+  state.tasks=result.tasks;updateTaskOptions();schedulePredictions();refreshOverview().catch(handleError);
+}
+// The whole night for the overview and for jumps: every epoch, and for event tasks just their events.
+async function refreshOverview() {
+  const id=state.session.id,generation=state.generation;
+  await Promise.all(state.tasks.filter(task=>task.kind!=="continuous").map(async task=>{
+    const data=await api(`${sessionPath(id)}/predictions/${encodeURIComponent(task.id)}?max_points=${task.kind==="epoch"?100000:2000}`);
+    if(generation===state.generation){state.overview.set(task.id,data);drawTimeline();}
+  }));
 }
 function updateTaskOptions() {
   state.tasks.sort((a,b)=>{const order=["sleep","sleep_stage","arousal","breathing","desaturation"];const ai=order.indexOf(a.id),bi=order.indexOf(b.id);return (ai<0?99:ai)-(bi<0?99:bi)||a.name.localeCompare(b.name);});
@@ -367,8 +375,30 @@ function renderRange() {
   $("window-size").value=choice?String(choice):Math.abs(width-(state.session?.duration||0))<1e-4?"all":"";
   $("previous").disabled=state.range[0]<=1e-6;$("next").disabled=state.range[1]>=(state.session?.duration||0)-1e-6;
 }
-function navigate(direction) {const width=state.range[1]-state.range[0];setRange(state.range[0]+direction*width,state.range[1]+direction*width);}
-function zoom(factor) {const width=(state.range[1]-state.range[0])*factor;setRange(state.time-width/2,state.time+width/2);}
+// Windows start on the epoch grid, so no epoch is cut at the edges.
+function snap(time) {const step=state.tasks.find(t=>t.kind==="epoch")?.resolution;return step?Math.round(time/step)*step:time;}
+function showFrom(start,width=state.range[1]-state.range[0]) {start=snap(start);setRange(start,start+width);}
+function navigate(direction) {showFrom(state.range[0]+direction*(state.range[1]-state.range[0]));}
+function zoom(factor) {const width=(state.range[1]-state.range[0])*factor;showFrom(state.time-width/2,width);}
+// Brings a section into view with some context before it in reading direction.
+function reveal(region,direction=1) {
+  const width=state.range[1]-state.range[0];
+  if(region.start<state.range[0]||region.end>state.range[1])showFrom(direction<0?region.end-width*2/3:region.start-width/3);
+}
+const uncertain=p=>Math.max(...Object.values(p.probabilities))<.6;
+// What needs a look in the selected track: an uncertain epoch or an event; with changes, an own change.
+function jump(direction,changes=false) {
+  const task=state.tasks.find(t=>t.id===state.taskId),data=state.overview.get(task?.id);if(!data)return;
+  const {labels,events}=state.annotations,own=[...labels.filter(l=>l.task===task.id).map(l=>({start:l.start,end:l.start+task.resolution})),...events.filter(e=>e.task===task.id)];
+  const items=changes?own:task.kind==="epoch"?data.predictions.filter(p=>uncertain(p)&&!own.some(l=>Math.abs(l.start-p.start)<1e-6))
+    :[...activeModelEvents(displayedEvents(task.id,data),state.annotations),...own];
+  items.sort((a,b)=>a.start-b.start);
+  const s=state.selection,from=s?(direction>0?s.end-1e-6:s.start+1e-6):state.time;
+  const item=direction>0?items.find(i=>i.start>from):items.findLast(i=>i.end<from);
+  const region=item&&selectionAt(task,data.predictions,state.annotations,(item.start+item.end)/2,null,displayedEvents(task.id,data));
+  if(!region)return notice(t("Keine weitere Stelle in dieser Spur."));
+  reveal(region,direction);selectRegion(region);
+}
 // With a selection, the arrow keys move to the neighbouring section, an interval by its own width; the window follows when it leaves the view.
 function step(direction) {
   const selected=state.selection,task=state.tasks.find(t=>t.id===selected?.task);
@@ -377,8 +407,7 @@ function step(direction) {
   const next=selected.kind==="interval"?{...selected,start:selected.start+direction*width,end:selected.end+direction*width}
     :task&&time>=0&&selectionAt(task,state.predictions.get(task.id)||[],state.annotations,time,null,displayedEvents(task.id));
   if(!next||next.start<-1e-6||next.end>state.session.duration+1e-6)return;
-  if(direction<0?next.start<state.range[0]:next.end>state.range[1])navigate(direction);
-  selectRegion(next);
+  reveal(next,direction);selectRegion(next);
 }
 function schedulePredictions() {
   // Loading starts now, not after the delay, so no "no prediction" flashes up meanwhile.
@@ -398,6 +427,9 @@ async function refreshPredictions() {
       const response=task.kind==="continuous"&&width>900?{predictions:[]}:await api(`${sessionPath(id)}/predictions/${encodeURIComponent(task.id)}?${new URLSearchParams({start:buffered[0],end:buffered[1]})}`,{signal:controller.signal});
       if(!current())return;
       state.predictions.set(task.id,response.predictions);state.modelEvents.set(task.id,response.events||[]);state.loading.delete(task.id);
+      // An event picked from the coarser overview snaps to its exact bounds.
+      const s=state.selection,hit=s?.task===task.id&&s.source==="model"&&selectionAt(task,response.predictions,state.annotations,(s.start+s.end)/2,null,displayedEvents(task.id));
+      if(hit?.source==="model")selectRegion(hit);
       renderContext();drawTimeline();
     }));
     if(current())state.predictionRange=buffered;
@@ -421,6 +453,7 @@ function renderTimelineLegend() {
 }
 function drawTimeline() {
   renderTimelineLegend();
+  drawOverview($("overview"),{tasks:state.tasks,overview:state.overview,events:id=>displayedEvents(id,state.overview.get(id)),annotations:state.annotations,duration:state.session?.duration,range:state.displayRange||state.range,left:timeline.left,right:timeline.right,title:t("Ganze Aufnahme")});
   timeline.update({tasks:state.tasks,predictions:state.predictions,modelEvents:new Map(state.tasks.map(task=>[task.id,displayedEvents(task.id)])),loading:state.loading,annotations:state.annotations,expanded:state.expanded,range:state.displayRange||state.range,mode:state.mode,time:state.time,taskId:state.taskId,selection:state.selection,timeLabel,taskName,className,t});
 }
 const timeline=new Timeline($("timeline"),{
@@ -493,12 +526,25 @@ function studyMeta(session) {
   if(sex)meta=t`${meta} · ${t`Geschlecht: ${sex}`}`;
   return meta;
 }
+// Active reverts by target, decided from the end like on the server: reverting a revert restores its target.
+function activeReverts(edits) {
+  const undoneBy=new Map();
+  for(const edit of [...edits].reverse())if(edit.operation==="revert"&&!undoneBy.has(edit.edit_id))undoneBy.set(edit.reverted_edit_id,edit);
+  return undoneBy;
+}
+// Undo reverts the latest active change; redo reverts the latest revert of a change.
+async function undo(redo=false) {
+  const edits=state.annotations.edits,undoneBy=activeReverts(edits),byId=new Map(edits.map(e=>[e.edit_id,e]));
+  const edit=redo?edits.findLast(e=>undoneBy.get(e.reverted_edit_id)===e&&byId.get(e.reverted_edit_id).operation!=="revert")
+    :edits.findLast(e=>e.operation!=="revert"&&!undoneBy.has(e.edit_id));
+  if(!edit)return;
+  await mutateAnnotations(post=>post({operation:"revert",edit_id:edit.edit_id}));
+  notice(redo?t("Änderung wiederhergestellt."):t("Änderung rückgängig gemacht."));
+}
 function renderHistory() {
   const container=$("history");container.replaceChildren();const edits=state.annotations.edits;
   if(!edits.length){container.append(element("p",t("Noch keine Änderungen."),"muted small"));return;}
-  // Active reverts by target, decided from the end like on the server: reverting a revert restores its target.
-  const byId=new Map(edits.map(e=>[e.edit_id,e])),undoneBy=new Map();
-  for(const edit of [...edits].reverse())if(edit.operation==="revert"&&!undoneBy.has(edit.edit_id))undoneBy.set(edit.reverted_edit_id,edit);
+  const byId=new Map(edits.map(e=>[e.edit_id,e])),undoneBy=activeReverts(edits);
   const shown=container.dataset.expanded==="true"?edits:[...edits].slice(-8);
   for(const edit of [...shown].reverse()) {
     const row=element("div",undefined,"history-item"),heading=element("div");
@@ -531,9 +577,10 @@ function selectRegion(selection,time) {
 }
 const modelEvents=task=>state.modelEvents.get(task)||[];
 // Without a threshold the server's events apply; a threshold changes only what is shown.
-function displayedEvents(id) {
+// The overview passes the whole night's data instead of the loaded window.
+function displayedEvents(id,{predictions=state.predictions.get(id)||[],events=modelEvents(id)}={}) {
   const task=state.tasks.find(t=>t.id===id),threshold=state.thresholds[id];
-  return task?.kind==="event"&&Number.isFinite(threshold)?thresholdEvents(task,state.predictions.get(id)||[],threshold):modelEvents(id);
+  return task?.kind==="event"&&Number.isFinite(threshold)?thresholdEvents(task,predictions,threshold):events;
 }
 function setThreshold(value) {
   if(value===null)delete state.thresholds[state.taskId];else state.thresholds[state.taskId]=value;
@@ -615,20 +662,25 @@ async function mutateAnnotations(action) {
     finally {state.mutation=false;renderContext();renderHistory();}
   }
 }
-async function correct(task,range,label,selection,progress) {
+async function correct(task,range,label,selection,{progress,quiet}={}) {
   // Only events the server knows can be replaced; one shown only through a threshold is just added.
   const event=selection.kind==="event"&&selectedCorrections(selection,task,state.annotations,modelEvents(task.id)).length?selection:null;
   const saved=await mutateAnnotations(post=>saveCorrection({task,range,label,event},post,progress));
   const last=saved?.[saved.length-1];
   selectRegion({kind:task.kind==="epoch"?(range.count===1?"label":"interval"):"event",task:task.id,start:range.start,end:range.end,label,editId:last?.edit_id,eventId:last?.event_id});
-  notice(`${task.kind==="epoch"?t`${range.count} ${range.count===1?t("Epoche"):t("Epochen")} korrigiert`:event?t("Ereignis geändert"):t("Ereignis hinzugefügt")}.`);
+  if(!quiet)notice(`${task.kind==="epoch"?t`${range.count} ${range.count===1?t("Epoche"):t("Epochen")} korrigiert`:event?t("Ereignis geändert"):t("Ereignis hinzugefügt")}.`);
 }
 // Number keys set the n-th class of the selected section and move on, for scoring epoch by epoch.
 async function setClass(index) {
   const selected=state.selection,task=state.tasks.find(t=>t.id===selected?.task),label=task?.classes?.[index];
   if(!label||state.mutation)return;
-  await correct(task,correctionRange(task,selected.start,selected.end,state.session.duration),label,selected);
+  await correct(task,correctionRange(task,selected.start,selected.end,state.session.duration),label,selected,{quiet:true});
   step(1);
+}
+// Space accepts the shown class of an epoch as a manual label.
+function accept() {
+  const selected=state.selection,task=state.tasks.find(t=>t.id===selected?.task);
+  if(selected)return task?.kind==="epoch"&&selected.kind==="prediction"?setClass(task.classes.indexOf(selected.label)):step(1);
 }
 async function applyCorrection() {
   if(!state.correction||state.mutation)return;
@@ -637,7 +689,7 @@ async function applyCorrection() {
     const {task,range}=dialogRange();
     show("correction-error",false);
     for(const control of $("correction-form").elements)control.disabled=true;
-    await correct(task,range,$("correction-label").value,state.correction,(done,all)=>{count=done;total=all;text("apply-correction",t`Speichern ${done}/${all}`);});
+    await correct(task,range,$("correction-label").value,state.correction,{progress:(done,all)=>{count=done;total=all;text("apply-correction",t`Speichern ${done}/${all}`);}});
     $("correction-dialog").close();state.correction=null;
   } catch(error) {
     text("correction-error",`${count&&total>1?t`${count} von ${total} Epochen wurden gespeichert. `:""}${errorMessage(error)}`);show("correction-error");
@@ -801,7 +853,7 @@ function closeView(expired=false) {
   if($("correction-dialog").open)$("correction-dialog").close();
   sendPlot("close");stopWatchingJob();state.predictionAbort?.abort();clearTimeout(state.predictionTimer);state.generation++;
   writeStorage(sessionStorage,"sleepwalker.session",null);setSessionURL(null);
-  state.session=null;state.tasks=[];state.predictions=new Map();state.modelEvents=new Map();state.annotations={edits:[],labels:[],events:[]};state.job=null;state.export=null;
+  state.session=null;state.tasks=[];state.predictions=new Map();state.modelEvents=new Map();state.overview=new Map();state.annotations={edits:[],labels:[],events:[]};state.job=null;state.export=null;
   setViewer(false);text("study-title",t("Aufzeichnung öffnen"));text("study-meta","");show("job-panel",false);
   for(const dialog of document.querySelectorAll("dialog[open]"))dialog.close();
   renderResume();if(!expired)refreshRecentSessions().catch(handleError);
@@ -830,7 +882,7 @@ window.addEventListener("message",event=>{
   if(data.type==="ready") {if(!state.frameReady){state.frameReady=true;requestPlot();}return;}
   if(data.type==="dismiss"){closeSelectionMenu();return;}
   if(!state.session)return;
-  if(data.type==="geometry") {if(Number.isFinite(data.left)&&Number.isFinite(data.right))timeline.geometry(data.left,data.right);return;}
+  if(data.type==="geometry") {if(Number.isFinite(data.left)&&Number.isFinite(data.right)){timeline.geometry(data.left,data.right);drawTimeline();}return;}
   if(data.type==="status") {
     const status=data.status;if(status.session!==state.session.id||status.view!==state.view)return;
     if(Number.isInteger(status.revision)&&status.revision<state.revision)return;
@@ -955,14 +1007,30 @@ bind("inspector-toggle",()=>{const hidden=$("viewer").classList.toggle("inspecto
 const shortcuts={
   ArrowLeft:event=>event.shiftKey?zoom(.5):step(-1),ArrowRight:event=>event.shiftKey?zoom(2):step(1),
   Home:()=>setRange(0,state.range[1]-state.range[0]),End:()=>setRange(state.session.duration-(state.range[1]-state.range[0]),state.session.duration),
-  Escape:()=>selectTime(state.time),Enter:openCorrection,Delete:deleteSelectedCorrection,Backspace:deleteSelectedCorrection,
+  Escape:()=>selectTime(state.time),Enter:openCorrection," ":accept,
+  n:event=>jump(event.shiftKey?-1:1),e:event=>jump(event.shiftKey?-1:1,true),Delete:deleteSelectedCorrection,Backspace:deleteSelectedCorrection,
   v:()=>setInteractionMode("pan"),m:()=>setInteractionMode("select"),z:()=>setInteractionMode("zoom"),"?":()=>$("help-dialog").showModal(),
 };
 document.addEventListener("keydown",event=>{
-  if(!state.session||event.defaultPrevented||event.ctrlKey||event.altKey||event.metaKey||document.querySelector("dialog[open]")||!$("selection-menu").hidden||event.target.closest("input,select,textarea,summary")||event.target.closest("button")&&event.key==="Enter")return;
-  const action=/^[1-9]$/.test(event.key)?()=>setClass(event.key-1):shortcuts[event.key.length===1?event.key.toLowerCase():event.key];
+  if(!state.session||event.defaultPrevented||event.altKey||document.querySelector("dialog[open]")||!$("selection-menu").hidden||event.target.closest("input,select,textarea,summary")||event.target.closest("button")&&["Enter"," "].includes(event.key))return;
+  const key=event.key.length===1?event.key.toLowerCase():event.key;
+  const action=event.ctrlKey||event.metaKey?{z:()=>undo(event.shiftKey),y:()=>undo(true)}[key]:/^[1-9]$/.test(key)?()=>setClass(key-1):shortcuts[key];
   if(action){event.preventDefault();Promise.resolve(action(event)).catch(handleError);}
 });
+// Keys pressed in the signal plot work as everywhere else.
+$("signal-frame").addEventListener("load",()=>$("signal-frame").contentWindow.addEventListener("keydown",event=>{
+  if(event.target.closest?.("input,select,textarea"))return;
+  const copy=new KeyboardEvent("keydown",event);document.body.dispatchEvent(copy);if(copy.defaultPrevented)event.preventDefault();
+}));
+// Clicking or dragging in the overview moves the window there.
+const overview=$("overview"),overviewStart=event=>{
+  const rect=overview.getBoundingClientRect(),width=state.range[1]-state.range[0];
+  return snap((event.clientX-rect.left-timeline.left)/(rect.width-timeline.left-timeline.right)*state.session.duration-width/2);
+};
+overview.addEventListener("pointerdown",event=>{if(state.session&&event.button===0){overview.setPointerCapture(event.pointerId);const start=overviewStart(event);previewRange(start,start+state.range[1]-state.range[0]);}});
+overview.addEventListener("pointermove",event=>{if(overview.hasPointerCapture(event.pointerId)){const start=overviewStart(event);previewRange(start,start+state.range[1]-state.range[0]);}});
+overview.addEventListener("pointerup",event=>{if(overview.hasPointerCapture(event.pointerId))showFrom(overviewStart(event));});
+new ResizeObserver(()=>{if(state.session)drawTimeline();}).observe(overview);
 window.addEventListener("pagehide",()=>{rememberSession();sendPlot("close");state.jobStream?.close();});
 setInterval(()=>{if(state.session&&document.visibilityState==="visible")requestPlot("heartbeat");},45000);
 document.addEventListener("visibilitychange",()=>{if(state.session&&document.visibilityState==="visible"){requestPlot();refreshAnnotations().catch(handleError);}});

@@ -282,6 +282,21 @@ def test_get_predictions_merges_intervals_to_max_points_keeping_peaks() -> None:
     assert body["events"] == [{"id": "model:arousal:5000", "start": 5.0, "end": 10.0, "label": "arousal", "confidence": 0.7}]
 
 
+def test_get_predictions_does_not_merge_intervals_across_gaps() -> None:
+    app, session = create_prediction_app(
+        task="arousal",
+        classes=("no_arousal", "arousal"),
+        resolution=5.0,
+        frame=pd.DataFrame({"time": [2.5, 7.5, 22.5], "prob__no_arousal": [0.9, 0.3, 0.8], "prob__arousal": [0.1, 0.7, 0.2]}),
+        kind=PredictionKind.EVENT,
+    )
+
+    with TestClient(app) as client:
+        body = client.get(f"/api/v1/sessions/{session.id}/predictions/arousal?max_points=2").json()
+
+    assert [(p["start"], p["end"]) for p in body["predictions"]] == [(0.0, 5.0), (5.0, 10.0), (20.0, 25.0)]
+
+
 def test_get_predictions_merges_continuous_samples_to_max_points() -> None:
     app, session = create_prediction_app(
         task="arousal",

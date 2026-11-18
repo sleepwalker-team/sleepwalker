@@ -1,4 +1,4 @@
-import {labelColor, labelTextColor, taskLabelColor} from "./colors.js?v=20261118-keys3";
+import {labelColor, labelTextColor, taskLabelColor} from "./colors.js?v=20261118-gaps";
 export {labelColor};
 // Background classes get no row of their own, so only tasks with several real classes expand.
 const realClasses=task=>task.classes.filter(label=>label!==task.background_class);
@@ -35,12 +35,40 @@ export function formatTime(seconds, fractional = false) {
   return `${String(hours).padStart(2,"0")}:${String(minutes).padStart(2,"0")}:${String(secs).padStart(2,"0")}${fractional && t % 1 > .001 ? (t % 1).toFixed(1).slice(1) : ""}`;
 }
 
+// The whole recording as a minimap: each task's epochs or events in a thin row, manual changes on top,
+// and everything outside the shown window faded.
+export function drawOverview(canvas, {tasks, overview, events, annotations, duration, range, left, right, title}) {
+  const rows = tasks.filter(task => overview.has(task.id)), width = canvas.clientWidth, ratio = window.devicePixelRatio || 1;
+  const height = rows.length ? Math.max(34, rows.length * 8 + 10) : 0;
+  canvas.hidden = !rows.length; canvas.style.height = `${height}px`; canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+  if (!height || !width || !duration) return;
+  const c = canvas.getContext("2d"), style = getComputedStyle(canvas), color = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
+  c.scale(ratio, ratio);
+  const xx = time => left + time / duration * (width - left - right), top = (height - rows.length * 8 + 2) / 2;
+  const bar = (task, label, start, end, y) => { c.fillStyle = taskLabelColor(task, label); c.fillRect(xx(start), y, Math.max(1, xx(end) - xx(start)), 6); };
+  c.textBaseline = "middle";
+  c.font = "bold 11px Arial, sans-serif"; c.fillStyle = color("--ink", "#262a2c"); c.fillText(title, 12, height / 2, left - 20);
+  rows.forEach((task, i) => {
+    const y = top + i * 8, {predictions = []} = overview.get(task.id);
+    if (task.kind === "epoch") for (const p of predictions) bar(task, p.label, p.start, p.end, y);
+    else for (const e of activeModelEvents(events(task.id), annotations)) bar(task, e.label, e.start, e.end, y);
+    for (const l of annotations.labels.filter(l => l.task === task.id)) bar(task, l.label, l.start, l.start + task.resolution, y);
+    for (const e of annotations.events.filter(e => e.task === task.id)) bar(task, e.label, e.start, e.end, y);
+  });
+  const x0 = xx(range[0]), x1 = Math.max(x0 + 2, xx(range[1]));
+  c.globalAlpha = .7; c.fillStyle = color("--subtle-bg", "#f7f7f5");
+  c.fillRect(left, 0, x0 - left, height); c.fillRect(x1, 0, width - right - x1, height); c.globalAlpha = 1;
+  c.strokeStyle = color("--selection", "#161a1c"); c.lineWidth = 1.5; c.strokeRect(x0, 2, x1 - x0, height - 4);
+}
+
 export class Timeline {
   // preview(range) moves the view while a gesture runs; commit(range) settles it, like the signal plot.
   constructor(canvas, {select, interval, toggle, context, preview, commit}) {
     this.canvas = canvas; this.select = select; this.interval = interval; this.toggle = toggle; this.context = context;
     this.preview = preview; this.commit = commit;
     this.left = 126; this.right = 22; this.rows = []; this.data = null; this.drag = null; this.wheelTarget = null; this.wheelTimer = null;
+    this.tip = document.createElement("div"); this.tip.className = "timeline-tip"; this.tip.hidden = true; document.body.append(this.tip);
+    canvas.addEventListener("pointerleave", () => { this.tip.hidden = true; });
     new ResizeObserver(() => this.draw()).observe(canvas.parentElement);
     canvas.addEventListener("pointerdown", event => {
       if (!this.data || event.button !== 0) return;
@@ -52,6 +80,7 @@ export class Timeline {
     });
     canvas.addEventListener("pointermove", event => {
       const p = this.position(event), row = this.rows.find(r => p.y >= r.y && p.y <= r.y + r.height);
+      this.tip.hidden = true;
       if (this.drag?.pan) {
         this.drag.current = p.x; this.drag.moved ||= Math.abs(p.x - this.drag.x) > 2;
         if (this.drag.moved) this.preview(this.panned(p.x));
@@ -61,7 +90,10 @@ export class Timeline {
       if (!row || p.x < this.left || !this.data) return;
       const time = this.timeAt(p.x);
       const selected = this.hit(row,time);
-      canvas.title = `${this.data.taskName(row.task)} · ${this.data.timeLabel(time)} · ${selected ? this.data.className(selected.label) + (["label","event"].includes(selected.kind)&&selected.source!=="model"?this.data.t(" · manuell"):"") : this.data.t("Keine Vorhersage")}`;
+      const value = selected?.kind === "prediction" ? currentPrediction(row.task, this.data.predictions.get(row.task.id) || [], time)?.probabilities?.[selected.label] : null;
+      this.tip.textContent = `${this.data.taskName(row.task)} · ${this.data.timeLabel(time)} · ${selected ? this.data.className(selected.label) + (["label","event"].includes(selected.kind)&&selected.source!=="model"?this.data.t(" · manuell"):"") + (Number.isFinite(value) ? ` · ${Math.round(value * 100)} %` : "") : this.data.t("Keine Vorhersage")}`;
+      this.tip.hidden = false;
+      Object.assign(this.tip.style, {left:`${Math.min(event.clientX + 14, innerWidth - this.tip.offsetWidth - 8)}px`, top:`${event.clientY + 16}px`});
     });
     canvas.addEventListener("pointerup", event => {
       if (!this.drag) return;
@@ -246,5 +278,5 @@ export class Timeline {
     c.textAlign="left";
   }
 }
-import {activeModelEvents, selectionAt} from "./corrections.js?v=20261118-keys3";
+import {activeModelEvents, selectionAt} from "./corrections.js?v=20261118-gaps";
 

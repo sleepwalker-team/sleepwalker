@@ -1,12 +1,12 @@
-import {t, language, locale, setLanguage, applyTranslations, translationFor, renderTranslation} from "./i18n.js?v=20261118-gaps";
-import {taskLabelColor} from "./colors.js?v=20261118-gaps";
-import {Timeline, currentPrediction, drawOverview, formatTime, thresholdEvents} from "./timeline.js?v=20261118-gaps";
-import {submitCompatibleModels} from "./inference.js?v=20261118-gaps";
-import {isMatched} from "./channels.js?v=20261118-gaps";
-import {openChannelDialog} from "./channel_dialog.js?v=20261118-gaps";
-import {activeModelEvents, correctionRange, saveCorrection, selectionAt, selectedCorrections} from "./corrections.js?v=20261118-gaps";
+import {t, language, locale, setLanguage, applyTranslations, translationFor, renderTranslation} from "./i18n.js?v=20261118-polish";
+import {taskLabelColor} from "./colors.js?v=20261118-polish";
+import {Timeline, currentPrediction, drawOverview, formatTime, thresholdEvents} from "./timeline.js?v=20261118-polish";
+import {submitCompatibleModels} from "./inference.js?v=20261118-polish";
+import {isMatched} from "./channels.js?v=20261118-polish";
+import {openChannelDialog} from "./channel_dialog.js?v=20261118-polish";
+import {activeModelEvents, correctionRange, saveCorrection, selectionAt, selectedCorrections} from "./corrections.js?v=20261118-polish";
 
-import {knownSessions, sessionSnapshot, rememberKnownSession, sessionURL} from "./sessions.js?v=20261118-gaps";
+import {knownSessions, sessionSnapshot, rememberKnownSession, sessionURL} from "./sessions.js?v=20261118-polish";
 
 const $ = id => document.getElementById(id);
 const localizedText = new Map();
@@ -62,8 +62,11 @@ function forgetSession(id) {
   if(readStorage(sessionStorage,"sleepwalker.session",null)?.id===id)writeStorage(sessionStorage,"sleepwalker.session",null);
 }
 
+// Confirmations fade on their own; errors stay until dismissed.
+let noticeTimer;
 function notice(message, error=false) {
   text("notice-text",message); $("notice").classList.toggle("error",error); show("notice");
+  clearTimeout(noticeTimer);if(!error)noticeTimer=setTimeout(()=>show("notice",false),5000);
 }
 function errorMessage(error) {
   const messages = {
@@ -324,7 +327,7 @@ async function refreshOverview() {
   const id=state.session.id,generation=state.generation;
   await Promise.all(state.tasks.filter(task=>task.kind!=="continuous").map(async task=>{
     const data=await api(`${sessionPath(id)}/predictions/${encodeURIComponent(task.id)}?max_points=${task.kind==="epoch"?100000:2000}`);
-    if(generation===state.generation){state.overview.set(task.id,data);drawTimeline();}
+    if(generation===state.generation){state.overview.set(task.id,data);state.overviewRevision=(state.overviewRevision||0)+1;drawTimeline();}
   }));
 }
 function updateTaskOptions() {
@@ -453,7 +456,8 @@ function renderTimelineLegend() {
 }
 function drawTimeline() {
   renderTimelineLegend();
-  drawOverview($("overview"),{tasks:state.tasks,overview:state.overview,events:id=>displayedEvents(id,state.overview.get(id)),annotations:state.annotations,duration:state.session?.duration,range:state.displayRange||state.range,left:timeline.left,right:timeline.right,title:t("Ganze Aufnahme")});
+  drawOverview($("overview"),{tasks:state.tasks,overview:state.overview,events:id=>displayedEvents(id,state.overview.get(id)),annotations:state.annotations,duration:state.session?.duration,range:state.displayRange||state.range,left:timeline.left,right:timeline.right,title:t("Ganze Aufnahme"),
+    key:[state.overviewRevision,state.tasks.length,state.annotations.edits.length,JSON.stringify(state.thresholds),document.documentElement.dataset.theme,language()].join("|")});
   timeline.update({tasks:state.tasks,predictions:state.predictions,modelEvents:new Map(state.tasks.map(task=>[task.id,displayedEvents(task.id)])),loading:state.loading,annotations:state.annotations,expanded:state.expanded,range:state.displayRange||state.range,mode:state.mode,time:state.time,taskId:state.taskId,selection:state.selection,timeLabel,taskName,className,t});
 }
 const timeline=new Timeline($("timeline"),{

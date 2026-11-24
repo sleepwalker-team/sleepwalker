@@ -101,7 +101,7 @@ class PredictionStore:
             return self._results.get((session_id, task))
 
     def mapped(self, result: PredictionResult, recording_start: datetime) -> tuple[list[IntervalPrediction | PointPrediction], list[ModelEvent]]:
-        """Records and events of a result, computed once: results are replaced, never changed in place."""
+        """Records and events of a result, computed once and cached."""
         key = (result.session_id, result.task)
         with self._lock:
             cached = self._mapped.get(key)
@@ -150,16 +150,16 @@ def map_predictions(result: PredictionResult, recording_start: datetime) -> list
 
 
 def model_events(result: PredictionResult, recording_start: datetime) -> list[ModelEvent]:
-    """Merge adjacent intervals with the same non-background class; IDs are stable across export and import."""
+    """Event-model predicts small windows. model_events merges adjacent intervals with the same non-background class; IDs are stable across export and import."""
     if result.kind != PredictionKind.EVENT:
         return []
     background = background_class(result.classes)
     groups: list[list[IntervalPrediction]] = []
     for interval in map_predictions(result, recording_start):
-        if interval.label == background:
+        if interval.label == background: #background events do not get merged
             continue
         last = groups[-1][-1] if groups else None
-        if last and last.label == interval.label and math.isclose(last.end, interval.start, abs_tol=1e-6):
+        if last and last.label == interval.label and math.isclose(last.end, interval.start, abs_tol=1e-6): #check if append or new event
             groups[-1].append(interval)
         else:
             groups.append([interval])

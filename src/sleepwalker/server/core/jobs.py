@@ -267,7 +267,7 @@ class JobExecutor:
         except JobCancelledError:
             return jobs.mark_cancelled(job_id)
         except Exception as exc:
-            # A cancellation wins over whatever failure it may have provoked.
+            # due to multithreading check again fpr cancelation
             if jobs.is_cancellation_requested(job_id):
                 return jobs.mark_cancelled(job_id)
             return jobs.mark_failed(job_id, to_job_error(job_id, exc))

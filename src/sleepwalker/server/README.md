@@ -169,9 +169,12 @@ derivations are a clinical decision; the API only applies what the client chose.
 class's highest probability, so short peaks stay visible, and `downsampled` is true.
 `events` and `effective` are never reduced.
 
-Prediction kinds are `epoch`, `continuous` and `event`. Today's packages produce
-only `epoch`, and a manifest has no way yet to declare another kind; viewing,
-correcting and exporting already handle all three.
+Prediction kinds are `epoch`, `continuous` and `event`. A manifest cannot declare the
+kind yet, so `background_class` guesses it from the class names: a model with exactly
+one background class (such as `no_arousal`, `no desaturation` or `regular breathing`)
+is `event`, every other model is `epoch`. With today's packages, `sleep` is `epoch` and
+`arousal`, `breathing` and `desaturation` are `event`. Inference does not accept
+`continuous` output yet; viewing, correcting and exporting already handle all three.
 
 ## Jobs
 

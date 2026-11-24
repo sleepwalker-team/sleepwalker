@@ -1,7 +1,7 @@
 /* Dialog that connects model inputs (left) to EDF signals (right) with lines. */
-import {t} from "./i18n.js?v=20261118-gaps";
-import {palette} from "./colors.js?v=20261118-gaps";
-import {canStart, duplicateInputs, inferenceRequest, initialMapping, isManual, openInputs} from "./channels.js?v=20261118-gaps";
+import {t} from "./i18n.js?v=20261118-polish";
+import {palette} from "./colors.js?v=20261118-polish";
+import {canStart, duplicateInputs, inferenceRequest, initialMapping, isManual, openInputs} from "./channels.js?v=20261118-polish";
 
 const SVG = "http://www.w3.org/2000/svg";
 const $ = id => document.getElementById(id);

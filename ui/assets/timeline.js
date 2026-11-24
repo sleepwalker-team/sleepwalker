@@ -1,4 +1,4 @@
-import {labelColor, labelTextColor, taskLabelColor} from "./colors.js?v=20261118-gaps";
+import {labelColor, labelTextColor, taskLabelColor} from "./colors.js?v=20261118-polish";
 export {labelColor};
 // Background classes get no row of their own, so only tasks with several real classes expand.
 const realClasses=task=>task.classes.filter(label=>label!==task.background_class);
@@ -35,26 +35,39 @@ export function formatTime(seconds, fractional = false) {
   return `${String(hours).padStart(2,"0")}:${String(minutes).padStart(2,"0")}:${String(secs).padStart(2,"0")}${fractional && t % 1 > .001 ? (t % 1).toFixed(1).slice(1) : ""}`;
 }
 
+// Reallocating a canvas is expensive, so its backing store changes only with its size.
+function fit(canvas, width, height) {
+  const ratio = window.devicePixelRatio || 1, w = Math.round(width * ratio), h = Math.round(height * ratio);
+  if (canvas.width !== w || canvas.height !== h) { canvas.style.height = `${height}px`; canvas.width = w; canvas.height = h; }
+  const c = canvas.getContext("2d"); c.setTransform(ratio, 0, 0, ratio, 0, 0); c.clearRect(0, 0, width, height);
+  return c;
+}
+let overviewCache = null;
 // The whole recording as a minimap: each task's epochs or events in a thin row, manual changes on top,
 // and everything outside the shown window faded.
-export function drawOverview(canvas, {tasks, overview, events, annotations, duration, range, left, right, title}) {
-  const rows = tasks.filter(task => overview.has(task.id)), width = canvas.clientWidth, ratio = window.devicePixelRatio || 1;
+// The rows are drawn once into a cached bitmap; a pan or zoom only moves the window over it.
+export function drawOverview(canvas, {tasks, overview, events, annotations, duration, range, left, right, title, key}) {
+  const rows = tasks.filter(task => overview.has(task.id)), width = canvas.clientWidth;
   const height = rows.length ? Math.max(34, rows.length * 8 + 10) : 0;
-  canvas.hidden = !rows.length; canvas.style.height = `${height}px`; canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+  canvas.hidden = !rows.length;
   if (!height || !width || !duration) return;
-  const c = canvas.getContext("2d"), style = getComputedStyle(canvas), color = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
-  c.scale(ratio, ratio);
-  const xx = time => left + time / duration * (width - left - right), top = (height - rows.length * 8 + 2) / 2;
-  const bar = (task, label, start, end, y) => { c.fillStyle = taskLabelColor(task, label); c.fillRect(xx(start), y, Math.max(1, xx(end) - xx(start)), 6); };
-  c.textBaseline = "middle";
-  c.font = "bold 11px Arial, sans-serif"; c.fillStyle = color("--ink", "#262a2c"); c.fillText(title, 12, height / 2, left - 20);
-  rows.forEach((task, i) => {
-    const y = top + i * 8, {predictions = []} = overview.get(task.id);
-    if (task.kind === "epoch") for (const p of predictions) bar(task, p.label, p.start, p.end, y);
-    else for (const e of activeModelEvents(events(task.id), annotations)) bar(task, e.label, e.start, e.end, y);
-    for (const l of annotations.labels.filter(l => l.task === task.id)) bar(task, l.label, l.start, l.start + task.resolution, y);
-    for (const e of annotations.events.filter(e => e.task === task.id)) bar(task, e.label, e.start, e.end, y);
-  });
+  const c = fit(canvas, width, height), style = getComputedStyle(canvas), color = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
+  const xx = time => left + time / duration * (width - left - right), cacheKey = `${key}|${canvas.width}x${canvas.height}|${left}|${right}`;
+  if (overviewCache?.key !== cacheKey) {
+    const image = document.createElement("canvas"); image.width = canvas.width; image.height = canvas.height;
+    const b = image.getContext("2d"), top = (height - rows.length * 8 + 2) / 2; b.scale(canvas.width / width, canvas.height / height);
+    const bar = (task, label, start, end, y) => { b.fillStyle = taskLabelColor(task, label); b.fillRect(xx(start), y, Math.max(1, xx(end) - xx(start)), 6); };
+    b.textBaseline = "middle"; b.font = "bold 11px Arial, sans-serif"; b.fillStyle = color("--ink", "#262a2c"); b.fillText(title, 12, height / 2, left - 20);
+    rows.forEach((task, i) => {
+      const y = top + i * 8, {predictions = []} = overview.get(task.id);
+      if (task.kind === "epoch") for (const p of predictions) bar(task, p.label, p.start, p.end, y);
+      else for (const e of activeModelEvents(events(task.id), annotations)) bar(task, e.label, e.start, e.end, y);
+      for (const l of annotations.labels) if (l.task === task.id) bar(task, l.label, l.start, l.start + task.resolution, y);
+      for (const e of annotations.events) if (e.task === task.id) bar(task, e.label, e.start, e.end, y);
+    });
+    overviewCache = {key:cacheKey, image};
+  }
+  c.drawImage(overviewCache.image, 0, 0, width, height);
   const x0 = xx(range[0]), x1 = Math.max(x0 + 2, xx(range[1]));
   c.globalAlpha = .7; c.fillStyle = color("--subtle-bg", "#f7f7f5");
   c.fillRect(left, 0, x0 - left, height); c.fillRect(x1, 0, width - right - x1, height); c.globalAlpha = 1;
@@ -169,9 +182,7 @@ export class Timeline {
       const classes = expanded.has(task.id) && expandable(task) ? realClasses(task) : [null];
       for (const klass of classes) { this.rows.push({task, klass, y, height:32}); y += 35; }
     }
-    const height = Math.max(92, y + 48), ratio = window.devicePixelRatio || 1;
-    this.canvas.style.height = `${height}px`; this.canvas.width = Math.round(this.width * ratio); this.canvas.height = Math.round(height * ratio);
-    const c = this.canvas.getContext("2d"); c.scale(ratio,ratio); c.clearRect(0,0,this.width,height);
+    const height = Math.max(92, y + 48), c = fit(this.canvas, this.width, height);
     c.font = "11px Arial, sans-serif"; c.textBaseline = "middle";
     const plotWidth = this.width - this.left - this.right;
     const xx = t => this.left + (t - range[0]) / (range[1] - range[0]) * plotWidth;
@@ -229,9 +240,11 @@ export class Timeline {
         if (range[1]-range[0] > 900) { c.fillStyle=muted; c.fillText(t("Für kontinuierliche Werte auf höchstens 15 min zoomen"),this.left+8,y+15); }
       } else {
         const active=activeModelEvents(modelEvents.get(task.id)||[],annotations);
+        // A set, not a search per block: after a fully scored night this runs for every block on every frame.
+        const labelled=new Set(annotations.labels.filter(e=>e.task===task.id).map(e=>Math.round(e.start*1e3)));
         let next=0;
         for (const p of items) {
-          if (annotations.labels.some(e => e.task===task.id && Math.abs(e.start-p.start)<1e-6)) continue;
+          if (labelled.has(Math.round(p.start*1e3))) continue;
           // Event tasks show only blocks inside a shown event, in the event's class: a lower
           // threshold reveals more blocks, while opacity still follows each block's probability.
           let label = p.label;
@@ -278,5 +291,5 @@ export class Timeline {
     c.textAlign="left";
   }
 }
-import {activeModelEvents, selectionAt} from "./corrections.js?v=20261118-gaps";
+import {activeModelEvents, selectionAt} from "./corrections.js?v=20261118-polish";
 

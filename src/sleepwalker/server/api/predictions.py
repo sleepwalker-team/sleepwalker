@@ -38,7 +38,7 @@ def get_predictions(session: SessionDep, task_id: str, predictions: Predictions,
         raise bad_request("Prediction time range is invalid.", {"start": start, "end": range_end}, code="INVALID_TIME_RANGE")
 
     # Records are sorted by time, so the requested range is a slice.
-    mapped, model_events = predictions.mapped(result, session.recording_start)
+    mapped, model_events = predictions.mapped(result, session.recording_start) #remapping from pandas dataframe to sorted python objects
     if result.kind == PredictionKind.CONTINUOUS:
         time = attrgetter("time")
         visible = mapped[bisect_left(mapped, start, key=time):bisect_left(mapped, range_end, key=time)] #bisect searches in sorted list with binary search the correct index

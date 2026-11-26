@@ -2,17 +2,16 @@
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 from threading import RLock
 from typing import Any
 
-import numpy as np
-import pyedflib
 from plotly.subplots import make_subplots
 from plotly_resampler import FigureResampler
 
+from sleepwalker.core.signal import read_edf_native
+
 from ..core.sessions import Session, SessionService, SessionState
-from .signals import SignalNotFoundError, read_chunks
+from .signals import SignalNotFoundError
 
 
 class PlotSessionNotFoundError(LookupError):
@@ -21,46 +20,6 @@ class PlotSessionNotFoundError(LookupError):
 
 class PlotFigureNotFoundError(LookupError):
     pass
-
-
-@dataclass(frozen=True)
-class HighFrequencySignal:
-    signal_id: str
-    times: np.ndarray
-    values: np.ndarray
-
-
-class EdfPlotSignalReader:
-    """Load selected full-resolution signals into NumPy"""
-
-    def read(self, source_path: Path, signals: Sequence[str]) -> list[HighFrequencySignal]:
-        reader = pyedflib.EdfReader(str(source_path))
-        try:
-            labels = reader.getSignalLabels()
-            counts = reader.getNSamples()
-            axes = {}
-            loaded = []
-            for signal in signals:
-                try:
-                    index = labels.index(signal)
-                except ValueError as exc:
-                    raise SignalNotFoundError(signal) from exc
-                count = int(counts[index])
-                sample_rate = float(reader.getSampleFrequency(index))
-                if count <= 0 or not np.isfinite(sample_rate) or sample_rate <= 0:
-                    raise ValueError("Signal has no samples or an invalid sample rate.")
-                key = (count, sample_rate)
-                if key not in axes:
-                    times = np.arange(count, dtype=np.float64)
-                    times /= sample_rate
-                    axes[key] = times
-                values = np.empty(count, dtype=np.float32)
-                for start, chunk in read_chunks(reader, index, 0, count):
-                    values[start:start + len(chunk)] = chunk
-                loaded.append(HighFrequencySignal(signal, axes[key], values))
-            return loaded
-        finally:
-            reader.close()
 
 
 def create_resampler(signals: Sequence[str], units: dict[str, str], max_points: int):
@@ -78,9 +37,8 @@ class PlotView:
 
 
 class PlotlyService:
-    def __init__(self, session_service: SessionService, *, signal_reader: EdfPlotSignalReader | None = None, figure_factory: Callable = create_resampler):
+    def __init__(self, session_service: SessionService, *, figure_factory: Callable = create_resampler):
         self.session_service = session_service
-        self.signal_reader = signal_reader if signal_reader is not None else EdfPlotSignalReader()
         self.figure_factory = figure_factory
         self._views: dict[tuple[str, str], PlotView] = {}
         self._pending: dict[tuple[str, str], object] = {}
@@ -116,13 +74,13 @@ class PlotlyService:
         try:
             # Import optional dependencies before loading any full-resolution arrays.
             figure = self.figure_factory(signals, session.edf["units"], max_points)
-            data = self.signal_reader.read(session.source_files[0], signals)
-            if len(data) != len(signals):
-                raise ValueError("Plot reader did not return all requested signals.")
-            for row, (signal, samples) in enumerate(zip(signals, data), start=1):
-                if samples.signal_id != signal or len(samples.times) != len(samples.values) or not len(samples.times):
-                    raise ValueError("Plot reader returned inconsistent signal data.")
-                figure.add_trace({"type": "scattergl", "name": signal, "mode": "lines"}, hf_x=samples.times, hf_y=samples.values, row=row, col=1)
+            groups = read_edf_native(session.source_files[0], signals, None, None)  # {sample rate: frame with absolute time index}
+            times = {rate: (frame.index - session.edf["start"]).total_seconds().to_numpy() for rate, frame in groups.items()}
+            for row, signal in enumerate(signals, start=1):
+                rate = next((rate for rate, frame in groups.items() if signal in frame), None)
+                if rate is None:
+                    raise SignalNotFoundError(signal)
+                figure.add_trace({"type": "scattergl", "name": signal, "mode": "lines"}, hf_x=times[rate], hf_y=groups[rate][signal].to_numpy(), row=row, col=1)
             initial = figure.to_plotly_json()
             with self._lock:
                 # DELETE/close or a newer selection must not resurrect an old figure.

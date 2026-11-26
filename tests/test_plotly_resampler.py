@@ -1,9 +1,10 @@
 import numpy as np
+import pandas as pd
 import pytest
 
 from dash import Dash, dcc, html, no_update
 
-from sleepwalker.server.recording.plots import HighFrequencySignal, PlotlyService
+from sleepwalker.server.recording.plots import PlotlyService
 from sleepwalker.server.core.sessions import SessionService
 from sleepwalker.server.core.sessions import SessionState
 from tests.utils import edf_meta
@@ -17,17 +18,18 @@ class ArrayReader:
         self.values = np.sin(self.times)
         self.values[50_123] = 20.
 
-    def read(self, _path, signals):
+    def read(self, _path, signals, _start, _end):
         self.calls += 1
-        return [HighFrequencySignal(signal, self.times, self.values) for signal in signals]
+        return {1000.0: pd.DataFrame({signal: self.values for signal in signals}, index=pd.Timestamp("2025-01-01") + pd.to_timedelta(self.times, unit="s"))}
 
 
-def setup_plot():
+def setup_plot(monkeypatch):
     sessions = SessionService()
     session = sessions.create(["recording.edf"])
     session.state, session.edf = SessionState.READY, edf_meta(["eeg"], sample_rate=1000)
     reader = ArrayReader()
-    plots = PlotlyService(sessions, signal_reader=reader)
+    monkeypatch.setattr("sleepwalker.server.recording.plots.read_edf_native", reader.read)
+    plots = PlotlyService(sessions)
     initial = plots.create_figure(session.id, ["eeg"], max_points=100)
     return plots, session, reader, initial
 
@@ -37,8 +39,8 @@ def patch_values(patch):
     return {tuple(op["location"]): op["params"]["value"] for op in operations if op["operation"] == "Assign"}
 
 
-def test_initial_figure_is_small_but_zoom_uses_original_samples():
-    plots, session, reader, initial = setup_plot()
+def test_initial_figure_is_small_but_zoom_uses_original_samples(monkeypatch):
+    plots, session, reader, initial = setup_plot(monkeypatch)
     assert len(initial["data"][0]["x"]) <= 100
     assert initial["layout"]["yaxis"]["title"]["text"] == "uV"
     assert len(plots._views[(session.id, "main")].figure.hf_data[0]["y"]) == 100_000
@@ -51,8 +53,8 @@ def test_initial_figure_is_small_but_zoom_uses_original_samples():
     assert reader.calls == 1
 
 
-def test_pan_reset_and_irrelevant_events_use_resampler_without_edf_reads():
-    plots, session, reader, _ = setup_plot()
+def test_pan_reset_and_irrelevant_events_use_resampler_without_edf_reads(monkeypatch):
+    plots, session, reader, _ = setup_plot(monkeypatch)
     patch = plots.update_figure(session.id, {"xaxis.range[0]": 10., "xaxis.range[1]": 11.})
     x = patch_values(patch)[("data", 0, "x")]
     assert len(x) <= 100

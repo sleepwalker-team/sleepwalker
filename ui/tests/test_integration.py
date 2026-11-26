@@ -2,13 +2,13 @@ from pathlib import Path
 import re
 
 import numpy as np
+import pandas as pd
 import pytest
 from dash import no_update
 from fastapi.testclient import TestClient
 
 from sleepwalker.server.app import create_app
 from sleepwalker.server.core.storage import TemporaryStorage
-from sleepwalker.server.recording.plots import HighFrequencySignal
 from sleepwalker.server.core.sessions import SessionState
 from tests.utils import edf_meta
 
@@ -25,9 +25,9 @@ class Reader:
         self.y = np.sin(self.x)
         self.y[50_123] = 20
 
-    def read(self, path, signals):
+    def read(self, path, signals, start, end):
         self.calls += 1
-        return [HighFrequencySignal(signal, self.x, self.y) for signal in signals]
+        return {1000.0: pd.DataFrame({signal: self.y for signal in signals}, index=pd.Timestamp("2025-01-01") + pd.to_timedelta(self.x, unit="s"))}
 
 
 @pytest.fixture
@@ -35,11 +35,11 @@ def api(tmp_path):
     return create_app(temporary_storage=TemporaryStorage(tmp_path / "server"))
 
 
-def prepared(api):
+def prepared(api, monkeypatch):
     session = api.state.session_service.create([Path("synthetic.edf")])
     session.state, session.edf = SessionState.READY, edf_meta(["EEG", "EOG"], duration=100, sample_rate=1000)
     reader = Reader()
-    api.state.plotly_service.signal_reader = reader
+    monkeypatch.setattr("sleepwalker.server.recording.plots.read_edf_native", reader.read)
     return session, reader
 
 
@@ -85,8 +85,8 @@ def test_browser_modules_and_html_share_a_version_and_all_required_elements():
         assert all(url.endswith(f"?v={version}") for url in imports)
 
 
-def test_initial_visible_range_uses_original_samples_without_second_read(api):
-    session, reader = prepared(api)
+def test_initial_visible_range_uses_original_samples_without_second_read(api, monkeypatch):
+    session, reader = prepared(api, monkeypatch)
     controller = PlotController(api.state.plotly_service)
     initial, status = controller.render(command(session))
     assert initial["layout"]["xaxis"]["range"] == [50.12, 50.13]
@@ -102,8 +102,8 @@ def test_initial_visible_range_uses_original_samples_without_second_read(api):
     assert reader.calls == 1
 
 
-def test_navigation_before_browser_initialization_returns_complete_reduced_figure(api):
-    session, reader = prepared(api)
+def test_navigation_before_browser_initialization_returns_complete_reduced_figure(api, monkeypatch):
+    session, reader = prepared(api, monkeypatch)
     ui = PlotController(api.state.plotly_service)
     ui.render(command(session, initialize=True))
     initial, status = ui.render(command(session, initialize=True, revision=2, range=[10., 10.2]))
@@ -114,8 +114,8 @@ def test_navigation_before_browser_initialization_returns_complete_reduced_figur
     assert reader.calls == 1
 
 
-def test_data_reaches_one_width_beyond_the_visible_range(api):
-    session, _ = prepared(api)
+def test_data_reaches_one_width_beyond_the_visible_range(api, monkeypatch):
+    session, _ = prepared(api, monkeypatch)
     ui = PlotController(api.state.plotly_service)
     ui.render(command(session, initialize=True))
     figure, status = ui.render(command(session, initialize=True, revision=2, range=[10., 10.2]))
@@ -130,8 +130,8 @@ def test_buffer_stays_inside_the_recording(bounds, expected):
     assert with_buffer(bounds, 100.) == expected
 
 
-def test_zoom_resamples_every_subplot_at_the_visible_resolution(api):
-    session, reader = prepared(api)
+def test_zoom_resamples_every_subplot_at_the_visible_resolution(api, monkeypatch):
+    session, reader = prepared(api, monkeypatch)
     ui = PlotController(api.state.plotly_service)
     initial, _ = ui.render(command(session, channels=["EEG", "EOG"]))
     for trace in initial["data"]:
@@ -165,8 +165,8 @@ def test_real_api_edf_upload_and_resampler_share_session(api):
         assert not api.state.plotly_service.has_figure(session["id"], view_id="edf-tab")
 
 
-def test_tabs_and_channel_replacement_do_not_share_or_delete_views(api):
-    session, reader = prepared(api)
+def test_tabs_and_channel_replacement_do_not_share_or_delete_views(api, monkeypatch):
+    session, reader = prepared(api, monkeypatch)
     ui = PlotController(api.state.plotly_service)
     ui.render(command(session, "one"))
     ui.render(command(session, "two", channels=["EOG"]))
@@ -180,16 +180,16 @@ def test_tabs_and_channel_replacement_do_not_share_or_delete_views(api):
     assert reader.calls == 3
 
 
-def test_stale_commands_cannot_replace_current_channel_selection(api):
-    session, reader = prepared(api)
+def test_stale_commands_cannot_replace_current_channel_selection(api, monkeypatch):
+    session, reader = prepared(api, monkeypatch)
     ui = PlotController(api.state.plotly_service)
     ui.render(command(session, channels=["EOG"], revision=5))
     assert ui.render(command(session, channels=["EEG"], revision=4)) == (no_update, no_update)
     assert reader.calls == 1
 
 
-def test_idle_cleanup_releases_arrays_but_keeps_session(api):
-    session, _ = prepared(api)
+def test_idle_cleanup_releases_arrays_but_keeps_session(api, monkeypatch):
+    session, _ = prepared(api, monkeypatch)
     now = [0]
     ui = PlotController(api.state.plotly_service, idle_seconds=30, clock=lambda: now[0])
     ui.render(command(session))

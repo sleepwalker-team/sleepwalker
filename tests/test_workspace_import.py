@@ -379,7 +379,7 @@ def test_long_import_renews_expiry_before_job_completion(tmp_path, monkeypatch):
 
 
 def test_import_http_lifecycle_and_repeated_imports(tmp_path):
-    bundle, original, expected = _bundle(tmp_path, PredictionKind.CONTINUOUS)
+    bundle, original, expected = _bundle(tmp_path, PredictionKind.EVENT)
     app = create_app(temporary_storage=TemporaryStorage(tmp_path / "http-import"))
     ids = []
     edit_ids = []
@@ -390,10 +390,10 @@ def test_import_http_lifecycle_and_repeated_imports(tmp_path):
                     "/api/v1/sessions/import", files={"bundle": (bundle.name, source, "application/zip")},
                 )
             assert created.status_code == 202
-            assert created.json()["state"] == "processing"
+            assert created.json()["type"] == "import"
             session_id = created.json()["session_id"]
             ids.append(session_id)
-            job = client.get(f"/api/v1/jobs/{created.json()['job_id']}")
+            job = client.get(f"/api/v1/jobs/{created.json()['id']}")
             assert job.json()["state"] == "succeeded"
             session = client.get(f"/api/v1/sessions/{session_id}")
             assert session.json()["state"] == "ready"
@@ -410,10 +410,10 @@ def test_import_http_lifecycle_and_repeated_imports(tmp_path):
             edit_ids.append({edit["edit_id"] for edit in annotations.json()["edits"]})
             exported = client.post(
                 f"/api/v1/sessions/{session_id}/exports",
-                json={"format": "sleepwalker", "mode": "workspace"},
+                json={"mode": "workspace"},
             )
             assert exported.status_code == 202
-            assert client.get(f"/api/v1/exports/{exported.json()['export_id']}").json()["state"] == "ready"
+            assert client.get(f"/api/v1/exports/{exported.json()['id']}").json()["state"] == "ready"
 
     assert ids[0] != ids[1]
     assert edit_ids[0].isdisjoint(edit_ids[1])

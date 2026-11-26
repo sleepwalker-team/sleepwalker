@@ -8,7 +8,7 @@ const {submitCompatibleModels} = await import(`data:text/javascript;base64,${Buf
 const missing = (model, channels = ["EEG"]) => Object.assign(new Error("No mapping"), {code:"MISSING_REQUIRED_CHANNEL",details:{model_id:model,channels}});
 
 test("a rejected model does not prevent the other selected models from running", async () => {
-  const calls=[], issues=[], accepted={job_id:"job_one"};
+  const calls=[], issues=[], accepted={id:"job_one"};
   const result=await submitCompatibleModels(["arousal","sleep","desaturation"], async models=>{
     calls.push([...models]);
     if(models.includes("arousal"))throw missing("arousal",["EEG","EOG","Chin EMG","ECG"]);
@@ -29,8 +29,8 @@ test("all rejected models leave the study open without claiming a job was starte
 });
 
 test("channel aliases remain the server's decision", async () => {
-  const result=await submitCompatibleModels(["alias-model"],async models=>({job_id:"alias-accepted"}),()=>{throw new Error("No local matching should reject this model");});
-  assert.equal(result.accepted.job_id,"alias-accepted");
+  const result=await submitCompatibleModels(["alias-model"],async models=>({id:"alias-accepted"}),()=>{throw new Error("No local matching should reject this model");});
+  assert.equal(result.accepted.id,"alias-accepted");
 });
 
 test("unrelated API errors and inconsistent rejections are not retried",async () => {

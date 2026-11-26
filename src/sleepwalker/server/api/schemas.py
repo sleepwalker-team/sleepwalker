@@ -2,25 +2,19 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
-from ..core.jobs import JobPhase, JobState
+from ..core.jobs import JobError
 from ..core.sessions import SessionState
 from ..results.annotations import AnnotationOperation
 from ..results.exports import ExportState
-from ..results.predictions import PredictionKind
-
-
-class ErrorDetail(BaseModel):
-    code: str
-    message: str
-    details: dict[str, Any] | None = None
+from ..results.predictions import Interval, PredictionKind
 
 
 class ErrorResponse(BaseModel):
-    error: ErrorDetail
+    error: JobError
 
 
 class TaskResponse(BaseModel):
@@ -48,24 +42,14 @@ class SessionResponse(BaseModel):
     expires_at: datetime
     duration: float | None = None
     recording_start: datetime | None = None
-    signals: list[SignalResponse] | None = None
     # From the EDF+ header, if stated: "sex" as written and "age" in years.
     patient: dict[str, int | str] = {}
     # Exactly which models produced the predictions; "version" is the SHA-256 of the weights.
     models: list[dict[str, Any]] = []
 
 
-class SignalSummaryResponse(BaseModel):
-    id: str
-    label: str
-    unit: str
-    sample_rate: float
-    start: float
-    end: float
-
-
 class SignalListResponse(BaseModel):
-    signals: list[SignalSummaryResponse]
+    signals: list[SignalResponse]
 
 
 class SignalDataResponse(BaseModel):
@@ -78,64 +62,23 @@ class SignalDataResponse(BaseModel):
     points: list[tuple[float, float]]
 
 
-class TaskListResponse(BaseModel):
-    tasks: list[TaskResponse]
-
-
-class IntervalPredictionResponse(BaseModel):
-    """One epoch or event."""
-
-    start: float
-    end: float
-    label: str
-    probabilities: dict[str, float]
-
-
-class ModelEventResponse(BaseModel):
-    id: str
-    start: float
-    end: float
-    label: str
-    confidence: float
-
-
-class ContinuousPredictionResponse(BaseModel):
-    time: float
-    probabilities: dict[str, float]
-
-
-class EffectiveAnnotationResponse(BaseModel):
-    start: float
-    end: float
-    label: str
-    source: Literal["model", "human"]
-    confidence: float | None = None
-    id: str | None = None
-
-
 class PredictionResponse(BaseModel):
     task: str
     kind: PredictionKind
     classes: list[str]
-    predictions: list[IntervalPredictionResponse | ContinuousPredictionResponse]
+    predictions: list[Interval]
     # True if records were merged to max_points, keeping each class's highest probability.
     downsampled: bool = False
     # Only for event tasks: the intervals merged into events.
-    events: list[ModelEventResponse] | None = None
+    events: list[Interval] | None = None
     # Only with ?effective=true: model output with the active corrections applied.
-    effective: list[EffectiveAnnotationResponse] | None = None
-
-
-class TaskContextResponse(BaseModel):
-    prediction: str
-    confidence: float
-    probabilities: dict[str, float]
+    effective: list[Interval] | None = None
 
 
 class ContextResponse(BaseModel):
     time: float
     # None if the task has no prediction at this time.
-    tasks: dict[str, TaskContextResponse | None]
+    tasks: dict[str, Interval | None]
 
 
 class AnnotationRequest(BaseModel):
@@ -174,22 +117,6 @@ class InferenceRequest(BaseModel):
     channel_map: dict[str, dict[str, str]] = {}
 
 
-class JobAcceptedResponse(BaseModel):
-    job_id: str
-    state: JobState
-
-
-class JobResponse(BaseModel):
-    id: str
-    type: str
-    state: JobState
-    phase: JobPhase | None = None
-    progress: float | None = None
-    message: str | None = None
-    updated_at: datetime
-    error: ErrorDetail | None = None
-
-
 class ModelResponse(BaseModel):
     id: str
     name: str
@@ -206,11 +133,6 @@ class ModelListResponse(BaseModel):
     models: list[ModelResponse]
 
 
-class ExportFormat(str, Enum):
-    JSON = "json"
-    SLEEPWALKER = "sleepwalker"
-
-
 class ExportMode(str, Enum):
     RESULTS = "results"
     WORKSPACE = "workspace"
@@ -224,39 +146,23 @@ class ExportInclude(BaseModel):
 
 
 class ExportRequest(BaseModel):
-    format: ExportFormat
+    # results: a JSON result document; workspace: a re-importable .sleepwalker.zip archive.
     mode: ExportMode
     include: ExportInclude = Field(default_factory=ExportInclude)
 
     @model_validator(mode="after")
-    def validate_format_and_mode(self) -> "ExportRequest":
-        supported = {(ExportFormat.JSON, ExportMode.RESULTS), (ExportFormat.SLEEPWALKER, ExportMode.WORKSPACE)}
-        if (self.format, self.mode) not in supported:
-            raise ValueError("Supported exports are json/results and sleepwalker/workspace.")
-
+    def validate_include(self) -> "ExportRequest":
         if self.mode == ExportMode.WORKSPACE and not all(self.include.model_dump().values()):
             raise ValueError("Workspace exports must include all data to allow restoration.")
 
         return self
 
 
-class ExportAcceptedResponse(BaseModel):
-    export_id: str
-    job_id: str
-    state: JobState
-
-
 class ExportResponse(BaseModel):
     id: str
+    job_id: str
     state: ExportState
-    format: ExportFormat
     mode: ExportMode
     size: int | None = None
     created_at: datetime
     expires_at: datetime
-
-
-class ImportAcceptedResponse(BaseModel):
-    session_id: str
-    job_id: str
-    state: SessionState

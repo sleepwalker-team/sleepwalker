@@ -13,7 +13,7 @@ from ..core.jobs import CancellationCheck, Job, JobExecutionError, JobPhase, Job
 from ..core.sessions import Session, utc_now
 from ..core.storage import TemporaryStorage
 from .annotations import AnnotationEdit, AnnotationService, effective_annotations
-from .predictions import IntervalPrediction, PredictionKind, PredictionResult, PredictionStore, map_predictions, model_events
+from .predictions import Interval, PredictionKind, PredictionResult, PredictionStore, map_predictions, model_events
 
 
 class ExportState(str, Enum):
@@ -30,7 +30,6 @@ class Export:
     session_id: str
     job_id: str
     state: ExportState
-    format: str
     mode: str
     created_at: datetime
     expires_at: datetime
@@ -55,8 +54,8 @@ class ExportService:
         self._exports: dict[str, Export] = {}
         self._lock = RLock()
 
-    def create(self, session: Session, job_id: str, *, format: str = "json", mode: str = "results") -> Export:
-        export = Export(id=f"export_{uuid4()}", session_id=session.id, job_id=job_id, state=ExportState.QUEUED, format=format, mode=mode, created_at=self.clock(), expires_at=session.expires_at)
+    def create(self, session: Session, job_id: str, *, mode: str = "results") -> Export:
+        export = Export(id=f"export_{uuid4()}", session_id=session.id, job_id=job_id, state=ExportState.QUEUED, mode=mode, created_at=self.clock(), expires_at=session.expires_at)
         self.add(export)
         return export
 
@@ -119,7 +118,7 @@ class ExportService:
                 task = prediction_task(result, session, options.probabilities)
                 if options.annotations:
                     effective = effective_annotations(result, *self.prediction_store.mapped(result, session.edf["start"]), snapshot)
-                    task["effective"] = [{key: value for key, value in vars(item).items() if value is not None} for item in effective]
+                    task["effective"] = [record(item, options.probabilities) for item in effective]
                 payload["tasks"].append(task)
         if options.annotations:
             payload["annotations"] = [annotation_edit(edit) for edit in self.annotation_service.list_edits(session.id)]
@@ -152,22 +151,16 @@ def prediction_task(result: PredictionResult, session: Session, include_probabil
     if session.edf is None:
         raise ValueError("Cannot export predictions without a recording start time.")
 
-    records = []
-    for prediction in map_predictions(result, session.edf["start"]):
-        if isinstance(prediction, IntervalPrediction):
-            record = {"start": prediction.start, "end": prediction.end, "label": prediction.label}
-        else:
-            record = {"time": prediction.time}
-            if not include_probabilities:
-                record["label"] = max(prediction.probabilities, key=prediction.probabilities.__getitem__)
-        if include_probabilities:
-            record["probabilities"] = prediction.probabilities
-        records.append(record)
-
+    records = [record(prediction, include_probabilities) for prediction in map_predictions(result, session.edf["start"])]
     task = {"model_id": result.model_id, "task": result.task, "kind": result.kind.value, "classes": list(result.classes), "resolution": result.resolution, "predictions": records}
     if result.kind == PredictionKind.EVENT:
-        task["events"] = [vars(event) for event in model_events(result, session.edf["start"])]
+        task["events"] = [record(event, include_probabilities) for event in model_events(result, session.edf["start"])]
     return task
+
+
+def record(interval: Interval, include_probabilities: bool = True) -> dict:
+    values = vars(interval) if include_probabilities else {**vars(interval), "probabilities": None}
+    return {key: value for key, value in values.items() if value is not None}
 
 
 def annotation_edit(edit: AnnotationEdit) -> dict:

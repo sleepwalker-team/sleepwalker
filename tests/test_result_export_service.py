@@ -98,7 +98,7 @@ def test_builds_portable_result_payload_with_predictions_and_annotations() -> No
     ]
 
 
-def test_can_omit_probabilities_and_exports_continuous_hard_labels() -> None:
+def test_can_omit_probabilities_and_exports_hard_labels() -> None:
     prediction_store = PredictionStore()
     prediction_store.add(
         PredictionResult(
@@ -106,15 +106,15 @@ def test_can_omit_probabilities_and_exports_continuous_hard_labels() -> None:
             model_id="arousal-model",
             task="arousal",
             classes=("no_arousal", "arousal"),
-            resolution=1.0,
+            resolution=30.0,
             frame=pd.DataFrame(
                 {
-                    "time": [5.0],
+                    "time": [15.0],
                     "prob__no_arousal": [0.1],
                     "prob__arousal": [0.9],
                 }
             ),
-            kind=PredictionKind.CONTINUOUS,
+            kind=PredictionKind.EPOCH,
         )
     )
     service = ExportService(None, prediction_store, AnnotationService())
@@ -124,7 +124,8 @@ def test_can_omit_probabilities_and_exports_continuous_hard_labels() -> None:
         ResultExportOptions(probabilities=False),
     )
 
-    assert payload["tasks"][0]["predictions"] == [{"time": 5.0, "label": "arousal"}]
+    assert payload["tasks"][0]["predictions"] == [{"start": 0.0, "end": 30.0, "label": "arousal"}]
+    assert payload["tasks"][0]["effective"] == [{"start": 0.0, "end": 30.0, "label": "arousal", "source": "model"}]
 
 
 def test_can_exclude_optional_result_sections() -> None:

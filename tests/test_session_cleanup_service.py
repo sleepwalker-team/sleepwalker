@@ -178,7 +178,6 @@ def test_cleanup_removes_export_metadata_and_file(tmp_path) -> None:
             session_id=session.id,
             job_id="job-test",
             state=ExportState.READY,
-            format="json",
             mode="results",
             created_at=session.created_at,
             expires_at=session.expires_at,

@@ -157,7 +157,7 @@ def test_real_api_edf_upload_and_resampler_share_session(api):
             response = client.post("/api/v1/sessions", files={"files": ("night.edf", source, "application/octet-stream")})
         assert response.status_code == 201
         session = response.json()
-        request = {"session": session["id"], "view": "edf-tab", "channels": [session["signals"][0]["id"]], "range": [10, 10.05], "revision": 1}
+        request = {"session": session["id"], "view": "edf-tab", "channels": [client.get(f'/api/v1/sessions/{session["id"]}/signals').json()["signals"][0]["id"]], "range": [10, 10.05], "revision": 1}
         initial, _ = ui.state.plots.render(request)
         assert len(initial["data"][0]["x"]) <= 6000
         assert np.diff(initial["data"][0]["x"]).min() <= .01

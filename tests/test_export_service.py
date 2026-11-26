@@ -129,7 +129,7 @@ def test_workspace_contains_sources_results_history_and_checksums(tmp_path, kind
     annotations.set_label("sess-other", "sleep_stage", 0.0, "wake")
     job_service = JobService()
     job = job_service.create(session.id, "export")
-    export = service.create(session, job.id, format="sleepwalker", mode="workspace")
+    export = service.create(session, job.id, mode="workspace")
     operation = partial(service.run, export, session, ResultExportOptions())
 
     completed = JobExecutor(job_service).execute(job.id, operation)
@@ -185,7 +185,7 @@ def test_workspace_cancel_during_copy_removes_partial_archive(tmp_path, monkeypa
     session.source_files = [source]
     job_service = JobService()
     job = job_service.create(session.id, "export")
-    export = service.create(session, job.id, format="sleepwalker", mode="workspace")
+    export = service.create(session, job.id, mode="workspace")
     checks = 0
 
     def operation(report_progress, check_cancelled) -> None:
@@ -213,7 +213,7 @@ def test_workspace_failure_with_missing_source_has_safe_job_error(tmp_path) -> N
     session.source_files = [tmp_path / "missing.edf"]
     job_service = JobService()
     job = job_service.create(session.id, "export")
-    export = service.create(session, job.id, format="sleepwalker", mode="workspace")
+    export = service.create(session, job.id, mode="workspace")
     operation = partial(service.run, export, session, ResultExportOptions())
 
     failed = JobExecutor(job_service).execute(job.id, operation)
@@ -244,10 +244,10 @@ def test_export_finalization_tolerates_completed_session_cleanup(tmp_path) -> No
 
 
 @pytest.mark.parametrize("payload", [
-    {"format": "json", "mode": "workspace"},
-    {"format": "sleepwalker", "mode": "results"},
-    {"format": "sleepwalker", "mode": "workspace", "include": {"probabilities": False}},
+    {},
+    {"mode": "pdf"},
+    {"mode": "workspace", "include": {"probabilities": False}},
 ])
-def test_export_request_rejects_invalid_format_or_incomplete_workspace(payload) -> None:
+def test_export_request_rejects_unknown_mode_or_incomplete_workspace(payload) -> None:
     with pytest.raises(ValidationError):
         ExportRequest.model_validate(payload)

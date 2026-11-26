@@ -7,21 +7,16 @@ from fastapi import APIRouter
 from ..core.sessions import Session, SessionState
 from ..recording.signals import MAX_POINTS_LIMIT, MIN_POINTS
 from ..results.annotations import effective_annotations
-from ..results.predictions import IntervalPrediction, PointPrediction, PredictionKind, PredictionResult, background_class, downsample
+from ..results.predictions import PredictionKind, PredictionResult, background_class, downsample
 from .deps import Annotations, Predictions, SessionDep
 from .errors import bad_request, conflict, not_found
-from .schemas import (ContextResponse, ContinuousPredictionResponse, EffectiveAnnotationResponse, IntervalPredictionResponse, ModelEventResponse, PredictionResponse, TaskContextResponse, TaskListResponse, TaskResponse)
+from .schemas import ContextResponse, PredictionResponse, TaskResponse
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["predictions"])
 
 
 def to_task_response(result: PredictionResult) -> TaskResponse:
     return TaskResponse(id=result.task, name=result.task.replace("_", " ").capitalize(), kind=result.kind, classes=list(result.classes), background_class=background_class(result.classes), resolution=result.resolution)
-
-
-@router.get("/{session_id}/tasks", response_model=TaskListResponse)
-def list_tasks(session: SessionDep, predictions: Predictions) -> TaskListResponse:
-    return TaskListResponse(tasks=[to_task_response(result) for result in predictions.list_for_session(session.id)])
 
 
 @router.get("/{session_id}/predictions/{task_id}", response_model=PredictionResponse, response_model_exclude_none=True)
@@ -40,27 +35,20 @@ def get_predictions(session: SessionDep, task_id: str, predictions: Predictions,
 
     # Records are sorted by time, so the requested range is a slice.
     mapped, model_events = predictions.mapped(result, session.edf["start"]) #remapping from pandas dataframe to sorted python objects
-    if result.kind == PredictionKind.CONTINUOUS:
-        time = attrgetter("time")
-        visible = mapped[bisect_left(mapped, start, key=time):bisect_left(mapped, range_end, key=time)] #bisect searches in sorted list with binary search the correct index
-        record_type = ContinuousPredictionResponse
-    else:
-        visible = mapped[bisect_right(mapped, start, key=attrgetter("end")):bisect_left(mapped, range_end, key=attrgetter("start"))]
-        record_type = IntervalPredictionResponse
+    visible = mapped[bisect_right(mapped, start, key=attrgetter("end")):bisect_left(mapped, range_end, key=attrgetter("start"))] #bisect searches in sorted list with binary search the correct index
     reduced = downsample(visible, max_points)
-    records = [record_type(**vars(p)) for p in reduced]
 
     events = None
     if result.kind == PredictionKind.EVENT:
-        events = [ModelEventResponse(**vars(event)) for event in model_events if event.end > start and event.start < range_end]
+        events = [event for event in model_events if event.end > start and event.start < range_end]
     applied = None
     if effective:
         # Only the visible epochs; events are already few.
-        applied = [EffectiveAnnotationResponse(**vars(item)) for item in effective_annotations(result, visible, model_events, annotations.snapshot(session.id)) if item.end > start and item.start < range_end]
-    return PredictionResponse(task=result.task, kind=result.kind, classes=list(result.classes), predictions=records, downsampled=len(reduced) < len(visible), events=events, effective=applied)
+        applied = [item for item in effective_annotations(result, visible, model_events, annotations.snapshot(session.id)) if item.end > start and item.start < range_end]
+    return PredictionResponse(task=result.task, kind=result.kind, classes=list(result.classes), predictions=reduced, downsampled=len(reduced) < len(visible), events=events, effective=applied)
 
 
-@router.get("/{session_id}/context", response_model=ContextResponse)
+@router.get("/{session_id}/context", response_model=ContextResponse, response_model_exclude_none=True)
 def get_context(session: SessionDep, predictions: Predictions, time: float) -> ContextResponse:
     """Every task's prediction at one time, for the contextual panel."""
     require_prediction_access(session)
@@ -70,19 +58,9 @@ def get_context(session: SessionDep, predictions: Predictions, time: float) -> C
     tasks = {}
     for result in predictions.list_for_session(session.id):
         mapped, _ = predictions.mapped(result, session.edf["start"])
-        if result.kind == PredictionKind.CONTINUOUS:
-            index = bisect_left(mapped, time, key=attrgetter("time"))
-            record = min(mapped[max(index - 1, 0):index + 1], key=lambda point: abs(point.time - time), default=None)
-        else:
-            index = bisect_right(mapped, time, key=attrgetter("start")) - 1
-            record = mapped[index] if index >= 0 and time < mapped[index].end else None
-        tasks[result.task] = context(record) if record is not None else None
+        index = bisect_right(mapped, time, key=attrgetter("start")) - 1
+        tasks[result.task] = mapped[index] if index >= 0 and time < mapped[index].end else None
     return ContextResponse(time=time, tasks=tasks)
-
-
-def context(record: IntervalPrediction | PointPrediction) -> TaskContextResponse:
-    label = max(record.probabilities, key=record.probabilities.__getitem__)
-    return TaskContextResponse(prediction=label, confidence=record.probabilities[label], probabilities=record.probabilities)
 
 
 def require_prediction_access(session: Session) -> None:

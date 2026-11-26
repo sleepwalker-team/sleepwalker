@@ -5,7 +5,7 @@ from fastapi import APIRouter, status
 from ..recording.signals import MAX_POINTS_LIMIT, MIN_POINTS, SignalNotFoundError, read_signal
 from .deps import SessionDep
 from .errors import APIError, bad_request, conflict, not_found
-from .schemas import SignalDataResponse, SignalListResponse, SignalSummaryResponse
+from .schemas import SignalDataResponse, SignalListResponse, SignalResponse
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["signals"])
 
@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api/v1/sessions", tags=["signals"])
 @router.get("/{session_id}/signals", response_model=SignalListResponse)
 def list_signals(session: SessionDep) -> SignalListResponse:
     edf = session.edf
-    return SignalListResponse(signals=[] if edf is None else [SignalSummaryResponse(id=label, label=label, unit=edf["units"][label], sample_rate=edf["fs"][label], start=0.0, end=edf["duration_s"]) for label in edf["signals"]])
+    return SignalListResponse(signals=[] if edf is None else [SignalResponse(id=label, label=label, unit=edf["units"][label], sample_rate=edf["fs"][label]) for label in edf["signals"]])
 
 
 @router.get("/{session_id}/signals/{signal_id}", response_model=SignalDataResponse)

@@ -48,27 +48,6 @@ def create_prediction_app(
     return app, session
 
 
-def test_list_tasks_returns_available_prediction_tasks() -> None:
-    app, session = create_prediction_app()
-
-    with TestClient(app) as client:
-        response = client.get(f"/api/v1/sessions/{session.id}/tasks")
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "tasks": [
-            {
-                "id": "sleep_stage",
-                "name": "Sleep stage",
-                "kind": "epoch",
-                "classes": ["wake", "n1"],
-                "background_class": None,
-                "resolution": 30.0,
-            }
-        ]
-    }
-
-
 def test_get_predictions_filters_requested_time_range() -> None:
     app, session = create_prediction_app()
 
@@ -116,45 +95,6 @@ def test_get_predictions_rejects_unknown_task() -> None:
     assert response.json()["error"]["code"] == "TASK_NOT_FOUND"
 
 
-def test_get_continuous_predictions_returns_probability_samples() -> None:
-    app, session = create_prediction_app(
-        task="arousal",
-        classes=("no_arousal", "arousal"),
-        resolution=1.0,
-        frame=pd.DataFrame(
-            {
-                "time": [5.0, 6.0],
-                "prob__no_arousal": [0.8, 0.1],
-                "prob__arousal": [0.2, 0.9],
-            }
-        ),
-        kind=PredictionKind.CONTINUOUS,
-    )
-
-    with TestClient(app) as client:
-        tasks_response = client.get(f"/api/v1/sessions/{session.id}/tasks")
-        response = client.get(
-            f"/api/v1/sessions/{session.id}/predictions/arousal?start=5.5&end=7"
-        )
-
-    assert tasks_response.status_code == 200
-    assert tasks_response.json()["tasks"][0]["kind"] == "continuous"
-    assert tasks_response.json()["tasks"][0]["background_class"] == "no_arousal"
-    assert response.status_code == 200
-    assert response.json() == {
-        "task": "arousal",
-        "kind": "continuous",
-        "classes": ["no_arousal", "arousal"],
-        "predictions": [
-            {
-                "time": 6.0,
-                "probabilities": {"no_arousal": 0.1, "arousal": 0.9},
-            }
-        ],
-        "downsampled": False,
-    }
-
-
 def test_get_event_predictions_returns_intervals_and_events() -> None:
     app, session = create_prediction_app(
         task="arousal",
@@ -170,7 +110,7 @@ def test_get_event_predictions_returns_intervals_and_events() -> None:
     assert response.status_code == 200
     body = response.json()
     assert [(p["start"], p["label"]) for p in body["predictions"]] == [(10.0, "arousal"), (15.0, "arousal")]
-    assert body["events"] == [{"id": "model:arousal:10000", "start": 10.0, "end": 20.0, "label": "arousal", "confidence": pytest.approx(0.7)}]
+    assert body["events"] == [{"id": "model:arousal:10000", "start": 10.0, "end": 20.0, "label": "arousal", "probabilities": {"no_arousal": pytest.approx(0.3), "arousal": pytest.approx(0.7)}}]
 
 
 def test_get_context_returns_prediction_of_every_task_at_time() -> None:
@@ -182,23 +122,8 @@ def test_get_context_returns_prediction_of_every_task_at_time() -> None:
     assert response.status_code == 200
     assert response.json() == {
         "time": 35.0,
-        "tasks": {"sleep_stage": {"prediction": "n1", "confidence": 0.8, "probabilities": {"wake": 0.2, "n1": 0.8}}},
+        "tasks": {"sleep_stage": {"start": 30.0, "end": 60.0, "label": "n1", "probabilities": {"wake": 0.2, "n1": 0.8}}},
     }
-
-
-def test_get_context_uses_nearest_continuous_sample() -> None:
-    app, session = create_prediction_app(
-        task="arousal",
-        classes=("no_arousal", "arousal"),
-        resolution=1.0,
-        frame=pd.DataFrame({"time": [5.0, 6.0], "prob__no_arousal": [0.8, 0.1], "prob__arousal": [0.2, 0.9]}),
-        kind=PredictionKind.CONTINUOUS,
-    )
-
-    with TestClient(app) as client:
-        response = client.get(f"/api/v1/sessions/{session.id}/context?time=5.4")
-
-    assert response.json()["tasks"]["arousal"] == {"prediction": "no_arousal", "confidence": 0.8, "probabilities": {"no_arousal": 0.8, "arousal": 0.2}}
 
 
 def test_get_context_returns_null_for_gaps() -> None:
@@ -231,7 +156,7 @@ def test_get_predictions_applies_label_corrections_to_effective() -> None:
         response = client.get(f"/api/v1/sessions/{session.id}/predictions/sleep_stage?start=10&end=60&effective=true")
 
     assert response.json()["effective"] == [
-        {"start": 0.0, "end": 30.0, "label": "wake", "source": "model", "confidence": 0.9},
+        {"start": 0.0, "end": 30.0, "label": "wake", "probabilities": {"wake": 0.9, "n1": 0.1}, "source": "model"},
         {"start": 30.0, "end": 60.0, "label": "wake", "source": "human"},
     ]
 
@@ -253,7 +178,7 @@ def test_get_predictions_applies_event_edits_to_effective() -> None:
 
     assert response.json()["effective"] == [
         {"start": 20.0, "end": 25.0, "label": "arousal", "source": "human", "id": added.event_id},
-        {"start": 40.0, "end": 45.0, "label": "arousal", "source": "model", "confidence": 0.8, "id": "model:arousal:40000"},
+        {"start": 40.0, "end": 45.0, "label": "arousal", "probabilities": {"no_arousal": 0.2, "arousal": 0.8}, "source": "model", "id": "model:arousal:40000"},
     ]
 
 
@@ -278,7 +203,7 @@ def test_get_predictions_merges_intervals_to_max_points_keeping_peaks() -> None:
         {"start": 0.0, "end": 15.0, "label": "no_arousal", "probabilities": {"no_arousal": 0.9, "arousal": 0.7}},
         {"start": 15.0, "end": 30.0, "label": "no_arousal", "probabilities": {"no_arousal": 0.9, "arousal": 0.4}},
     ]
-    assert body["events"] == [{"id": "model:arousal:5000", "start": 5.0, "end": 10.0, "label": "arousal", "confidence": 0.7}]
+    assert body["events"] == [{"id": "model:arousal:5000", "start": 5.0, "end": 10.0, "label": "arousal", "probabilities": {"no_arousal": 0.3, "arousal": 0.7}}]
 
 
 def test_get_predictions_does_not_merge_intervals_across_gaps() -> None:
@@ -294,25 +219,6 @@ def test_get_predictions_does_not_merge_intervals_across_gaps() -> None:
         body = client.get(f"/api/v1/sessions/{session.id}/predictions/arousal?max_points=2").json()
 
     assert [(p["start"], p["end"]) for p in body["predictions"]] == [(0.0, 5.0), (5.0, 10.0), (20.0, 25.0)]
-
-
-def test_get_predictions_merges_continuous_samples_to_max_points() -> None:
-    app, session = create_prediction_app(
-        task="arousal",
-        classes=("no_arousal", "arousal"),
-        resolution=1.0,
-        frame=pd.DataFrame({"time": [1.0, 2.0, 3.0, 4.0], "prob__no_arousal": [0.8, 0.1, 0.9, 0.7], "prob__arousal": [0.2, 0.9, 0.1, 0.3]}),
-        kind=PredictionKind.CONTINUOUS,
-    )
-
-    with TestClient(app) as client:
-        body = client.get(f"/api/v1/sessions/{session.id}/predictions/arousal?max_points=2").json()
-
-    assert body["downsampled"] is True
-    assert body["predictions"] == [
-        {"time": 1.0, "probabilities": {"no_arousal": 0.8, "arousal": 0.9}},
-        {"time": 3.0, "probabilities": {"no_arousal": 0.9, "arousal": 0.3}},
-    ]
 
 
 def test_get_predictions_rejects_invalid_max_points() -> None:

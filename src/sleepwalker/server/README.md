@@ -40,20 +40,19 @@ All paths start with `/api/v1`, except `/health`.
 | `GET /models` | List available models | 200 |
 | `GET /models/{id}` | One model | 200 |
 | `POST /sessions` | Upload a study (`files`, multipart) | 201 session |
-| `GET /sessions/{id}` | Session state, signals, tasks | 200 |
+| `GET /sessions/{id}` | Session state, recording metadata, tasks | 200 |
 | `DELETE /sessions/{id}` | Cancel its jobs and delete all its data | 204 |
 | `POST /sessions/{id}/inference` | Start models: `{"models": ["id"], "channel_map": {...}}` | 202 job |
-| `GET /sessions/{id}/tasks` | Tasks that have predictions | 200 |
 | `GET /sessions/{id}/predictions/{task}?start=&end=&max_points=` | Predictions in a time range | 200 |
 | `GET /sessions/{id}/context?time=` | Every task's prediction at one time | 200 |
-| `GET /sessions/{id}/signals` | List signals | 200 |
+| `GET /sessions/{id}/signals` | Signals of the recording and their metadata | 200 |
 | `GET /sessions/{id}/signals/{signal}?start=&end=&max_points=` | Reduced signal data | 200 |
 | `GET /sessions/{id}/annotations` | Edit history and current corrections | 200 |
 | `POST /sessions/{id}/annotations` | `set_label`, `add_event`, `delete_event`, `revert` | 201 |
-| `POST /sessions/{id}/exports` | Start an export | 202 job |
+| `POST /sessions/{id}/exports` | Start an export | 202 export (with `job_id`) |
 | `GET /exports/{id}` | Export state | 200 |
 | `GET /exports/{id}/download` | Download a finished export | 200 file |
-| `POST /sessions/import` | Upload a workspace (`bundle`, multipart) | 202 job |
+| `POST /sessions/import` | Upload a workspace (`bundle`, multipart) | 202 job (with `session_id`) |
 | `GET /jobs/{id}` | Job state | 200 |
 | `GET /jobs/{id}/events` | Live job updates (SSE) | 200 stream |
 | `POST /jobs/{id}/cancel` | Request cancellation | 202 |
@@ -169,12 +168,15 @@ derivations are a clinical decision; the API only applies what the client chose.
 class's highest probability, so short peaks stay visible, and `downsampled` is true.
 `events` and `effective` are never reduced.
 
-Prediction kinds are `epoch`, `continuous` and `event`. A manifest cannot declare the
+Every record is an interval with `start`, `end`, `label` and `probabilities`; model
+events additionally have an `id`, and their `probabilities` are the mean over the
+merged intervals. `/context` returns the same record per task.
+
+Prediction kinds are `epoch` and `event`. A manifest cannot declare the
 kind yet, so `background_class` guesses it from the class names: a model with exactly
 one background class (such as `no_arousal`, `no desaturation` or `regular breathing`)
 is `event`, every other model is `epoch`. With today's packages, `sleep` is `epoch` and
-`arousal`, `breathing` and `desaturation` are `event`. Inference does not accept
-`continuous` output yet; viewing, correcting and exporting already handle all three.
+`arousal`, `breathing` and `desaturation` are `event`.
 
 ## Jobs
 
@@ -198,20 +200,20 @@ Corrections never change model output; they are appended as edits.
 - `set_label` applies to `epoch` tasks. `start` must be the start of an existing
   prediction interval, within 1 µs. It is not a multiple of the resolution: a
   desaturation interval `[35, 45]` is corrected with `start: 35`.
-- `add_event` and `delete_event` apply to `continuous` and `event` tasks.
+- `add_event` and `delete_event` apply to `event` tasks.
 - `revert` undoes any edit except another `revert`.
 
 `GET .../predictions/{task}?effective=true` and the JSON export (with `annotations`) also return
 `effective`: the model output with all active edits applied. For `epoch` tasks one
-entry per epoch, for the other kinds the remaining model events plus human events.
-Each entry has `start`, `end`, `label` and `source` (`model` or `human`), plus
-`confidence` for model entries and `id` for events.
+entry per epoch, for `event` tasks the remaining model events plus human events.
+Each entry is an interval record with `source` (`model` or `human`); human entries
+have no `probabilities`.
 
 ## Signals
 
 There are two independent ways to read signals:
 
-- **REST** (`/signals/{signal}`) scans the range in chunks of 65,536 samples and
+- **REST** (`/signals/{signal}`) reads the range with sleepwalker in chunks of 2^20 samples and
   returns the first and last sample plus the strongest value per bucket. `max_points`
   is 2–100,000. Memory stays bounded, but a whole night still takes disk and CPU time.
 - **Plotly** (`app.state.plotly_service`, used by the Dash UI, no HTTP endpoint of its
@@ -221,13 +223,13 @@ There are two independent ways to read signals:
 
 ## Exports and workspaces
 
-`POST .../exports` accepts two combinations:
+`POST .../exports` accepts two modes:
 
-- `{"format": "json", "mode": "results", "include": {...}}` writes a result document.
+- `{"mode": "results", "include": {...}}` writes a JSON result document.
   `include` selects `predictions`, `probabilities`, `annotations` and `metadata`.
   `metadata` also adds `models`: the models behind the predictions, with `version`
   (SHA-256 of the weights) and any channel map. `GET /sessions/{id}` returns the same list.
-- `{"format": "sleepwalker", "mode": "workspace"}` writes `<id>.sleepwalker.zip`,
+- `{"mode": "workspace"}` writes `<id>.sleepwalker.zip`,
   which `POST /sessions/import` can restore:
 
 ```text

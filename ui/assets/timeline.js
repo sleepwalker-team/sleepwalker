@@ -19,13 +19,6 @@ export function thresholdEvents(task, items, threshold) {
 
 export function currentPrediction(task, predictions, time) {
   if (!task) return null;
-  if (task.kind === "continuous") {
-    let found = null;
-    for (const item of predictions) if (item.time <= time && time < item.time + task.resolution && (!found || item.time > found.time)) found = item;
-    if (!found) return null;
-    const label = Object.entries(found.probabilities).sort((a,b) => b[1] - a[1])[0]?.[0];
-    return {...found, label};
-  }
   return predictions.find(p => p.start <= time && time < p.end) || null;
 }
 export function formatTime(seconds, fractional = false) {
@@ -217,51 +210,35 @@ export class Timeline {
       c.save(); c.beginPath(); c.rect(10,y,this.left - 18,32); c.clip();
       c.fillStyle = task.id === taskId ? ink : secondary;
       c.fillText((klass || !expandable(task) ? "" : expanded.has(task.id) ? "▾ " : "▸ ") + label,12,y+15); c.restore();
-      const baseline=y+(task.kind==="continuous"?25.5:15.5);
+      const baseline=y+15.5;
       c.strokeStyle=track;c.lineWidth=1;c.beginPath();c.moveTo(this.left,baseline);c.lineTo(this.width-this.right,baseline);c.stroke();
       c.save(); c.beginPath(); c.rect(this.left,y,plotWidth,32); c.clip();
-      const visible = items.some(p => (p.end ?? p.time + task.resolution) > range[0] && (p.start ?? p.time) < range[1]);
-      if (!klass && !visible && (loading.has(task.id) || task.kind !== "event") && !(task.kind === "continuous" && range[1]-range[0] > 900)) {
+      const visible = items.some(p => p.end > range[0] && p.start < range[1]);
+      if (!klass && !visible && (loading.has(task.id) || task.kind !== "event")) {
         c.fillStyle = muted; c.fillText(t(loading.has(task.id) ? "Vorhersage wird geladen …" : "Keine Vorhersage in diesem Ausschnitt"), this.left + 8, y + 15);
       }
-      if (task.kind === "continuous") {
-        const labels = klass ? [klass] : realClasses(task);
-        for (const cls of labels) {
-          c.strokeStyle = taskLabelColor(task,cls); c.lineWidth=cls===task.background_class?1:1.8;
-          c.beginPath(); let prev=null;
-          for (const point of items) {
-            const prob=point.probabilities[cls]; if (!Number.isFinite(prob)) continue;
-            const x=xx(point.time), py=y+25-prob*20;
-            if (prev === null || point.time-prev > task.resolution*1.5) c.moveTo(x,py); else c.lineTo(x,py);
-            prev=point.time;
-          }
-          c.stroke();
+      const active=activeModelEvents(modelEvents.get(task.id)||[],annotations);
+      // A set, not a search per block: after a fully scored night this runs for every block on every frame.
+      const labelled=new Set(annotations.labels.filter(e=>e.task===task.id).map(e=>Math.round(e.start*1e3)));
+      let next=0;
+      for (const p of items) {
+        if (labelled.has(Math.round(p.start*1e3))) continue;
+        // Event tasks show only blocks inside a shown event, in the event's class: a lower
+        // threshold reveals more blocks, while opacity still follows each block's probability.
+        let label = p.label;
+        if (task.kind === "event") {
+          while (next < active.length && active[next].end <= p.start + 1e-6) next++;
+          if (!active[next] || p.start < active[next].start - 1e-6) continue;
+          label = active[next].label;
         }
-        if (range[1]-range[0] > 900) { c.fillStyle=muted; c.fillText(t("Für kontinuierliche Werte auf höchstens 15 min zoomen"),this.left+8,y+15); }
-      } else {
-        const active=activeModelEvents(modelEvents.get(task.id)||[],annotations);
-        // A set, not a search per block: after a fully scored night this runs for every block on every frame.
-        const labelled=new Set(annotations.labels.filter(e=>e.task===task.id).map(e=>Math.round(e.start*1e3)));
-        let next=0;
-        for (const p of items) {
-          if (labelled.has(Math.round(p.start*1e3))) continue;
-          // Event tasks show only blocks inside a shown event, in the event's class: a lower
-          // threshold reveals more blocks, while opacity still follows each block's probability.
-          let label = p.label;
-          if (task.kind === "event") {
-            while (next < active.length && active[next].end <= p.start + 1e-6) next++;
-            if (!active[next] || p.start < active[next].start - 1e-6) continue;
-            label = active[next].label;
-          }
-          if (klass && label !== klass) continue;
-          segment(task,label,p.start,p.end,y,false,opacity(p.probabilities[label]));
-        }
-        // A thin frame shows which blocks form one model event.
-        for (const e of active) {
-          if (e.end<=range[0] || e.start>=range[1] || (klass && e.label!==klass)) continue;
-          const x=xx(e.start),w=xx(e.end)-x;
-          c.strokeStyle=labelColor(e.label);c.lineWidth=1;c.strokeRect(x+.5,y+6.5,Math.max(1,w-1),17);
-        }
+        if (klass && label !== klass) continue;
+        segment(task,label,p.start,p.end,y,false,opacity(p.probabilities[label]));
+      }
+      // A thin frame shows which blocks form one model event.
+      for (const e of active) {
+        if (e.end<=range[0] || e.start>=range[1] || (klass && e.label!==klass)) continue;
+        const x=xx(e.start),w=xx(e.end)-x;
+        c.strokeStyle=labelColor(e.label);c.lineWidth=1;c.strokeRect(x+.5,y+6.5,Math.max(1,w-1),17);
       }
       for (const edit of annotations.labels.filter(e => e.task===task.id)) {
         const end=edit.start+task.resolution;

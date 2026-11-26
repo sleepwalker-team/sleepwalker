@@ -79,7 +79,7 @@ test("interval deletion removes each active correction and only fully contained 
 });
 
 test("model events are selectable and deletable until deleted",()=>{
-  const models=[{id:"model:arousal:10000",start:10,end:20,label:"arousal",confidence:.8}];
+  const models=[{id:"model:arousal:10000",start:10,end:20,label:"arousal",probabilities:{arousal:.8,no_arousal:.2}}];
   const annotations={labels:[],events:[],deleted_events:[]};
   const predictions=[{start:10,end:11,label:"arousal",probabilities:{arousal:.8,no_arousal:.2}}];
   const selected=selectionAt(event,predictions,annotations,10.5,null,models);

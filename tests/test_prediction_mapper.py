@@ -4,7 +4,7 @@ from datetime import datetime
 import pandas as pd
 import pytest
 
-from sleepwalker.server.results.predictions import IntervalPrediction, background_class, map_predictions, model_events, epoch_starts, resolve_epoch_start
+from sleepwalker.server.results.predictions import Interval, background_class, map_predictions, model_events, epoch_starts, resolve_epoch_start
 from sleepwalker.server.results.predictions import PredictionKind, PredictionResult
 
 
@@ -59,29 +59,6 @@ def test_maps_multiclass_predictions_to_relative_epochs() -> None:
     ]
 
 
-def test_maps_continuous_predictions_without_creating_intervals() -> None:
-    result = PredictionResult(
-        session_id="sess-test",
-        model_id="arousal-model",
-        task="arousal",
-        classes=("no_arousal", "arousal"),
-        resolution=1.0,
-        frame=pd.DataFrame(
-            {
-                "time": [5.0, 6.0],
-                "prob__no_arousal": [0.8, 0.1],
-                "prob__arousal": [0.2, 0.9],
-            }
-        ),
-        kind=PredictionKind.CONTINUOUS,
-    )
-
-    predictions = map_predictions(result, datetime(2025, 1, 1))
-
-    assert [prediction.time for prediction in predictions] == [5.0, 6.0]
-    assert predictions[1].probabilities == {"no_arousal": 0.1, "arousal": 0.9}
-
-
 def _events(classes, probabilities, resolution=1.0):
     frame = pd.DataFrame({"time": [i * resolution + resolution / 2 for i in range(len(probabilities))]})
     for index, label in enumerate(classes):
@@ -92,7 +69,7 @@ def _events(classes, probabilities, resolution=1.0):
 
 def test_event_tasks_map_to_intervals_like_epochs() -> None:
     intervals, _ = _events(("no_arousal", "arousal"), [(0.08, 0.92)], resolution=5.0)
-    assert intervals == [IntervalPrediction(0.0, 5.0, "arousal", {"no_arousal": 0.08, "arousal": 0.92})]
+    assert intervals == [Interval(0.0, 5.0, "arousal", {"no_arousal": 0.08, "arousal": 0.92})]
 
 
 @pytest.mark.parametrize(("classes", "expected"), [
@@ -116,8 +93,9 @@ def test_model_events_merge_adjacent_intervals_of_the_same_class() -> None:
         ("model:arousal:3000", 3.0, 4.0, "hypopnea"),
         ("model:arousal:5000", 5.0, 6.0, "hypopnea"),
     ]
-    assert events[0].confidence == pytest.approx(0.7)
-    assert events[2].confidence == pytest.approx(0.5)
+    # Probabilities of an event are the mean over its merged intervals.
+    assert events[0].probabilities == pytest.approx({"apnea": 0.7, "hypopnea": 0.2, "regular breathing": 0.1})
+    assert events[2].probabilities["hypopnea"] == pytest.approx(0.5)
 
 
 def test_model_events_do_not_bridge_missing_intervals() -> None:

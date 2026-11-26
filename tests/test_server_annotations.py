@@ -35,7 +35,7 @@ def create_annotation_app(
             frame=pd.DataFrame({
                 "time": [start + resolution / 2 for start in starts],
                 **{f"prob__{label}": [float(index == 0)] * len(starts) for index, label in enumerate(classes)},
-            }) if kind != PredictionKind.CONTINUOUS else pd.DataFrame(),
+            }),
             kind=kind,
         )
     )
@@ -107,17 +107,11 @@ def test_roundoff_does_not_create_separate_annotation_positions_and_revert_still
     assert annotations.snapshot(session.id).labels[0].label == "n3"
 
 
-@pytest.mark.parametrize(
-    "kind",
-    [PredictionKind.CONTINUOUS, PredictionKind.EVENT],
-)
-def test_event_can_be_added_deleted_and_delete_reverted(
-    kind: PredictionKind,
-) -> None:
+def test_event_can_be_added_deleted_and_delete_reverted() -> None:
     app, session, annotation_service = create_annotation_app(
         task="arousal",
         classes=("no_arousal", "arousal"),
-        kind=kind,
+        kind=PredictionKind.EVENT,
     )
 
     with TestClient(app) as client:
@@ -180,11 +174,11 @@ def test_annotation_rejects_unknown_task() -> None:
     assert response.json()["error"]["code"] == "TASK_NOT_FOUND"
 
 
-def test_set_label_rejects_continuous_task() -> None:
+def test_set_label_rejects_event_task() -> None:
     app, session, _annotation_service = create_annotation_app(
         task="arousal",
         classes=("no_arousal", "arousal"),
-        kind=PredictionKind.CONTINUOUS,
+        kind=PredictionKind.EVENT,
     )
 
     with TestClient(app) as client:
@@ -204,7 +198,7 @@ def test_set_label_rejects_continuous_task() -> None:
         "message": "Annotation operation is incompatible with the task kind.",
         "details": {
             "operation": "set_label",
-            "task_kind": "continuous",
+            "task_kind": "event",
         },
     }
 
@@ -285,10 +279,9 @@ def test_get_annotations_resolves_label_history_without_changing_model_predictio
         assert original_predictions["predictions"][0]["label"] == "n2"
 
 
-@pytest.mark.parametrize("kind", [PredictionKind.CONTINUOUS, PredictionKind.EVENT])
-def test_get_annotations_resolves_event_deletions_and_reverts(kind) -> None:
+def test_get_annotations_resolves_event_deletions_and_reverts() -> None:
     app, session, _service = create_annotation_app(
-        task="arousal", classes=("no_arousal", "arousal"), kind=kind,
+        task="arousal", classes=("no_arousal", "arousal"), kind=PredictionKind.EVENT,
     )
     url = f"/api/v1/sessions/{session.id}/annotations"
     with TestClient(app) as client:

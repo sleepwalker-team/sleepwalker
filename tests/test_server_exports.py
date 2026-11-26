@@ -35,7 +35,6 @@ def test_result_export_lifecycle_and_download(tmp_path) -> None:
         create_response = client.post(
             f"/api/v1/sessions/{session.id}/exports",
             json={
-                "format": "json",
                 "mode": "results",
                 "include": {
                     "predictions": True,
@@ -48,7 +47,7 @@ def test_result_export_lifecycle_and_download(tmp_path) -> None:
 
         assert create_response.status_code == 202
         assert create_response.json()["state"] == "queued"
-        export_id = create_response.json()["export_id"]
+        export_id = create_response.json()["id"]
 
         status_response = client.get(f"/api/v1/exports/{export_id}")
         download_response = client.get(f"/api/v1/exports/{export_id}/download")
@@ -68,7 +67,7 @@ def test_export_rejects_unknown_session() -> None:
     with TestClient(create_app()) as client:
         response = client.post(
             "/api/v1/sessions/sess-unknown/exports",
-            json={"format": "json", "mode": "results"},
+            json={"mode": "results"},
         )
 
     assert response.status_code == 404
@@ -85,7 +84,7 @@ def test_export_rejects_second_active_session_job() -> None:
     with TestClient(app) as client:
         response = client.post(
             f"/api/v1/sessions/{session.id}/exports",
-            json={"format": "json", "mode": "results"},
+            json={"mode": "results"},
         )
 
     assert response.status_code == 409
@@ -113,7 +112,6 @@ def test_download_rejects_export_that_is_not_ready() -> None:
             session_id="sess-test",
             job_id="job-test",
             state=ExportState.QUEUED,
-            format="json",
             mode="results",
             created_at=now,
             expires_at=now,
@@ -143,13 +141,12 @@ def test_workspace_download_and_session_delete(tmp_path) -> None:
     with TestClient(app) as client:
         created = client.post(
             f"/api/v1/sessions/{session.id}/exports",
-            json={"format": "sleepwalker", "mode": "workspace"},
+            json={"mode": "workspace"},
         )
         assert created.status_code == 202
-        export_id = created.json()["export_id"]
+        export_id = created.json()["id"]
         export_status = client.get(f"/api/v1/exports/{export_id}")
         assert export_status.json()["state"] == "ready"
-        assert export_status.json()["format"] == "sleepwalker"
         assert export_status.json()["mode"] == "workspace"
         download = client.get(f"/api/v1/exports/{export_id}/download")
         assert download.status_code == 200
@@ -168,11 +165,11 @@ def test_workspace_download_and_session_delete(tmp_path) -> None:
 
 
 @pytest.mark.parametrize("payload", [
-    {"format": "json", "mode": "workspace"},
-    {"format": "sleepwalker", "mode": "results"},
-    {"format": "sleepwalker", "mode": "workspace", "include": {"metadata": False}},
+    {},
+    {"mode": "pdf"},
+    {"mode": "workspace", "include": {"metadata": False}},
 ])
-def test_export_rejects_invalid_format_mode_combinations(payload) -> None:
+def test_export_rejects_unknown_mode_or_incomplete_workspace(payload) -> None:
     session_service = SessionService()
     session = _ready_session(session_service)
     with TestClient(create_app(session_service=session_service)) as client:

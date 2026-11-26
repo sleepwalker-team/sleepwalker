@@ -26,14 +26,14 @@ class TestRunner:
         for model in models:
             check_cancelled()
             report_progress(JobPhase.INFERENCE, None, "Deterministic GUI test predictions")
-            if model.output_kind == PredictionKind.EVENT:
+            if model.task == "arousal":
                 # Arousals at 15, 65 and 110 s; the later two with changing probability.
                 times = np.arange(.5, session.edf["duration_s"], 1.)
                 inside = lambda start: (times > start) & (times < start + 5)
                 p = np.select([inside(15), inside(65) | inside(110)], [1., .5 + .1 * (times % 5)], .05)
                 frame = pd.DataFrame({"time": times, "prob__arousal": p, "prob__no_arousal": 1 - p})
-            elif model.output_kind == PredictionKind.CONTINUOUS:
-                times = np.arange(0, session.edf["duration_s"], model.output_resolution)
+            elif model.task == "desaturation":
+                times = np.arange(model.output_resolution / 2, session.edf["duration_s"], model.output_resolution)
                 p = .3 + .2 * np.sin(times / 20)
                 frame = pd.DataFrame({"time": times, "prob__desaturation": p, "prob__no desaturation": 1 - p})
             else:
@@ -47,7 +47,7 @@ class TestRunner:
 
 
 def test_api(root):
-    specs = [("sleep", ("wake", "n1", "n2", "n3", "rem"), 30, PredictionKind.EPOCH), ("arousal", ("arousal", "no_arousal"), 1, PredictionKind.EVENT), ("desaturation", ("desaturation", "no desaturation"), 1, PredictionKind.CONTINUOUS)]
+    specs = [("sleep", ("wake", "n1", "n2", "n3", "rem"), 30, PredictionKind.EPOCH), ("arousal", ("arousal", "no_arousal"), 1, PredictionKind.EVENT), ("desaturation", ("desaturation", "no desaturation"), 1, PredictionKind.EVENT)]
     models = [ModelInfo(id=f"test-{task}", name=f"TEST · {task}", task=task, classes=classes, input_channels=("EEG",), output_resolution=resolution, package_path=Path("test-only"), output_kind=kind) for task, classes, resolution, kind in specs]
     models.append(ModelInfo(id="test-unmatched", name="TEST · unmatched inputs", task="unmatched", classes=("artifact",), input_channels=("C3-M2", "E1-M2", "Chin EMG", "ECG"), output_resolution=1, package_path=Path("test-only")))
     store = PredictionStore()

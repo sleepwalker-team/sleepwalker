@@ -293,6 +293,8 @@ function loadFrame() {
   else requestPlot();
 }
 async function activateSession(session,{title,saved}={}) {
+  // The session holds only its state; the recording's signals come from their own endpoint.
+  session={...session,signals:(await api(`${sessionPath(session.id)}/signals`)).signals};
   if(state.session && state.session.id!==session.id) sendPlot("close");
   state.generation++; state.predictionAbort?.abort();
   state.selection=null;state.correction=null;closeSelectionMenu();if($("correction-dialog").open)$("correction-dialog").close();
@@ -318,14 +320,14 @@ async function activateSession(session,{title,saved}={}) {
 }
 async function refreshTasks() {
   if(!state.session)return;const id=state.session.id,generation=state.generation;
-  const result=await api(`${sessionPath(id)}/tasks`);
+  const result=await api(sessionPath(id));
   if(generation!==state.generation)return;
   state.tasks=result.tasks;updateTaskOptions();schedulePredictions();refreshOverview().catch(handleError);
 }
 // The whole night for the overview and for jumps: every epoch, and for event tasks just their events.
 async function refreshOverview() {
   const id=state.session.id,generation=state.generation;
-  await Promise.all(state.tasks.filter(task=>task.kind!=="continuous").map(async task=>{
+  await Promise.all(state.tasks.map(async task=>{
     const data=await api(`${sessionPath(id)}/predictions/${encodeURIComponent(task.id)}?max_points=${task.kind==="epoch"?100000:2000}`);
     if(generation===state.generation){state.overview.set(task.id,data);state.overviewRevision=(state.overviewRevision||0)+1;drawTimeline();}
   }));
@@ -427,7 +429,7 @@ async function refreshPredictions() {
   try {
     // Each track appears as soon as its own response arrives, not with the slowest one.
     await Promise.all(state.tasks.map(async task=>{
-      const response=task.kind==="continuous"&&width>900?{predictions:[]}:await api(`${sessionPath(id)}/predictions/${encodeURIComponent(task.id)}?${new URLSearchParams({start:buffered[0],end:buffered[1]})}`,{signal:controller.signal});
+      const response=await api(`${sessionPath(id)}/predictions/${encodeURIComponent(task.id)}?${new URLSearchParams({start:buffered[0],end:buffered[1]})}`,{signal:controller.signal});
       if(!current())return;
       state.predictions.set(task.id,response.predictions);state.modelEvents.set(task.id,response.events||[]);state.loading.delete(task.id);
       // An event picked from the coarser overview snaps to its exact bounds.
@@ -780,7 +782,7 @@ async function startInference(models) {
       ()=>generation===state.generation);
     if(result.cancelled)return;
     if(result.accepted) {
-      watchJob({id:result.accepted.job_id,type:"inference"});
+      watchJob({id:result.accepted.id,type:"inference"});
       if(result.skipped.length)notice(t`Inferenz startet für ${result.models.length} Modelle. ${result.skipped.length} Modelle wegen fehlender Kanalzuordnung übersprungen. Details unter „Kanalzuordnung“.`,true);
     } else {
       text("inference-state",t("Keine passende Kanalzuordnung für die ausgewählten Modelle"));
@@ -823,7 +825,7 @@ async function importWorkspace(file) {
     const accepted=await upload("/api/v1/sessions/import",file,"bundle");
     const session=await api(sessionPath(accepted.session_id));
     await activateSession(session,{title:file.name.replace(/\.sleepwalker\.zip$/i,"")});
-    watchJob({id:accepted.job_id,type:"import"});
+    watchJob({id:accepted.id,type:"import"});
   } finally {state.busy=false;show("upload-progress",false);updateOpenButtons();}
 }
 function configureExport() {
@@ -840,8 +842,8 @@ async function startExport() {
   try {
     const mode=$("export-mode").value;
     const include=Object.fromEntries([...$("export-options").querySelectorAll("input")].map(input=>[input.value,input.checked]));
-    const accepted=await api(`${sessionPath(state.session.id)}/exports`,{method:"POST",json:{format:mode==="workspace"?"sleepwalker":"json",mode,include}});
-    state.export={id:accepted.export_id,job:accepted.job_id,ready:false};watchJob({id:accepted.job_id,type:"export"});text("export-note",t("Export läuft. Du kannst den Dialog schließen und weiter sichten."));
+    const accepted=await api(`${sessionPath(state.session.id)}/exports`,{method:"POST",json:{mode,include}});
+    state.export={id:accepted.id,job:accepted.job_id,ready:false};watchJob({id:accepted.job_id,type:"export"});text("export-note",t("Export läuft. Du kannst den Dialog schließen und weiter sichten."));
   } catch(error){$("export-start").disabled=false;throw error;}
 }
 async function finishExport() {

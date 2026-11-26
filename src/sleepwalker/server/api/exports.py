@@ -8,14 +8,14 @@ from ..core.lifecycle import run_session_job
 from ..results.exports import Export, ExportService, ExportState, ResultExportOptions
 from .deps import Cleanup, Executor, Exports, Jobs, SessionDep, require_ready
 from .errors import conflict, not_found
-from .schemas import ExportAcceptedResponse, ExportRequest, ExportResponse
+from .schemas import ExportRequest, ExportResponse
 from .sessions import job_already_running
 
 router = APIRouter(prefix="/api/v1", tags=["exports"])
 
 
-@router.post("/sessions/{session_id}/exports", response_model=ExportAcceptedResponse, status_code=status.HTTP_202_ACCEPTED)
-def create_export(session: SessionDep, payload: ExportRequest, background_tasks: BackgroundTasks, jobs: Jobs, executor: Executor, exports: Exports, cleanup: Cleanup) -> ExportAcceptedResponse:
+@router.post("/sessions/{session_id}/exports", response_model=ExportResponse, status_code=status.HTTP_202_ACCEPTED)
+def create_export(session: SessionDep, payload: ExportRequest, background_tasks: BackgroundTasks, jobs: Jobs, executor: Executor, exports: Exports, cleanup: Cleanup) -> ExportResponse:
     require_ready(session, "export")
 
     try:
@@ -23,16 +23,20 @@ def create_export(session: SessionDep, payload: ExportRequest, background_tasks:
     except ActiveJobExistsError as exc:
         raise job_already_running(exc) from exc
 
-    export = exports.create(session, job.id, format=payload.format.value, mode=payload.mode.value)
+    export = exports.create(session, job.id, mode=payload.mode.value)
     options = ResultExportOptions(**payload.include.model_dump())
     background_tasks.add_task(run_session_job, job.id, session.id, partial(exports.run, export, session, options), executor, cleanup, success_message="Export completed", on_finished=partial(exports.finalize, export.id))
-    return ExportAcceptedResponse(export_id=export.id, job_id=job.id, state=job.state)
+    return to_export_response(export)
 
 
 @router.get("/exports/{export_id}", response_model=ExportResponse)
 def get_export(export_id: str, exports: Exports) -> ExportResponse:
     export = find_export(exports, export_id)
-    return ExportResponse(id=export.id, state=export.state, format=export.format, mode=export.mode, size=export.size, created_at=export.created_at, expires_at=export.expires_at)
+    return to_export_response(export)
+
+
+def to_export_response(export: Export) -> ExportResponse:
+    return ExportResponse(id=export.id, job_id=export.job_id, state=export.state, mode=export.mode, size=export.size, created_at=export.created_at, expires_at=export.expires_at)
 
 
 @router.get("/exports/{export_id}/download")

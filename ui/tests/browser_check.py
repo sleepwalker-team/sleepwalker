@@ -98,7 +98,7 @@ def main():
         expect(page.locator("#plot-loading")).to_be_hidden(timeout=30000)
         plot_frame.wait_for_function("document.querySelector('.js-plotly-plot')?.data?.length === 1")
 
-        # Event and continuous tasks support separate human intervals.
+        # Event tasks support separate human intervals.
         page.locator("#task-rows [data-task=arousal]").click()
         x,y=timeline_point(45,1,(40,70))
         end_x,_=timeline_point(49,1,(40,70))

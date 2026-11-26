@@ -71,7 +71,7 @@ def test_start_inference_creates_queued_job() -> None:
     assert response.status_code == 202
     assert response.json()["state"] == "queued"
 
-    job = job_store.get(response.json()["job_id"])
+    job = job_store.get(response.json()["id"])
     assert job is not None
     assert job.session_id == session.id
     assert job.type == "inference"
@@ -262,7 +262,7 @@ def test_start_inference_records_background_failure() -> None:
     assert response.status_code == 202
     assert response.json()["state"] == "queued"
 
-    job = job_store.get(response.json()["job_id"])
+    job = job_store.get(response.json()["id"])
     assert job is not None
     assert job.state == JobState.FAILED
     assert job.error is not None

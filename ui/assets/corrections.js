@@ -52,10 +52,9 @@ export function selectionAt(task, predictions, annotations, time, klass = null, 
   if (label) return klass && label.label!==klass ? null : {kind:"label", task:task.id, start:label.start, end:label.start + task.resolution, label:label.label, editId:label.edit_id};
   const model = activeModelEvents(modelEvents, annotations).find(e => e.start <= time && time < e.end && (!klass || e.label === klass));
   if (model) return {kind:"event", source:"model", task:task.id, start:model.start, end:model.end, label:model.label, eventId:model.id};
-  const prediction = predictions.find(p => (p.start ?? p.time) <= time && time < (p.end ?? p.time + task.resolution) && (!klass || !p.label || p.label === klass));
+  const prediction = predictions.find(p => p.start <= time && time < p.end && (!klass || p.label === klass));
   if (!prediction) return null;
-  const winner = prediction.label ?? Object.entries(prediction.probabilities).sort((a,b) => b[1] - a[1])[0]?.[0];
-  return {kind:"prediction", task:task.id, start:prediction.start ?? prediction.time, end:prediction.end ?? prediction.time + task.resolution, label:klass || winner};
+  return {kind:"prediction", task:task.id, start:prediction.start, end:prediction.end, label:klass || prediction.label};
 }
 
 export function selectedCorrections(selection, task, annotations, modelEvents = []) {

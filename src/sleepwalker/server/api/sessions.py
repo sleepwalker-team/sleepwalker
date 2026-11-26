@@ -3,7 +3,7 @@ from functools import partial
 from fastapi import APIRouter, BackgroundTasks, File, UploadFile, status
 from starlette.concurrency import run_in_threadpool
 
-from ..core.jobs import ActiveJobExistsError
+from ..core.jobs import ActiveJobExistsError, Job
 from ..core.lifecycle import run_session_job
 from ..core.sessions import Session, SessionState
 from ..core.storage import FileTooLargeError
@@ -13,7 +13,7 @@ from ..results.predictions import PredictionStore
 from .deps import Catalog, Cleanup, Executor, Inference, Jobs, Predictions, SessionDep, Sessions, Storage, require_ready
 from .errors import APIError, bad_request, conflict, not_found, unprocessable
 from .predictions import to_task_response
-from .schemas import InferenceRequest, JobAcceptedResponse, SessionResponse, SignalResponse, TaskResponse
+from .schemas import InferenceRequest, SessionResponse, TaskResponse
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
 
@@ -54,8 +54,8 @@ def delete_session(session_id: str, cleanup: Cleanup) -> None:
         raise not_found("SESSION_NOT_FOUND", "Session not found.")
 
 
-@router.post("/{session_id}/inference", response_model=JobAcceptedResponse, status_code=status.HTTP_202_ACCEPTED)
-def start_inference(session: SessionDep, payload: InferenceRequest, background_tasks: BackgroundTasks, jobs: Jobs, catalog: Catalog, executor: Executor, runner: Inference, predictions: Predictions, cleanup: Cleanup) -> JobAcceptedResponse:
+@router.post("/{session_id}/inference", response_model=Job, status_code=status.HTTP_202_ACCEPTED)
+def start_inference(session: SessionDep, payload: InferenceRequest, background_tasks: BackgroundTasks, jobs: Jobs, catalog: Catalog, executor: Executor, runner: Inference, predictions: Predictions, cleanup: Cleanup) -> Job:
     require_ready(session, "inference")
     # Resolved once here: this job keeps using these packages even if a newer one appears.
     models = resolve_models(payload.models, catalog)
@@ -72,7 +72,7 @@ def start_inference(session: SessionDep, payload: InferenceRequest, background_t
         raise job_already_running(exc) from exc
 
     background_tasks.add_task(run_session_job, job.id, session.id, partial(runner.run, session, models, channel_map=payload.channel_map), executor, cleanup)
-    return JobAcceptedResponse(job_id=job.id, state=job.state)
+    return job
 
 
 def job_already_running(exc: ActiveJobExistsError) -> APIError:
@@ -137,5 +137,5 @@ def check_channels(models: list[ModelInfo], session: Session) -> None:
 
 def to_session_response(session: Session, tasks: list[TaskResponse]) -> SessionResponse:
     edf = session.edf
-    study = {} if edf is None else {"duration": edf["duration_s"], "recording_start": edf["start"], "signals": [SignalResponse(id=label, label=label, unit=edf["units"][label], sample_rate=edf["fs"][label]) for label in edf["signals"]], "patient": edf["patient"]}
+    study = {} if edf is None else {"duration": edf["duration_s"], "recording_start": edf["start"], "patient": edf["patient"]}
     return SessionResponse(id=session.id, state=session.state, tasks=tasks, created_at=session.created_at, last_accessed_at=session.last_accessed_at, expires_at=session.expires_at, models=session.model_provenance, **study)

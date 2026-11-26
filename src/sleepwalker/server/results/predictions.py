@@ -1,7 +1,7 @@
 """Model results per session and their conversion to API-facing records.
 
-A result's frame holds `prob__<class>` columns plus `time` (epoch and event:
-interval center; continuous: sample time). Events are derived from the intervals.
+A result's frame holds `prob__<class>` columns plus `time`, the interval center.
+Events are derived from the intervals.
 """
 
 import math
@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
 from threading import RLock
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -19,7 +20,6 @@ import pandas as pd
 
 class PredictionKind(str, Enum):
     EPOCH = "epoch"
-    CONTINUOUS = "continuous"
     EVENT = "event"
 
 
@@ -35,29 +35,14 @@ class PredictionResult: #todo: geht das nicht einfacher?
 
 
 @dataclass(frozen=True)
-class IntervalPrediction:
-    """One fixed interval of an epoch or event task."""
+class Interval:
+    """A predicted interval, a merged model event, or an effective annotation; also the API record."""
     start: float
     end: float
     label: str
-    probabilities: dict[str, float]
-
-
-@dataclass(frozen=True)
-class PointPrediction:
-    """One sample of a continuous prediction."""
-    time: float
-    probabilities: dict[str, float]
-
-
-@dataclass(frozen=True)
-class ModelEvent:
-    """Consecutive intervals whose most likely class is the same non-background class."""
-    id: str
-    start: float
-    end: float
-    label: str
-    confidence: float
+    probabilities: dict[str, float] | None = None  # None for human corrections
+    id: str | None = None  # events only
+    source: Literal["model", "human"] | None = None  # effective annotations only
 
 def background_class(classes: Sequence[str]) -> str | None: # hardcoded. maybe asking user for background class?
     """Guess the single "nothing happens" class of an event task from its name.
@@ -100,7 +85,7 @@ class PredictionStore:
         with self._lock:
             return self._results.get((session_id, task))
 
-    def mapped(self, result: PredictionResult, recording_start: datetime) -> tuple[list[IntervalPrediction | PointPrediction], list[ModelEvent]]:
+    def mapped(self, result: PredictionResult, recording_start: datetime) -> tuple[list[Interval], list[Interval]]:
         """Records and events of a result, computed once and cached."""
         key = (result.session_id, result.task)
         with self._lock:
@@ -125,7 +110,7 @@ class PredictionStore:
             return len(keys)
 
 
-def map_predictions(result: PredictionResult, recording_start: datetime) -> list[IntervalPrediction | PointPrediction]:
+def map_predictions(result: PredictionResult, recording_start: datetime) -> list[Interval]:
     """Convert a stored frame to time-sorted records; raises ValueError if it is malformed."""
     frame = result.frame
     columns = [f"prob__{label}" for label in result.classes]
@@ -143,18 +128,16 @@ def map_predictions(result: PredictionResult, recording_start: datetime) -> list
         raise ValueError("Prediction frame contains duplicate times.")
     order = np.argsort(times)
 
-    if result.kind == PredictionKind.CONTINUOUS:
-        return [PointPrediction(float(times[i]), rows[i]) for i in order]
     half = result.resolution / 2
-    return [IntervalPrediction(float(times[i] - half), float(times[i] + half), max(result.classes, key=rows[i].__getitem__), rows[i]) for i in order]
+    return [Interval(float(times[i] - half), float(times[i] + half), max(result.classes, key=rows[i].__getitem__), rows[i]) for i in order]
 
 
-def model_events(result: PredictionResult, recording_start: datetime) -> list[ModelEvent]:
+def model_events(result: PredictionResult, recording_start: datetime) -> list[Interval]:
     """Event-model predicts small windows. model_events merges adjacent intervals with the same non-background class; IDs are stable across export and import."""
     if result.kind != PredictionKind.EVENT:
         return []
     background = background_class(result.classes)
-    groups: list[list[IntervalPrediction]] = []
+    groups: list[list[Interval]] = []
     for interval in map_predictions(result, recording_start):
         if interval.label == background: #background events do not get merged
             continue
@@ -163,10 +146,10 @@ def model_events(result: PredictionResult, recording_start: datetime) -> list[Mo
             groups[-1].append(interval)
         else:
             groups.append([interval])
-    return [ModelEvent(f"model:{result.task}:{round(group[0].start * 1000)}", group[0].start, group[-1].end, group[0].label, sum(interval.probabilities[interval.label] for interval in group) / len(group)) for group in groups]
+    return [Interval(group[0].start, group[-1].end, group[0].label, {label: sum(interval.probabilities[label] for interval in group) / len(group) for label in result.classes}, id=f"model:{result.task}:{round(group[0].start * 1000)}") for group in groups]
 
 
-def downsample(records: list, max_points: int) -> list:
+def downsample(records: list[Interval], max_points: int) -> list[Interval]:
     """Merge consecutive records into max_points groups, keeping each class's highest probability."""
     if len(records) <= max_points:
         return records
@@ -176,14 +159,11 @@ def downsample(records: list, max_points: int) -> list:
         # A merged interval never spans a gap without predictions.
         groups = [[records_group[0]]]
         for record in records_group[1:]:
-            if isinstance(record, IntervalPrediction) and record.start > groups[-1][-1].end + 1e-6: groups.append([record])
+            if record.start > groups[-1][-1].end + 1e-6: groups.append([record])
             else: groups[-1].append(record)
         for group in groups:
             probabilities = {label: max(r.probabilities[label] for r in group) for label in group[0].probabilities}
-            if isinstance(group[0], PointPrediction):
-                reduced.append(PointPrediction(group[0].time, probabilities))
-            else:
-                reduced.append(IntervalPrediction(group[0].start, group[-1].end, max(probabilities, key=probabilities.__getitem__), probabilities))
+            reduced.append(Interval(group[0].start, group[-1].end, max(probabilities, key=probabilities.__getitem__), probabilities))
     return reduced
 
 

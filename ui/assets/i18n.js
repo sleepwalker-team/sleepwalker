@@ -305,7 +305,6 @@ export const english = {
   " · manuell": " · manual",
   "Keine Vorhersage": "No prediction",
   "Noch keine Vorhersagen. Modelle können über ‘Modelle’ gestartet werden.": "No predictions yet. Start models using the Models button.",
-  "Für kontinuierliche Werte auf höchstens 15 min zoomen": "Zoom to 15 minutes or less for continuous values",
   "Ungültige Plotansicht.": "Invalid plot view.",
   "Mindestens einen gültigen Kanal auswählen.": "Select at least one valid channel.",
   "Signalansicht konnte nicht initialisiert werden.": "Could not initialize the signal viewer.",

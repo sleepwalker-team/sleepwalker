@@ -1,13 +1,13 @@
 """Human corrections, stored as an append-only list of edits per session."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from enum import Enum
 from operator import attrgetter
 from threading import RLock
 from uuid import uuid4
 
-from .predictions import IntervalPrediction, ModelEvent, PredictionKind, PredictionResult, epoch_starts, resolve_epoch_start
+from .predictions import Interval, PredictionKind, PredictionResult, epoch_starts, resolve_epoch_start
 
 
 class AnnotationOperation(str, Enum):
@@ -70,8 +70,8 @@ class AnnotationService:
 
     def record(self, session_id: str, operation: AnnotationOperation, task: PredictionResult, *, duration: float, recording_start: datetime, model_event_ids: set[str], start: float | None = None, end: float | None = None, label: str | None = None, event_id: str | None = None) -> AnnotationEdit:
         """Check a set_label, add_event or delete_event against the task and current state, then store it."""
-        allowed_kinds = {PredictionKind.EPOCH} if operation == AnnotationOperation.SET_LABEL else {PredictionKind.CONTINUOUS, PredictionKind.EVENT}
-        if task.kind not in allowed_kinds:
+        allowed_kind = PredictionKind.EPOCH if operation == AnnotationOperation.SET_LABEL else PredictionKind.EVENT
+        if task.kind != allowed_kind:
             raise InvalidAnnotationError("Annotation operation is incompatible with the task kind.", {"operation": operation.value, "task_kind": task.kind.value})
         if operation == AnnotationOperation.DELETE_EVENT:
             snapshot = self.snapshot(session_id)
@@ -143,24 +143,13 @@ class AnnotationService:
         return edit
 
 
-@dataclass(frozen=True)
-class EffectiveAnnotation:
-    """One interval of model output with the active human edits applied."""
-
-    start: float
-    end: float
-    label: str
-    source: str  # "model" or "human"
-    confidence: float | None = None
-    id: str | None = None
-
-
-def effective_annotations(result: PredictionResult, records: list[IntervalPrediction], events: list[ModelEvent], snapshot: AnnotationSnapshot) -> list[EffectiveAnnotation]:
+def effective_annotations(result: PredictionResult, records: list[Interval], events: list[Interval], snapshot: AnnotationSnapshot) -> list[Interval]:
+    """Model output with the active human edits applied."""
     if result.kind == PredictionKind.EPOCH:
         # Rounded to the 1 µs tolerance with which set_label matched the epoch.
         labels = {round(edit.start, 6): edit.label for edit in snapshot.labels if edit.task == result.task}
-        return [EffectiveAnnotation(r.start, r.end, labels[round(r.start, 6)], "human") if round(r.start, 6) in labels else EffectiveAnnotation(r.start, r.end, r.label, "model", r.probabilities[r.label]) for r in records]
+        return [Interval(r.start, r.end, labels[round(r.start, 6)], source="human") if round(r.start, 6) in labels else replace(r, source="model") for r in records]
     deleted = {edit.event_id for edit in snapshot.deleted_events}
-    model = [EffectiveAnnotation(e.start, e.end, e.label, "model", e.confidence, e.id) for e in events if e.id not in deleted]
-    human = [EffectiveAnnotation(e.start, e.end, e.label, "human", id=e.event_id) for e in snapshot.events if e.task == result.task]
+    model = [replace(e, source="model") for e in events if e.id not in deleted]
+    human = [Interval(e.start, e.end, e.label, id=e.event_id, source="human") for e in snapshot.events if e.task == result.task]
     return sorted(model + human, key=attrgetter("start"))

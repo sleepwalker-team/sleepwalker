@@ -131,7 +131,7 @@ def main():
         expect(page.locator("#notice-text")).to_have_text("Änderung gelöscht.")
         assert not snapshot()["events"]
 
-        # Continuous tasks also accept arbitrary human event intervals.
+        # Every event task accepts arbitrary human event intervals.
         x,y=point(72,2);end_x,_=point(79,2)
         page.mouse.move(x,y);page.mouse.down();page.mouse.move(end_x,y,steps=8);page.mouse.up()
         menu(75,2);page.locator("#context-edit").click()
@@ -164,7 +164,7 @@ def main():
         assert not errors,errors
         context.request.delete(path)
         browser.close()
-    print("Correction browser checks passed: signal and timeline intervals, epoch snapping, class selection and outline, context menu, cancel, multi-epoch correction, editing/deleting changes, event replacement and rollback, continuous events, unchanged model output, keyboard menu.")
+    print("Correction browser checks passed: signal and timeline intervals, epoch snapping, class selection and outline, context menu, cancel, multi-epoch correction, editing/deleting changes, event replacement and rollback, events on a second event task, unchanged model output, keyboard menu.")
 
 
 if __name__=="__main__":main()

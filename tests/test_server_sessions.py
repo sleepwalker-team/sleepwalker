@@ -51,7 +51,8 @@ def test_session_lifecycle_for_valid_edf(session_api):
     assert created_session["duration"] == 3600.0
     assert created_session["recording_start"] == "2025-01-01T00:00:00"
     assert created_session["tasks"] == []
-    assert created_session["signals"] == [
+    assert "signals" not in created_session
+    assert client.get(f"/api/v1/sessions/{session_id}/signals").json()["signals"] == [
         {
             "id": "EEG",
             "label": "EEG",

@@ -87,11 +87,6 @@ class WorkspaceInterval(WorkspaceDocument):
     probabilities: dict[Text, Number]
 
 
-class WorkspaceSample(WorkspaceDocument):
-    time: Number
-    probabilities: dict[Text, Number]
-
-
 class WorkspaceEdit(WorkspaceDocument):
     id: Text
     session_id: Text
@@ -298,21 +293,15 @@ def restore_prediction(task: WorkspaceTask, session_id: str, check_cancelled: Ca
     times = set()
     for raw in task.predictions:
         check_cancelled()
-        if task.kind == PredictionKind.CONTINUOUS:
-            sample = WorkspaceSample.model_validate(raw)
-            row = {"time": sample.time}
-            probabilities = sample.probabilities
-        else:
-            interval = WorkspaceInterval.model_validate(raw)
-            probabilities = interval.probabilities
-            if not math.isclose(interval.end - interval.start, task.resolution):
-                raise InvalidWorkspaceError("Workspace interval width does not match its resolution.")
-            row = {"time": (interval.start + interval.end) / 2}
+        interval = WorkspaceInterval.model_validate(raw)
+        probabilities = interval.probabilities
+        if not math.isclose(interval.end - interval.start, task.resolution):
+            raise InvalidWorkspaceError("Workspace interval width does not match its resolution.")
+        row = {"time": (interval.start + interval.end) / 2}
         if set(probabilities) != set(task.classes):
             raise InvalidWorkspaceError("Workspace prediction classes do not match its probabilities.")
-        if task.kind != PredictionKind.CONTINUOUS:
-            if interval.label != max(task.classes, key=probabilities.__getitem__):
-                raise InvalidWorkspaceError("Workspace prediction label does not match its probabilities.")
+        if interval.label != max(task.classes, key=probabilities.__getitem__):
+            raise InvalidWorkspaceError("Workspace prediction label does not match its probabilities.")
         if row["time"] in times:
             raise InvalidWorkspaceError("Workspace contains duplicate prediction times.")
         times.add(row["time"])

@@ -3,19 +3,19 @@ from functools import partial
 from fastapi import APIRouter, BackgroundTasks, File, UploadFile, status
 from starlette.concurrency import run_in_threadpool
 
+from ..core.jobs import Job
 from ..core.lifecycle import run_session_job
 from ..core.sessions import SessionState
 from ..core.storage import FileTooLargeError
 from ..results.workspace import InvalidWorkspaceError, UnsupportedWorkspaceVersionError
 from .deps import Cleanup, Executor, Importer, Jobs, Sessions, Storage
 from .errors import APIError, bad_request, unprocessable
-from .schemas import ImportAcceptedResponse
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["imports"])
 
 
-@router.post("/import", response_model=ImportAcceptedResponse, status_code=status.HTTP_202_ACCEPTED)
-async def import_workspace(background_tasks: BackgroundTasks, sessions: Sessions, storage: Storage, jobs: Jobs, executor: Executor, importer: Importer, cleanup: Cleanup, bundle: UploadFile = File(...)) -> ImportAcceptedResponse:
+@router.post("/import", response_model=Job, status_code=status.HTTP_202_ACCEPTED)
+async def import_workspace(background_tasks: BackgroundTasks, sessions: Sessions, storage: Storage, jobs: Jobs, executor: Executor, importer: Importer, cleanup: Cleanup, bundle: UploadFile = File(...)) -> Job:
     session = sessions.create(source_files=[])
     session.state = SessionState.PROCESSING
     try:
@@ -35,4 +35,4 @@ async def import_workspace(background_tasks: BackgroundTasks, sessions: Sessions
         raise
 
     background_tasks.add_task(run_session_job, job.id, session.id, partial(importer.run, session, paths[0]), executor, cleanup, success_message="Import completed", on_finished=partial(importer.finalize, session))
-    return ImportAcceptedResponse(session_id=session.id, job_id=job.id, state=session.state)
+    return job

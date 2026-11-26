@@ -29,7 +29,7 @@ def create_signal_app(monkeypatch):
     return create_app(session_service=session_service), session
 
 
-def test_list_signals_returns_recording_bounds(monkeypatch) -> None:
+def test_list_signals_returns_signal_metadata(monkeypatch) -> None:
     app, session = create_signal_app(monkeypatch)
 
     with TestClient(app) as client:
@@ -43,8 +43,6 @@ def test_list_signals_returns_recording_bounds(monkeypatch) -> None:
                 "label": "EEG",
                 "unit": "uV",
                 "sample_rate": 1.0,
-                "start": 0.0,
-                "end": 10.0,
             }
         ]
     }

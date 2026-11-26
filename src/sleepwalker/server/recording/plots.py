@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from threading import RLock
 from typing import Any
 
+import numpy as np
 from plotly.subplots import make_subplots
 from plotly_resampler import FigureResampler
 
@@ -80,7 +81,7 @@ class PlotlyService:
                 rate = next((rate for rate, frame in groups.items() if signal in frame), None)
                 if rate is None:
                     raise SignalNotFoundError(signal)
-                figure.add_trace({"type": "scattergl", "name": signal, "mode": "lines"}, hf_x=times[rate], hf_y=groups[rate][signal].to_numpy(), row=row, col=1)
+                figure.add_trace({"type": "scattergl", "name": signal, "mode": "lines"}, hf_x=times[rate], hf_y=groups[rate][signal].to_numpy(dtype=np.float32), row=row, col=1)
             initial = figure.to_plotly_json()
             with self._lock:
                 # DELETE/close or a newer selection must not resurrect an old figure.

@@ -10,7 +10,6 @@ from ..core.sessions import Session, SessionService, SessionState
 from ..core.storage import TemporaryStorage
 from ..inference.catalog import ModelCatalog
 from ..inference.runner import InferenceRunner
-from ..recording.signals import EdfSignalReader
 from ..results.annotations import AnnotationService
 from ..results.exports import ExportService
 from ..results.predictions import PredictionStore
@@ -35,7 +34,6 @@ Inference = Annotated[InferenceRunner | None, from_state("inference_runner")]
 Jobs = Annotated[JobService, from_state("job_service")]
 Predictions = Annotated[PredictionStore, from_state("prediction_store")]
 Sessions = Annotated[SessionService, from_state("session_service")]
-SignalReader = Annotated[EdfSignalReader, from_state("signal_reader")]
 Storage = Annotated[TemporaryStorage, from_state("temporary_storage")]
 
 

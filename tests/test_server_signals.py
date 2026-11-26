@@ -9,30 +9,28 @@ from sleepwalker.server.core.sessions import SessionState
 from tests.utils import edf_meta
 
 
-class FakeSignalReader:
-    def read(
-        self, _source_path: Path, _signal_id: str, start: float, end: float, *, max_points: int = 2000,
-    ) -> SignalSamples:
-        points = [(float(index), float(index - 5)) for index in range(10) if start <= index < end]
-        count = len(points)
-        points = [*points[:max_points - 1], points[-1]] if count > max_points else points
-        return SignalSamples(
-            times=[time for time, _ in points],
-            values=[value for _, value in points],
-            sample_count=count,
-        )
+def fake_read_signal(_source_path: Path, _edf: dict, _signal_id: str, start: float, end: float, *, max_points: int = 2000) -> SignalSamples:
+    points = [(float(index), float(index - 5)) for index in range(10) if start <= index < end]
+    count = len(points)
+    points = [*points[:max_points - 1], points[-1]] if count > max_points else points
+    return SignalSamples(
+        times=[time for time, _ in points],
+        values=[value for _, value in points],
+        sample_count=count,
+    )
 
 
-def create_signal_app():
+def create_signal_app(monkeypatch):
     session_service = SessionService()
     session = session_service.create(source_files=[Path("/recordings/test.edf")])
     session.state = SessionState.READY
     session.edf = edf_meta(duration=10.0, sample_rate=1.0)
-    return create_app(session_service=session_service, signal_reader=FakeSignalReader()), session
+    monkeypatch.setattr("sleepwalker.server.api.signals.read_signal", fake_read_signal)
+    return create_app(session_service=session_service), session
 
 
-def test_list_signals_returns_recording_bounds() -> None:
-    app, session = create_signal_app()
+def test_list_signals_returns_recording_bounds(monkeypatch) -> None:
+    app, session = create_signal_app(monkeypatch)
 
     with TestClient(app) as client:
         response = client.get(f"/api/v1/sessions/{session.id}/signals")
@@ -52,8 +50,8 @@ def test_list_signals_returns_recording_bounds() -> None:
     }
 
 
-def test_get_signal_data_downsamples_requested_range() -> None:
-    app, session = create_signal_app()
+def test_get_signal_data_downsamples_requested_range(monkeypatch) -> None:
+    app, session = create_signal_app(monkeypatch)
 
     with TestClient(app) as client:
         response = client.get(f"/api/v1/sessions/{session.id}/signals/EEG?start=0&end=10&max_points=4")
@@ -69,8 +67,8 @@ def test_get_signal_data_downsamples_requested_range() -> None:
     assert body["points"][-1] == [9.0, 4.0]
 
 
-def test_get_signal_data_rejects_invalid_max_points() -> None:
-    app, session = create_signal_app()
+def test_get_signal_data_rejects_invalid_max_points(monkeypatch) -> None:
+    app, session = create_signal_app(monkeypatch)
 
     with TestClient(app) as client:
         response = client.get(f"/api/v1/sessions/{session.id}/signals/EEG?max_points=1")
@@ -79,8 +77,8 @@ def test_get_signal_data_rejects_invalid_max_points() -> None:
     assert response.json()["error"]["code"] == "INVALID_MAX_POINTS"
 
 
-def test_get_signal_data_rejects_unknown_signal() -> None:
-    app, session = create_signal_app()
+def test_get_signal_data_rejects_unknown_signal(monkeypatch) -> None:
+    app, session = create_signal_app(monkeypatch)
 
     with TestClient(app) as client:
         response = client.get(f"/api/v1/sessions/{session.id}/signals/unknown")

@@ -17,7 +17,6 @@ from .core.storage import TemporaryStorage
 from .inference.catalog import ModelCatalog
 from .inference.runner import InferenceRunner, PackageInferenceRunner
 from .recording.plots import PlotlyService
-from .recording.signals import EdfSignalReader
 from .results.annotations import AnnotationService
 from .results.exports import ExportService
 from .results.predictions import PredictionStore
@@ -72,7 +71,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.plotly_service.clear()
 
 
-def create_app(*, model_catalog: ModelCatalog | None = None, inference_runner: InferenceRunner | None = None, prediction_store: PredictionStore | None = None, temporary_storage: TemporaryStorage | None = None, session_service: SessionService | None = None, job_service: JobService | None = None, annotation_service: AnnotationService | None = None, signal_reader: EdfSignalReader | None = None) -> FastAPI:
+def create_app(*, model_catalog: ModelCatalog | None = None, inference_runner: InferenceRunner | None = None, prediction_store: PredictionStore | None = None, temporary_storage: TemporaryStorage | None = None, session_service: SessionService | None = None, job_service: JobService | None = None, annotation_service: AnnotationService | None = None) -> FastAPI:
     """Build the API. Without a catalog and runner it serves everything but inference."""
     app = FastAPI(title="Sleepwalker API", version="0.1.0", lifespan=lifespan)
 
@@ -84,7 +83,6 @@ def create_app(*, model_catalog: ModelCatalog | None = None, inference_runner: I
     state.session_service = session_service or SessionService()
     state.job_service = job_service or JobService()
     state.annotation_service = annotation_service or AnnotationService()
-    state.signal_reader = signal_reader or EdfSignalReader()
 
     # Sessions stay alive during a job, and a finished job renews its session.
     state.session_service.active_job_check = state.job_service.has_active_job

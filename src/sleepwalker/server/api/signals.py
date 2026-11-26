@@ -2,8 +2,8 @@ import math
 
 from fastapi import APIRouter, status
 
-from ..recording.signals import MAX_POINTS_LIMIT, MIN_POINTS, SignalNotFoundError
-from .deps import SessionDep, SignalReader
+from ..recording.signals import MAX_POINTS_LIMIT, MIN_POINTS, SignalNotFoundError, read_signal
+from .deps import SessionDep
 from .errors import APIError, bad_request, conflict, not_found
 from .schemas import SignalDataResponse, SignalListResponse, SignalSummaryResponse
 
@@ -17,7 +17,7 @@ def list_signals(session: SessionDep) -> SignalListResponse:
 
 
 @router.get("/{session_id}/signals/{signal_id}", response_model=SignalDataResponse)
-def get_signal_data(session: SessionDep, signal_id: str, reader: SignalReader, start: float = 0.0, end: float | None = None, max_points: int = 2000) -> SignalDataResponse:
+def get_signal_data(session: SessionDep, signal_id: str, start: float = 0.0, end: float | None = None, max_points: int = 2000) -> SignalDataResponse:
     signal_not_found = not_found("SIGNAL_NOT_FOUND", "Signal not found.", {"signal_id": signal_id})
     edf = session.edf
     if edf is None or signal_id not in edf["signals"]:
@@ -39,7 +39,7 @@ def get_signal_data(session: SessionDep, signal_id: str, reader: SignalReader, s
         raise APIError(status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE, "RANGE_NOT_SATISFIABLE", "Signal time range does not overlap the recording.", {"start": start, "end": requested_end})
 
     try:
-        samples = reader.read(session.source_files[0], signal_id, range_start, range_end, max_points=max_points)
+        samples = read_signal(session.source_files[0], edf, signal_id, range_start, range_end, max_points=max_points)
     except SignalNotFoundError as exc:
         raise signal_not_found from exc
 

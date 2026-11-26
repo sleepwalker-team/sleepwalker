@@ -24,7 +24,7 @@ class SignalSamples:
     sample_count: int
 
 
-class EdfSignalReader:
+class EdfSignalReader:#todo doppelt
     def read(self, source_path: Path, signal_id: str, start: float, end: float, *, max_points: int = 2000) -> SignalSamples:
         """Read a time range, reduced to at most max_points by keeping per-bucket extrema."""
         reader = pyedflib.EdfReader(str(source_path))

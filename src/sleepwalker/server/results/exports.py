@@ -118,7 +118,7 @@ class ExportService:
             for result in self.prediction_store.list_for_session(session.id):
                 task = prediction_task(result, session, options.probabilities)
                 if options.annotations:
-                    effective = effective_annotations(result, *self.prediction_store.mapped(result, session.recording_start), snapshot)
+                    effective = effective_annotations(result, *self.prediction_store.mapped(result, session.edf["start"]), snapshot)
                     task["effective"] = [{key: value for key, value in vars(item).items() if value is not None} for item in effective]
                 payload["tasks"].append(task)
         if options.annotations:
@@ -143,15 +143,17 @@ class ExportService:
 
 
 def session_metadata(session: Session) -> dict:
-    return {"id": session.id, "created_at": format_datetime(session.created_at), "expires_at": format_datetime(session.expires_at), "format": session.format.value if session.format is not None else None, "duration": session.duration, "recording_start": format_datetime(session.recording_start) if session.recording_start is not None else None, "patient": session.patient, "signals": [{"id": signal.id, "label": signal.label, "unit": signal.unit, "sample_rate": signal.sample_rate} for signal in session.signals or []]}
+    edf = session.edf
+    study = {} if edf is None else {"duration": edf["duration_s"], "recording_start": format_datetime(edf["start"]), "patient": edf["patient"], "signals": [{"id": label, "label": label, "unit": edf["units"][label], "sample_rate": edf["fs"][label]} for label in edf["signals"]]}
+    return {"id": session.id, "created_at": format_datetime(session.created_at), "expires_at": format_datetime(session.expires_at), **study}
 
 
 def prediction_task(result: PredictionResult, session: Session, include_probabilities: bool) -> dict:
-    if session.recording_start is None:
+    if session.edf is None:
         raise ValueError("Cannot export predictions without a recording start time.")
 
     records = []
-    for prediction in map_predictions(result, session.recording_start):
+    for prediction in map_predictions(result, session.edf["start"]):
         if isinstance(prediction, IntervalPrediction):
             record = {"start": prediction.start, "end": prediction.end, "label": prediction.label}
         else:
@@ -164,7 +166,7 @@ def prediction_task(result: PredictionResult, session: Session, include_probabil
 
     task = {"model_id": result.model_id, "task": result.task, "kind": result.kind.value, "classes": list(result.classes), "resolution": result.resolution, "predictions": records}
     if result.kind == PredictionKind.EVENT:
-        task["events"] = [vars(event) for event in model_events(result, session.recording_start)]
+        task["events"] = [vars(event) for event in model_events(result, session.edf["start"])]
     return task
 
 

@@ -33,12 +33,13 @@ def get_predictions(session: SessionDep, task_id: str, predictions: Predictions,
     if result is None:
         raise not_found("TASK_NOT_FOUND", "Task not found.", {"task_id": task_id})
 
-    range_end = session.duration if end is None else end
-    if not math.isfinite(start) or not math.isfinite(range_end) or start < 0.0 or range_end <= start or range_end > session.duration:
+    duration = session.edf["duration_s"]
+    range_end = duration if end is None else end
+    if not math.isfinite(start) or not math.isfinite(range_end) or start < 0.0 or range_end <= start or range_end > duration:
         raise bad_request("Prediction time range is invalid.", {"start": start, "end": range_end}, code="INVALID_TIME_RANGE")
 
     # Records are sorted by time, so the requested range is a slice.
-    mapped, model_events = predictions.mapped(result, session.recording_start) #remapping from pandas dataframe to sorted python objects
+    mapped, model_events = predictions.mapped(result, session.edf["start"]) #remapping from pandas dataframe to sorted python objects
     if result.kind == PredictionKind.CONTINUOUS:
         time = attrgetter("time")
         visible = mapped[bisect_left(mapped, start, key=time):bisect_left(mapped, range_end, key=time)] #bisect searches in sorted list with binary search the correct index
@@ -63,12 +64,12 @@ def get_predictions(session: SessionDep, task_id: str, predictions: Predictions,
 def get_context(session: SessionDep, predictions: Predictions, time: float) -> ContextResponse:
     """Every task's prediction at one time, for the contextual panel."""
     require_prediction_access(session)
-    if not math.isfinite(time) or not 0.0 <= time <= session.duration:
+    if not math.isfinite(time) or not 0.0 <= time <= session.edf["duration_s"]:
         raise bad_request("Time is outside the recording.", {"time": time}, code="INVALID_TIME_RANGE")
 
     tasks = {}
     for result in predictions.list_for_session(session.id):
-        mapped, _ = predictions.mapped(result, session.recording_start)
+        mapped, _ = predictions.mapped(result, session.edf["start"])
         if result.kind == PredictionKind.CONTINUOUS:
             index = bisect_left(mapped, time, key=attrgetter("time"))
             record = min(mapped[max(index - 1, 0):index + 1], key=lambda point: abs(point.time - time), default=None)
@@ -85,5 +86,5 @@ def context(record: IntervalPrediction | PointPrediction) -> TaskContextResponse
 
 
 def require_prediction_access(session: Session) -> None:
-    if session.state != SessionState.READY or session.recording_start is None or session.duration is None:
+    if session.state != SessionState.READY or session.edf is None:
         raise conflict("INVALID_SESSION_STATE", "Session is not ready for prediction access.", {"state": session.state.value})

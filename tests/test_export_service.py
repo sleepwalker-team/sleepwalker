@@ -22,6 +22,7 @@ from sleepwalker.server.results.exports import ExportState
 from sleepwalker.server.core.jobs import JobState
 from sleepwalker.server.results.predictions import PredictionKind, PredictionResult, PredictionStore
 from sleepwalker.server.core.sessions import Session, SessionState
+from tests.utils import edf_meta
 
 
 def _session() -> Session:
@@ -33,8 +34,7 @@ def _session() -> Session:
         last_accessed_at=created_at,
         source_files=[Path("record.edf")],
         state=SessionState.READY,
-        duration=60.0,
-        recording_start=datetime(2025, 1, 1),
+        edf=edf_meta(duration=60.0),
     )
 
 

@@ -1,4 +1,3 @@
-from datetime import datetime
 
 import pandas as pd
 import pytest
@@ -8,6 +7,7 @@ from sleepwalker.server.app import create_app
 from sleepwalker.server.core.sessions import SessionService
 from sleepwalker.server.results.predictions import PredictionKind, PredictionResult, PredictionStore
 from sleepwalker.server.core.sessions import SessionState
+from tests.utils import edf_meta
 
 
 def create_prediction_app(
@@ -21,8 +21,7 @@ def create_prediction_app(
     session_service = SessionService()
     session = session_service.create(source_files=[])
     session.state = SessionState.READY
-    session.duration = 60.0
-    session.recording_start = datetime(2025, 1, 1)
+    session.edf = edf_meta(duration=60.0)
     prediction_store = PredictionStore()
     prediction_frame = frame if frame is not None else pd.DataFrame(
         {

@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..core.jobs import CancellationCheck, Job, JobExecutionError, JobPhase, JobState, ProgressCallback
 from ..core.sessions import Session, SessionService, SessionState
 from ..core.storage import DEFAULT_MAX_FILE_SIZE_BYTES, TemporaryStorage
-from ..recording.study import InvalidStudyError, StudyInfo, UnsupportedStudyFormatError, validate_study
+from ..recording.study import InvalidStudyError, read_study
 from .annotations import AnnotationEdit, AnnotationEditNotFoundError, AnnotationOperation, AnnotationService
 from .predictions import PredictionKind, PredictionResult, PredictionStore, map_predictions, model_events
 
@@ -249,20 +249,20 @@ class WorkspaceImportService:
         try:
             workspace = load_workspace(bundle_path, self.storage.root / session.id / "source", self.limits, check_cancelled)
             check_cancelled()
-            study = validate_study(workspace.sources)
+            edf = read_study(workspace.sources)
             results = [restore_prediction(task, session.id, check_cancelled) for task in workspace.tasks]
             for result in results:
                 check_cancelled()
-                map_predictions(result, study.recording_start)
+                map_predictions(result, edf["start"])
 
-            edits = restore_edits(workspace, results, session.id, study, check_cancelled)
+            edits = restore_edits(workspace, results, session.id, edf, check_cancelled)
             check_cancelled()
             report_progress(JobPhase.IMPORTING, 0.8, "Restoring workspace data")
             self.prediction_store.add_many(results)
             for edit in edits:
                 self.annotation_service.add(edit)
 
-            session.apply_study(study)
+            session.source_files, session.edf = workspace.sources, edf
             session.model_provenance = [model.model_dump(mode="json", exclude_none=True) for model in workspace.manifest.models]
             bundle_path.unlink()
             # Renew before the job becomes terminal, so expiry cleanup cannot
@@ -273,7 +273,7 @@ class WorkspaceImportService:
             report_progress(JobPhase.IMPORTING, 1.0, "Workspace restored")
         except UnsupportedWorkspaceVersionError as exc:
             raise JobExecutionError("UNSUPPORTED_FORMAT_VERSION", str(exc)) from exc
-        except (InvalidWorkspaceError, InvalidStudyError, UnsupportedStudyFormatError, ValueError, LookupError, AnnotationEditNotFoundError) as exc:
+        except (InvalidWorkspaceError, InvalidStudyError, ValueError, LookupError, AnnotationEditNotFoundError) as exc:
             raise JobExecutionError("INVALID_BUNDLE", "Workspace data is invalid or inconsistent.") from exc
 
     def finalize(self, session: Session, job: Job) -> None:
@@ -286,11 +286,7 @@ class WorkspaceImportService:
             self.prediction_store.delete_session(session.id)
             self.annotation_service.delete_session(session.id)
             session.source_files = []
-            session.format = None
-            session.duration = None
-            session.recording_start = None
-            session.signals = None
-            session.patient = {}
+            session.edf = None
             session.model_provenance = []
             session.state = SessionState.FAILED
 
@@ -327,12 +323,12 @@ def restore_prediction(task: WorkspaceTask, session_id: str, check_cancelled: Ca
     return PredictionResult(session_id=session_id, model_id=task.model_id, task=task.task, classes=tuple(task.classes), resolution=task.resolution, kind=task.kind, frame=pd.DataFrame(rows, columns=columns))
 
 
-def restore_edits(workspace: LoadedWorkspace, results: list[PredictionResult], session_id: str, study: StudyInfo, check_cancelled: CancellationCheck) -> list[AnnotationEdit]:
+def restore_edits(workspace: LoadedWorkspace, results: list[PredictionResult], session_id: str, edf: dict, check_cancelled: CancellationCheck) -> list[AnnotationEdit]:
     """Replay the edit history through the same rules as the API; IDs are new, timestamps are kept."""
     if len({edit.id for edit in workspace.edits}) != len(workspace.edits):
         raise InvalidWorkspaceError("Workspace contains duplicate annotation edits.")
     tasks = {result.task: result for result in results}
-    model_event_ids = {result.task: {event.id for event in model_events(result, study.recording_start)} for result in results}
+    model_event_ids = {result.task: {event.id for event in model_events(result, edf["start"])} for result in results}
     replay = AnnotationService()
     edit_ids, event_ids, created = {}, {}, {}
     for edit in workspace.edits:
@@ -343,7 +339,7 @@ def restore_edits(workspace: LoadedWorkspace, results: list[PredictionResult], s
             task = tasks.get(edit.task)
             if task is None:
                 raise InvalidWorkspaceError("Workspace annotation refers to an unknown task.")
-            restored = replay.record(session_id, edit.operation, task, duration=study.duration, recording_start=study.recording_start, model_event_ids=model_event_ids[task.task], start=edit.start, end=edit.end, label=edit.label, event_id=event_ids.get(edit.event_id, edit.event_id))
+            restored = replay.record(session_id, edit.operation, task, duration=edf["duration_s"], recording_start=edf["start"], model_event_ids=model_event_ids[task.task], start=edit.start, end=edit.end, label=edit.label, event_id=event_ids.get(edit.event_id, edit.event_id))
             if edit.operation == AnnotationOperation.ADD_EVENT:
                 event_ids[edit.event_id] = restored.event_id
         edit_ids[edit.id] = restored.id

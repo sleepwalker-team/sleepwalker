@@ -8,8 +8,6 @@ from pathlib import Path
 from threading import RLock
 from uuid import uuid4
 
-from ..recording.study import SignalInfo, StudyFormat, StudyInfo
-
 DEFAULT_SESSION_TTL = timedelta(hours=2)
 
 
@@ -33,21 +31,10 @@ class Session:
     source_files: list[Path]
     state: SessionState
 
-    format: StudyFormat | None = None
-    duration: float | None = None
-    recording_start: datetime | None = None
-    signals: list[SignalInfo] | None = None
+    # sleepwalker's read_edf_meta plus "patient", see recording.study.read_study.
+    edf: dict | None = None
     # Metadata of the exact models behind this session's predictions.
     model_provenance: list[dict] = field(default_factory=list)
-    patient: dict = field(default_factory=dict)
-
-    def apply_study(self, study: StudyInfo) -> None:
-        self.source_files = study.source_files
-        self.format = study.format
-        self.duration = study.duration
-        self.recording_start = study.recording_start
-        self.signals = study.signals
-        self.patient = study.patient
 
 
 class SessionService:

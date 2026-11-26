@@ -6,7 +6,7 @@ from dash import Dash, dcc, html, no_update
 from sleepwalker.server.recording.plots import HighFrequencySignal, PlotlyService
 from sleepwalker.server.core.sessions import SessionService
 from sleepwalker.server.core.sessions import SessionState
-from sleepwalker.server.recording.study import SignalInfo, StudyFormat
+from tests.utils import edf_meta
 from pathlib import Path
 
 
@@ -19,14 +19,13 @@ class ArrayReader:
 
     def read(self, _path, signals):
         self.calls += 1
-        return [HighFrequencySignal(signal.id, self.times, self.values) for signal in signals]
+        return [HighFrequencySignal(signal, self.times, self.values) for signal in signals]
 
 
 def setup_plot():
     sessions = SessionService()
     session = sessions.create(["recording.edf"])
-    session.state, session.format = SessionState.READY, StudyFormat.EDF
-    session.signals = [SignalInfo("eeg", "EEG", "uV", 1000)]
+    session.state, session.edf = SessionState.READY, edf_meta(["eeg"], sample_rate=1000)
     reader = ArrayReader()
     plots = PlotlyService(sessions, signal_reader=reader)
     initial = plots.create_figure(session.id, ["eeg"], max_points=100)
@@ -71,8 +70,7 @@ def test_real_edf_plotting_keeps_original_resolution():
     sessions = SessionService()
     path = Path(__file__).parent / "data" / "signals_01.edf"
     session = sessions.create([path])
-    session.state, session.format = SessionState.READY, StudyFormat.EDF
-    session.signals = [SignalInfo("EEG", "EEG", "uV", 200)]
+    session.state, session.edf = SessionState.READY, edf_meta(["EEG"], sample_rate=200)
     plots = PlotlyService(sessions)
     initial = plots.create_figure(session.id, ["EEG"], max_points=100)
     assert len(initial["data"][0]["x"]) <= 100

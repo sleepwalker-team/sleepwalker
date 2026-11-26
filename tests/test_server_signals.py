@@ -6,7 +6,7 @@ from sleepwalker.server.app import create_app
 from sleepwalker.server.core.sessions import SessionService
 from sleepwalker.server.recording.signals import SignalSamples
 from sleepwalker.server.core.sessions import SessionState
-from sleepwalker.server.recording.study import SignalInfo
+from tests.utils import edf_meta
 
 
 class FakeSignalReader:
@@ -27,8 +27,7 @@ def create_signal_app():
     session_service = SessionService()
     session = session_service.create(source_files=[Path("/recordings/test.edf")])
     session.state = SessionState.READY
-    session.duration = 10.0
-    session.signals = [SignalInfo(id="EEG", label="EEG", unit="uV", sample_rate=1.0)]
+    session.edf = edf_meta(duration=10.0, sample_rate=1.0)
     return create_app(session_service=session_service, signal_reader=FakeSignalReader()), session
 
 
@@ -95,8 +94,7 @@ def test_real_edf_signal_query_returns_bounded_points_and_downsampled_flag() -> 
     sessions = SessionService()
     session = sessions.create([path])
     session.state = SessionState.READY
-    session.duration = 3600.0
-    session.signals = [SignalInfo(id="EEG", label="EEG", unit="uV", sample_rate=200.0)]
+    session.edf = edf_meta(duration=3600.0)
     with TestClient(create_app(session_service=sessions)) as client:
         response = client.get(f"/api/v1/sessions/{session.id}/signals/EEG?start=0&end=3600&max_points=23")
     assert response.status_code == 200

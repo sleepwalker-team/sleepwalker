@@ -13,7 +13,6 @@ from plotly_resampler import FigureResampler
 
 from ..core.sessions import Session, SessionService, SessionState
 from .signals import SignalNotFoundError, read_chunks
-from .study import SignalInfo, StudyFormat
 
 
 class PlotSessionNotFoundError(LookupError):
@@ -34,18 +33,18 @@ class HighFrequencySignal:
 class EdfPlotSignalReader:
     """Load selected full-resolution signals into NumPy"""
 
-    def read(self, source_path: Path, signals: Sequence[SignalInfo]) -> list[HighFrequencySignal]:
+    def read(self, source_path: Path, signals: Sequence[str]) -> list[HighFrequencySignal]:
         reader = pyedflib.EdfReader(str(source_path))
         try:
-            labels = [label.strip() for label in reader.getSignalLabels()]
+            labels = reader.getSignalLabels()
             counts = reader.getNSamples()
             axes = {}
             loaded = []
             for signal in signals:
                 try:
-                    index = labels.index(signal.label.strip())
+                    index = labels.index(signal)
                 except ValueError as exc:
-                    raise SignalNotFoundError(signal.id) from exc
+                    raise SignalNotFoundError(signal) from exc
                 count = int(counts[index])
                 sample_rate = float(reader.getSampleFrequency(index))
                 if count <= 0 or not np.isfinite(sample_rate) or sample_rate <= 0:
@@ -58,16 +57,16 @@ class EdfPlotSignalReader:
                 values = np.empty(count, dtype=np.float32)
                 for start, chunk in read_chunks(reader, index, 0, count):
                     values[start:start + len(chunk)] = chunk
-                loaded.append(HighFrequencySignal(signal.id, axes[key], values))
+                loaded.append(HighFrequencySignal(signal, axes[key], values))
             return loaded
         finally:
             reader.close()
 
 
-def create_resampler(signals: Sequence[SignalInfo], max_points: int):
-    figure = FigureResampler(make_subplots(rows=len(signals), cols=1, shared_xaxes=True, subplot_titles=[signal.label for signal in signals]), default_n_shown_samples=max_points)
+def create_resampler(signals: Sequence[str], units: dict[str, str], max_points: int):
+    figure = FigureResampler(make_subplots(rows=len(signals), cols=1, shared_xaxes=True, subplot_titles=list(signals)), default_n_shown_samples=max_points)
     for row, signal in enumerate(signals, start=1):
-        figure.update_yaxes(title_text=signal.unit, row=row, col=1)
+        figure.update_yaxes(title_text=units[signal], row=row, col=1)
     figure.update_xaxes(title_text="Time (s)", row=len(signals), col=1)
     return figure
 
@@ -104,27 +103,26 @@ class PlotlyService:
         if len(set(signal_ids)) != len(signal_ids):
             raise ValueError("Signal IDs must be unique.")
         session = self.get_session(session_id)
-        if session.state != SessionState.READY or session.format != StudyFormat.EDF or len(session.source_files) != 1:
+        if session.state != SessionState.READY or session.edf is None or len(session.source_files) != 1:
             raise ValueError("Plotting requires a ready, single-EDF session.")
-        available = {signal.id: signal for signal in session.signals or []}
-        try:
-            signals = [available[signal_id] for signal_id in signal_ids]
-        except KeyError as exc:
-            raise SignalNotFoundError(exc.args[0]) from exc
+        unknown = [signal_id for signal_id in signal_ids if signal_id not in session.edf["signals"]]
+        if unknown:
+            raise SignalNotFoundError(unknown[0])
+        signals = list(signal_ids)
 
         key, ticket = (session_id, view_id), object() # only the newest request for this view stores its figure
         with self._lock:
             self._pending[key] = ticket
         try:
             # Import optional dependencies before loading any full-resolution arrays.
-            figure = self.figure_factory(signals, max_points)
+            figure = self.figure_factory(signals, session.edf["units"], max_points)
             data = self.signal_reader.read(session.source_files[0], signals)
             if len(data) != len(signals):
                 raise ValueError("Plot reader did not return all requested signals.")
             for row, (signal, samples) in enumerate(zip(signals, data), start=1):
-                if samples.signal_id != signal.id or len(samples.times) != len(samples.values) or not len(samples.times):
+                if samples.signal_id != signal or len(samples.times) != len(samples.values) or not len(samples.times):
                     raise ValueError("Plot reader returned inconsistent signal data.")
-                figure.add_trace({"type": "scattergl", "name": signal.label, "mode": "lines"}, hf_x=samples.times, hf_y=samples.values, row=row, col=1)
+                figure.add_trace({"type": "scattergl", "name": signal, "mode": "lines"}, hf_x=samples.times, hf_y=samples.values, row=row, col=1)
             initial = figure.to_plotly_json()
             with self._lock:
                 # DELETE/close or a newer selection must not resurrect an old figure.

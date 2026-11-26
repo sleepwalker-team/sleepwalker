@@ -8,7 +8,7 @@ from ..core.lifecycle import run_session_job
 from ..core.sessions import Session, SessionState
 from ..core.storage import FileTooLargeError
 from ..inference.catalog import ModelCatalog, ModelInfo
-from ..recording.study import InvalidStudyError, UnsupportedStudyFormatError, validate_study
+from ..recording.study import InvalidStudyError, read_study
 from ..results.predictions import PredictionStore
 from .deps import Catalog, Cleanup, Executor, Inference, Jobs, Predictions, SessionDep, Sessions, Storage, require_ready
 from .errors import APIError, bad_request, conflict, not_found, unprocessable
@@ -24,7 +24,8 @@ async def create_session(sessions: Sessions, storage: Storage, files: list[Uploa
     session.state = SessionState.PROCESSING
     try:
         saved_files = await storage.save_files(session.id, files)
-        session.apply_study(await run_in_threadpool(validate_study, saved_files))
+        session.edf = await run_in_threadpool(read_study, saved_files)
+        session.source_files = saved_files
         session.state = SessionState.READY
     except BaseException as exc:
         # Never leave a half-created session or its temporary files behind.
@@ -32,7 +33,7 @@ async def create_session(sessions: Sessions, storage: Storage, files: list[Uploa
         sessions.delete(session.id)
         if isinstance(exc, FileTooLargeError):
             raise APIError(status.HTTP_413_CONTENT_TOO_LARGE, "FILE_TOO_LARGE", "Uploaded file exceeds the maximum allowed size.", {"filename": exc.filename, "max_size_bytes": exc.max_size_bytes}) from exc
-        if isinstance(exc, (InvalidStudyError, UnsupportedStudyFormatError)):
+        if isinstance(exc, InvalidStudyError):
             raise unprocessable("INVALID_STUDY", str(exc)) from exc
         if isinstance(exc, ValueError):
             raise bad_request(str(exc)) from exc
@@ -110,7 +111,7 @@ def check_tasks_available(models: list[ModelInfo], session: Session, predictions
 def check_channel_map(channel_map: dict[str, dict[str, str]], models: list[ModelInfo], session: Session) -> None:
     """Check user's explicit mapping: each model gets every input assigned to an existing signal"""
     by_id = {model.id: model for model in models}
-    signals = {signal.id for signal in session.signals or []}
+    signals = set(session.edf["signals"])
     for model_id, mapping in channel_map.items():
         model = by_id.get(model_id)
         if model is None:
@@ -127,7 +128,7 @@ def check_channel_map(channel_map: dict[str, dict[str, str]], models: list[Model
 
 def check_channels(models: list[ModelInfo], session: Session) -> None:
     """For models without a channel map: each input must match a signal by one of its package names"""
-    available = {name.strip().casefold() for signal in session.signals or [] for name in (signal.id, signal.label)}
+    available = {label.casefold() for label in session.edf["signals"]}
     for model in models:
         missing = [channel for channel in model.input_channels if not any(alias.strip().casefold() in available for alias in model.channel_aliases.get(channel, (channel,)))]
         if missing:
@@ -135,4 +136,6 @@ def check_channels(models: list[ModelInfo], session: Session) -> None:
 
 
 def to_session_response(session: Session, tasks: list[TaskResponse]) -> SessionResponse:
-    return SessionResponse(id=session.id, state=session.state, tasks=tasks, created_at=session.created_at, last_accessed_at=session.last_accessed_at, expires_at=session.expires_at, format=session.format, duration=session.duration, recording_start=session.recording_start, signals=[SignalResponse(**vars(signal)) for signal in session.signals] if session.signals is not None else None, patient=session.patient, models=session.model_provenance)
+    edf = session.edf
+    study = {} if edf is None else {"duration": edf["duration_s"], "recording_start": edf["start"], "signals": [SignalResponse(id=label, label=label, unit=edf["units"][label], sample_rate=edf["fs"][label]) for label in edf["signals"]], "patient": edf["patient"]}
+    return SessionResponse(id=session.id, state=session.state, tasks=tasks, created_at=session.created_at, last_accessed_at=session.last_accessed_at, expires_at=session.expires_at, models=session.model_provenance, **study)

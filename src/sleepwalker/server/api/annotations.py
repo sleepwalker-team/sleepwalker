@@ -25,7 +25,7 @@ def get_annotations(session: SessionDep, annotations: Annotations) -> Annotation
 
 @router.post("/{session_id}/annotations", response_model=AnnotationEditResponse, status_code=status.HTTP_201_CREATED)
 def create_annotation(session: SessionDep, payload: AnnotationRequest, predictions: Predictions, annotations: Annotations) -> AnnotationEditResponse:
-    if session.state != SessionState.READY or session.duration is None or session.recording_start is None:
+    if session.state != SessionState.READY or session.edf is None:
         raise conflict("INVALID_SESSION_STATE", "Session is not ready for annotations.", {"state": session.state.value})
 
     if payload.operation == AnnotationOperation.REVERT:
@@ -49,9 +49,9 @@ def create_annotation(session: SessionDep, payload: AnnotationRequest, predictio
         values["label"] = required(payload.label, "label")
         if operation == AnnotationOperation.ADD_EVENT:
             values["end"] = required_number(payload.end, "end")
-    model_event_ids = {event.id for event in predictions.mapped(task, session.recording_start)[1]} if task.kind == PredictionKind.EVENT else set()
+    model_event_ids = {event.id for event in predictions.mapped(task, session.edf["start"])[1]} if task.kind == PredictionKind.EVENT else set()
     try:
-        edit = annotations.record(session.id, operation, task, duration=session.duration, recording_start=session.recording_start, model_event_ids=model_event_ids, **values)
+        edit = annotations.record(session.id, operation, task, duration=session.edf["duration_s"], recording_start=session.edf["start"], model_event_ids=model_event_ids, **values)
     except InvalidAnnotationError as exc:
         raise bad_request(str(exc), exc.details) from exc
     except AnnotationEventNotFoundError as exc:

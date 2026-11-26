@@ -8,7 +8,7 @@ from sleepwalker.server.results.annotations import AnnotationService
 from sleepwalker.server.results.exports import ResultExportOptions
 from sleepwalker.server.results.predictions import PredictionKind, PredictionResult, PredictionStore
 from sleepwalker.server.core.sessions import Session, SessionState
-from sleepwalker.server.recording.study import SignalInfo, StudyFormat
+from tests.utils import edf_meta
 
 
 def _session() -> Session:
@@ -20,10 +20,7 @@ def _session() -> Session:
         last_accessed_at=created_at,
         source_files=[Path("record.edf")],
         state=SessionState.READY,
-        format=StudyFormat.EDF,
-        duration=60.0,
-        recording_start=datetime(2025, 1, 1),
-        signals=[SignalInfo(id="EEG", label="EEG", unit="uV", sample_rate=200.0)],
+        edf=edf_meta(duration=60.0),
     )
 
 
@@ -63,9 +60,9 @@ def test_builds_portable_result_payload_with_predictions_and_annotations() -> No
         "id": "sess-test",
         "created_at": "2025-01-01T00:00:00Z",
         "expires_at": "2025-01-01T02:00:00Z",
-        "format": "edf",
         "duration": 60.0,
         "recording_start": "2025-01-01T00:00:00",
+        "patient": {},
         "signals": [
             {"id": "EEG", "label": "EEG", "unit": "uV", "sample_rate": 200.0}
         ],
@@ -85,6 +82,7 @@ def test_builds_portable_result_payload_with_predictions_and_annotations() -> No
                     "probabilities": {"wake": 0.8, "n1": 0.2},
                 }
             ],
+            "effective": [{"start": 0.0, "end": 30.0, "label": "n1", "source": "human"}],
         }
     ]
     assert payload["annotations"] == [

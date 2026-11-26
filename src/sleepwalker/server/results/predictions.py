@@ -24,7 +24,7 @@ class PredictionKind(str, Enum):
 
 
 @dataclass(frozen=True)
-class PredictionResult:
+class PredictionResult: #todo: geht das nicht einfacher?
     session_id: str
     model_id: str
     task: str

@@ -125,10 +125,11 @@ class PlotController:
             if command == "heartbeat" and self.service.has_figure(session_id, view_id=view_id):
                 return no_update, no_update
             channels = request.get("channels", [])
-            available = {signal.id: {"label": signal.label, "unit": signal.unit} for signal in session.signals or []}
+            edf = session.edf or {"signals": [], "units": {}, "duration_s": 0.0}
+            available = {label: {"label": label, "unit": edf["units"][label]} for label in edf["signals"]}
             if not isinstance(channels, list) or not channels or any(not isinstance(c, str) for c in channels) or len(channels) != len(set(channels)) or any(channel not in available for channel in channels):
                 return no_update, {"error": "Mindestens einen gültigen Kanal auswählen.", "session": session_id, "view": view_id}
-            duration = float(session.duration or 0)
+            duration = float(edf["duration_s"])
             bounds = time_range(relayout, duration) if relayout else time_range({"xaxis.range": request.get("range")}, duration)
             if bounds is None:
                 return no_update, no_update

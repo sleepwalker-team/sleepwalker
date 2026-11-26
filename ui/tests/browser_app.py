@@ -28,16 +28,16 @@ class TestRunner:
             report_progress(JobPhase.INFERENCE, None, "Deterministic GUI test predictions")
             if model.output_kind == PredictionKind.EVENT:
                 # Arousals at 15, 65 and 110 s; the later two with changing probability.
-                times = np.arange(.5, session.duration, 1.)
+                times = np.arange(.5, session.edf["duration_s"], 1.)
                 inside = lambda start: (times > start) & (times < start + 5)
                 p = np.select([inside(15), inside(65) | inside(110)], [1., .5 + .1 * (times % 5)], .05)
                 frame = pd.DataFrame({"time": times, "prob__arousal": p, "prob__no_arousal": 1 - p})
             elif model.output_kind == PredictionKind.CONTINUOUS:
-                times = np.arange(0, session.duration, model.output_resolution)
+                times = np.arange(0, session.edf["duration_s"], model.output_resolution)
                 p = .3 + .2 * np.sin(times / 20)
                 frame = pd.DataFrame({"time": times, "prob__desaturation": p, "prob__no desaturation": 1 - p})
             else:
-                times = np.arange(model.output_resolution / 2, session.duration, model.output_resolution)
+                times = np.arange(model.output_resolution / 2, session.edf["duration_s"], model.output_resolution)
                 winner = "n2" if "n2" in model.classes else model.classes[0]
                 values = {f"prob__{label}": np.full(len(times), 1 - .04 * (len(model.classes) - 1) if label == winner else .04) for label in model.classes}
                 frame = pd.DataFrame({"time": times, **values})

@@ -18,7 +18,7 @@ from sleepwalker.server.core.storage import TemporaryStorage
 from sleepwalker.server.core.jobs import JobState
 from sleepwalker.server.results.predictions import PredictionKind, PredictionResult
 from sleepwalker.server.core.sessions import SessionState
-from sleepwalker.server.recording.study import validate_study
+from sleepwalker.server.recording.study import read_study
 from sleepwalker.server.results.workspace import InvalidWorkspaceError, WorkspaceLimits, inspect_workspace
 
 DATA_DIR = Path(__file__).parent / "data"
@@ -28,13 +28,9 @@ def _bundle(tmp_path, kind=PredictionKind.EPOCH, *, epoch_start=0.0, epoch_resol
     storage = TemporaryStorage(tmp_path / "export")
     app = create_app(temporary_storage=storage)
     session = app.state.session_service.create([])
-    study = validate_study([DATA_DIR / "signals_01.edf"])
     session.state = SessionState.READY
-    session.source_files = study.source_files
-    session.format = study.format
-    session.duration = study.duration
-    session.recording_start = study.recording_start
-    session.signals = study.signals
+    session.source_files = [DATA_DIR / "signals_01.edf"]
+    session.edf = read_study(session.source_files)
     task = "sleep_stage" if kind == PredictionKind.EPOCH else "arousal"
     result = PredictionResult(
         session_id=session.id,
@@ -127,7 +123,7 @@ def test_workspace_round_trip_restores_results_and_remaps_annotation_references(
     assert session.state == SessionState.READY
     assert session.id != original.id
     assert session.created_at > original.created_at
-    assert session.recording_start == original.recording_start
+    assert session.edf["start"] == original.edf["start"]
     assert session.source_files[0].read_bytes() == original.source_files[0].read_bytes()
     assert not path.exists()
     restored = app.state.export_service.build_payload(session)
@@ -342,7 +338,7 @@ def test_empty_workspace_restores_study_without_models_or_annotations(tmp_path):
     _run_import(app, session, job, path)
     assert job.state == JobState.SUCCEEDED
     assert session.state == SessionState.READY
-    assert session.duration == 3600.0
+    assert session.edf["duration_s"] == 3600.0
     assert app.state.prediction_store.list_for_session(session.id) == []
     assert app.state.annotation_service.list_edits(session.id) == []
 
@@ -401,7 +397,7 @@ def test_import_http_lifecycle_and_repeated_imports(tmp_path):
             assert job.json()["state"] == "succeeded"
             session = client.get(f"/api/v1/sessions/{session_id}")
             assert session.json()["state"] == "ready"
-            assert session.json()["duration"] == original.duration
+            assert session.json()["duration"] == original.edf["duration_s"]
             prediction = client.get(f"/api/v1/sessions/{session_id}/predictions/arousal")
             assert prediction.json()["predictions"] == expected["tasks"][0]["predictions"]
             signal = client.get(f"/api/v1/sessions/{session_id}/signals/EEG?start=0&end=1&max_points=10")

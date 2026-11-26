@@ -48,7 +48,6 @@ def test_session_lifecycle_for_valid_edf(session_api):
 
     assert created_session["last_accessed_at"] == created_session["created_at"]
     assert created_session["state"] == "ready"
-    assert created_session["format"] == "edf"
     assert created_session["duration"] == 3600.0
     assert created_session["recording_start"] == "2025-01-01T00:00:00"
     assert created_session["tasks"] == []
@@ -241,7 +240,7 @@ def test_native_nox_study_is_rejected_and_cleaned_up(session_api, filename):
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "INVALID_STUDY"
-    assert "not supported" in response.json()["error"]["message"]
+    assert "export other formats such as Nox studies as EDF" in response.json()["error"]["message"]
     assert not store._sessions
     assert {path.name for path in storage.root.iterdir()} == {".server.lock"}
 

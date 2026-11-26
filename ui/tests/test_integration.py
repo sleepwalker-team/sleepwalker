@@ -10,7 +10,7 @@ from sleepwalker.server.app import create_app
 from sleepwalker.server.core.storage import TemporaryStorage
 from sleepwalker.server.recording.plots import HighFrequencySignal
 from sleepwalker.server.core.sessions import SessionState
-from sleepwalker.server.recording.study import SignalInfo, StudyFormat
+from tests.utils import edf_meta
 
 from ui.app import create_ui_app
 from ui.plots import PlotController, apply_assignments, time_range, with_buffer
@@ -27,7 +27,7 @@ class Reader:
 
     def read(self, path, signals):
         self.calls += 1
-        return [HighFrequencySignal(signal.id, self.x, self.y) for signal in signals]
+        return [HighFrequencySignal(signal, self.x, self.y) for signal in signals]
 
 
 @pytest.fixture
@@ -37,8 +37,7 @@ def api(tmp_path):
 
 def prepared(api):
     session = api.state.session_service.create([Path("synthetic.edf")])
-    session.state, session.format, session.duration = SessionState.READY, StudyFormat.EDF, 100
-    session.signals = [SignalInfo("EEG", "EEG", "uV", 1000), SignalInfo("EOG", "EOG", "uV", 1000)]
+    session.state, session.edf = SessionState.READY, edf_meta(["EEG", "EOG"], duration=100, sample_rate=1000)
     reader = Reader()
     api.state.plotly_service.signal_reader = reader
     return session, reader
@@ -140,7 +139,7 @@ def test_zoom_resamples_every_subplot_at_the_visible_resolution(api):
         assert len(trace["x"]) <= 32  # three widths of 0.01 s at 1000 Hz: visible part plus buffer
     for axis in ["xaxis", "xaxis2"]:
         assert initial["layout"][axis]["minallowed"] == 0
-        assert initial["layout"][axis]["maxallowed"] == session.duration
+        assert initial["layout"][axis]["maxallowed"] == session.edf["duration_s"]
     patch, _ = ui.render(command(session, channels=["EEG", "EOG"], revision=2, range=[20., 20.1]))
     apply_assignments(initial, patch)
     # Visible range [20, 20.1] plus one width of buffer on each side.

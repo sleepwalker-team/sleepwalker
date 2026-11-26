@@ -11,15 +11,15 @@ from sleepwalker.server.inference.runner import PackageInferenceRunner
 from sleepwalker.server.core.jobs import JobPhase
 from sleepwalker.server.results.predictions import map_predictions, PredictionKind, PredictionStore
 from sleepwalker.server.core.sessions import Session, SessionState
-from sleepwalker.server.recording.study import StudyFormat
 import numpy as np
 from pyedflib import highlevel
 from sleepwalker.server.recording.relabel import read_edf_labels
+from tests.utils import edf_meta
 
 
 def create_session(path):
     now = datetime.now(timezone.utc)
-    return Session(id="sess-test", created_at=now, last_accessed_at=now, expires_at=now, source_files=[path], state=SessionState.READY, format=StudyFormat.EDF, recording_start=datetime(2025, 1, 1), duration=690)
+    return Session(id="sess-test", created_at=now, last_accessed_at=now, expires_at=now, source_files=[path], state=SessionState.READY, edf=edf_meta(duration=690))
 
 
 def create_model(path):
@@ -53,7 +53,7 @@ def test_runner_stores_predictions_with_correct_interval_boundaries(tmp_path):
     assert result.kind == PredictionKind.EPOCH
     assert result.frame["time"].tolist() == [315, 345]
     assert client.frame["time"].tolist() == ["2025-01-01 00:05:00", "2025-01-01 00:05:30"]
-    predictions = map_predictions(result, session.recording_start)
+    predictions = map_predictions(result, session.edf["start"])
     assert [(p.start, p.end, p.label) for p in predictions] == [(300, 330, "wake"), (330, 360, "n1")]
     assert client.calls == [(model.package_path, session.source_files[0], "cpu", 16)]
     assert session.model_provenance == [model.provenance()]
@@ -131,9 +131,9 @@ def test_runner_discards_results_if_cancelled_during_worker(tmp_path):
     assert store.list_for_session("sess-test") == []
 
 
-def test_runner_rejects_non_edf_before_starting_worker(tmp_path):
+def test_runner_rejects_session_without_edf_before_starting_worker(tmp_path):
     session = create_session(tmp_path / "recording.ndb")
-    session.format = StudyFormat.NOX
+    session.edf = None
     client = FakeClient()
     with pytest.raises(JobExecutionError):
         PackageInferenceRunner(PredictionStore(), prediction_client=client).run(session, [create_model(tmp_path / "model")], lambda *_: None, lambda: None)

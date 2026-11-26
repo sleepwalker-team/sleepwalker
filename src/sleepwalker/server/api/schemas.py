@@ -8,7 +8,6 @@ from pydantic import BaseModel, Field, model_validator
 
 from ..core.jobs import JobPhase, JobState
 from ..core.sessions import SessionState
-from ..recording.study import StudyFormat
 from ..results.annotations import AnnotationOperation
 from ..results.exports import ExportState
 from ..results.predictions import PredictionKind
@@ -47,7 +46,6 @@ class SessionResponse(BaseModel):
     created_at: datetime
     last_accessed_at: datetime
     expires_at: datetime
-    format: StudyFormat | None = None
     duration: float | None = None
     recording_start: datetime | None = None
     signals: list[SignalResponse] | None = None

@@ -18,7 +18,6 @@ import pandas as pd
 from ..core.jobs import CancellationCheck, JobExecutionError, JobPhase, ProgressCallback
 from ..core.sessions import Session
 from ..recording.relabel import channel_renames, read_edf_labels, relabel_edf
-from ..recording.study import StudyFormat
 from ..results.predictions import PredictionKind, PredictionResult, PredictionStore, map_predictions
 from .catalog import ModelInfo
 
@@ -133,7 +132,7 @@ class PackageInferenceRunner:
 
     def run(self, session: Session, models: list[ModelInfo], report_progress: ProgressCallback, check_cancelled: CancellationCheck, channel_map: dict[str, dict[str, str]] | None = None) -> None:
         channel_map = channel_map or {}
-        if session.format != StudyFormat.EDF or len(session.source_files) != 1 or session.recording_start is None:
+        if session.edf is None or len(session.source_files) != 1:
             raise JobExecutionError("MODEL_INCOMPATIBLE", "Inference requires one EDF and recording start metadata.")
         if not models:
             raise JobExecutionError("MODEL_INCOMPATIBLE", "At least one model is required.")
@@ -173,8 +172,8 @@ class PackageInferenceRunner:
             frame = self.prediction_client.predict(model, edf_path, device=self.device, batch_size=self.batch_size, check_cancelled=check_cancelled)
         check_cancelled()
         try:
-            result = PredictionResult(session_id=session.id, model_id=model.id, task=model.task, classes=model.classes, resolution=model.output_resolution, kind=model.output_kind, frame=normalize_predictions(frame, model, session.recording_start, session.duration))
-            map_predictions(result, session.recording_start)
+            result = PredictionResult(session_id=session.id, model_id=model.id, task=model.task, classes=model.classes, resolution=model.output_resolution, kind=model.output_kind, frame=normalize_predictions(frame, model, session.edf["start"], session.edf["duration_s"]))
+            map_predictions(result, session.edf["start"])
         except (KeyError, TypeError, ValueError) as exc:
             raise JobExecutionError("MODEL_INCOMPATIBLE", "Model returned predictions in an incompatible format.", {"model_id": model.id, "output_kind": model.output_kind.value}) from exc
         return result

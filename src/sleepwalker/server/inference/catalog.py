@@ -32,7 +32,7 @@ class UnsupportedModelPackageError(InvalidModelPackageError):
 
 
 @dataclass(frozen=True)
-class ModelInfo:
+class ModelInfo: #todo; doppelt sich vom repo; api so dünn wie möglich und möglichst auf sleepwalker aufbauend/integrierend 
     id: str #from manifest.json
     name: str #name for user/UI
     task: str

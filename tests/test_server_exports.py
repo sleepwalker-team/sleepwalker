@@ -13,13 +13,13 @@ from sleepwalker.server.core.sessions import SessionService
 from sleepwalker.server.core.storage import TemporaryStorage
 from sleepwalker.server.results.exports import Export, ExportState
 from sleepwalker.server.core.sessions import SessionState
+from tests.utils import edf_meta
 
 
 def _ready_session(service: SessionService):
     session = service.create(source_files=[])
     session.state = SessionState.READY
-    session.duration = 60.0
-    session.recording_start = datetime(2025, 1, 1)
+    session.edf = edf_meta(duration=60.0)
     return session
 
 

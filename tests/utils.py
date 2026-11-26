@@ -1,3 +1,6 @@
+from datetime import datetime
+
+import pandas as pd
 from torch.utils.data import DataLoader
 from sleepwalker.datasets.Basedataset import batch_collate
 
@@ -34,3 +37,9 @@ def iterate_dataset(dataset, num_batches, batch_size = 128, preprocessors = None
             break
             
     logger.progress_close()
+
+
+def edf_meta(signals=("EEG",), *, duration=60.0, start=datetime(2025, 1, 1), unit="uV", sample_rate=200.0, patient=None) -> dict:
+    """Session metadata as recording.study.read_study returns it."""
+    start = pd.Timestamp(start)
+    return {"start": start, "end": start + pd.to_timedelta(duration, unit="s"), "duration_s": duration, "signals": list(signals), "fs": {signal: float(sample_rate) for signal in signals}, "units": {signal: unit for signal in signals}, "source": "pyedflib", "patient": patient or {}}

@@ -8,11 +8,11 @@ from fastapi.testclient import TestClient
 from sleepwalker.server.app import create_app
 from sleepwalker.server.recording.plots import HighFrequencySignal, PlotFigureNotFoundError, PlotSessionNotFoundError
 from sleepwalker.server.core.sessions import SessionState
-from sleepwalker.server.recording.study import SignalInfo, StudyFormat
+from tests.utils import edf_meta
 
 
 class FakeFigure:
-    def __init__(self, _signals, _max_points):
+    def __init__(self, _signals, _units, _max_points):
         pass
 
     def add_trace(self, *_args, **_kwargs):
@@ -27,13 +27,12 @@ class FakeFigure:
 
 class FakeReader:
     def read(self, _path, signals):
-        return [HighFrequencySignal(signal.id, np.arange(10.), np.arange(10.)) for signal in signals]
+        return [HighFrequencySignal(signal, np.arange(10.), np.arange(10.)) for signal in signals]
 
 
 def prepare_plot(app):
     session = app.state.session_service.create([Path("recording.edf")])
-    session.state, session.format = SessionState.READY, StudyFormat.EDF
-    session.signals = [SignalInfo("eeg", "EEG", "uV", 100)]
+    session.state, session.edf = SessionState.READY, edf_meta(["eeg"], sample_rate=100)
     plots = app.state.plotly_service
     plots.figure_factory, plots.signal_reader = FakeFigure, FakeReader()
     plots.create_figure(session.id, ["eeg"])

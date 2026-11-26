@@ -11,7 +11,7 @@ from sleepwalker.server.core.jobs import JobService
 from sleepwalker.server.inference.catalog import ModelInfo, ModelCatalog
 from sleepwalker.server.core.sessions import SessionService
 from sleepwalker.server.core.jobs import JobPhase, JobState
-from sleepwalker.server.recording.study import SignalInfo
+from tests.utils import edf_meta
 
 
 class SuccessfulInferenceRunner:
@@ -53,7 +53,7 @@ def test_start_inference_creates_queued_job() -> None:
     session_service = SessionService()
     session = session_service.create(source_files=[])
     session.state = SessionState.READY
-    session.signals = [SignalInfo(id="EEG", label="EEG", unit="uV", sample_rate=200.0)]
+    session.edf = edf_meta(["EEG"], sample_rate=200.0)
     model = create_model()
     job_store = JobService()
     runner = SuccessfulInferenceRunner()
@@ -84,7 +84,7 @@ def test_start_inference_accepts_physical_signal_aliases() -> None:
     service = SessionService()
     session = service.create(source_files=[])
     session.state = SessionState.READY
-    session.signals = [SignalInfo(id="C3-M2", label="C3-M2", unit="uV", sample_rate=100)]
+    session.edf = edf_meta(["C3-M2"], sample_rate=100)
     model = replace(create_model(), channel_aliases={"eeg": ("C3-M2", "C4-M1")})
     runner = SuccessfulInferenceRunner()
     with TestClient(create_app(session_service=service, model_catalog=ModelCatalog(models=[model]), inference_runner=runner)) as client:
@@ -97,7 +97,7 @@ def test_start_inference_does_not_accept_logical_name_instead_of_declared_aliase
     service = SessionService()
     session = service.create(source_files=[])
     session.state = SessionState.READY
-    session.signals = [SignalInfo(id="EEG", label="EEG", unit="uV", sample_rate=100)]
+    session.edf = edf_meta(["EEG"], sample_rate=100)
     model = replace(create_model(), channel_aliases={"eeg": ("C3-M2", "C4-M1")})
     with TestClient(create_app(session_service=service, model_catalog=ModelCatalog(models=[model]), inference_runner=SuccessfulInferenceRunner())) as client:
         response = client.post(f"/api/v1/sessions/{session.id}/inference", json={"models": [model.id]})
@@ -159,9 +159,7 @@ def test_start_inference_rejects_second_active_job() -> None:
     session_service = SessionService()
     session = session_service.create(source_files=[])
     session.state = SessionState.READY
-    session.signals = [
-        SignalInfo(id="EEG", label="EEG", unit="uV", sample_rate=200.0)
-    ]
+    session.edf = edf_meta(["EEG"], sample_rate=200.0)
     model = create_model()
     job_service = JobService()
     active_job = job_service.create(
@@ -197,7 +195,7 @@ def test_start_inference_rejects_missing_required_channel() -> None:
     session_service = SessionService()
     session = session_service.create(source_files=[])
     session.state = SessionState.READY
-    session.signals = [SignalInfo(id="EOG", label="EOG", unit="uV", sample_rate=100.0)]
+    session.edf = edf_meta(["EOG"], sample_rate=100.0)
     model = create_model()
 
     with TestClient(create_app(model_catalog=ModelCatalog(models=[model]), session_service=session_service)) as client:
@@ -215,7 +213,7 @@ def test_start_inference_rejects_session_that_is_not_ready() -> None:
     session_service = SessionService()
     session = session_service.create(source_files=[])
     session.state = SessionState.CREATED
-    session.signals = [SignalInfo(id="EEG", label="EEG", unit="uV", sample_rate=200.0)]
+    session.edf = edf_meta(["EEG"], sample_rate=200.0)
     model = create_model()
 
     with TestClient(create_app(model_catalog=ModelCatalog(models=[model]), session_service=session_service)) as client:
@@ -233,7 +231,7 @@ def test_start_inference_rejects_unavailable_compute() -> None:
     session_service = SessionService()
     session = session_service.create(source_files=[])
     session.state = SessionState.READY
-    session.signals = [SignalInfo(id="EEG", label="EEG", unit="uV", sample_rate=200.0)]
+    session.edf = edf_meta(["EEG"], sample_rate=200.0)
     model = create_model()
 
     with TestClient(create_app(model_catalog=ModelCatalog(models=[model]), session_service=session_service)) as client:
@@ -247,7 +245,7 @@ def test_start_inference_records_background_failure() -> None:
     session_service = SessionService()
     session = session_service.create(source_files=[])
     session.state = SessionState.READY
-    session.signals = [SignalInfo(id="EEG", label="EEG", unit="uV", sample_rate=200.0)]
+    session.edf = edf_meta(["EEG"], sample_rate=200.0)
     model = create_model()
     job_store = JobService()
 
@@ -275,7 +273,7 @@ def test_start_inference_rejects_models_with_duplicate_task() -> None:
     session_service = SessionService()
     session = session_service.create(source_files=[])
     session.state = SessionState.READY
-    session.signals = [SignalInfo(id="EEG", label="EEG", unit="uV", sample_rate=200.0)]
+    session.edf = edf_meta(["EEG"], sample_rate=200.0)
     first_model = create_model()
     second_model = replace(first_model, id="second-sleep-model")
 
@@ -302,10 +300,7 @@ def _mapping_client(runner):
     service = SessionService()
     session = service.create(source_files=[])
     session.state = SessionState.READY
-    session.signals = [
-        SignalInfo(id="EEG Fpz-Cz", label="EEG Fpz-Cz", unit="uV", sample_rate=100),
-        SignalInfo(id="EEG Pz-Oz", label="EEG Pz-Oz", unit="uV", sample_rate=100),
-    ]
+    session.edf = edf_meta(["EEG Fpz-Cz", "EEG Pz-Oz"], sample_rate=100)
     model = replace(create_model(), channel_aliases={"eeg": ("C3-M2", "C4-M1")})
     app = create_app(session_service=service, model_catalog=ModelCatalog(models=[model]), inference_runner=runner)
     return TestClient(app), session, model
@@ -342,7 +337,7 @@ def test_start_inference_rejects_one_signal_for_two_inputs() -> None:
     service = SessionService()
     session = service.create(source_files=[])
     session.state = SessionState.READY
-    session.signals = [SignalInfo(id="EEG", label="EEG", unit="uV", sample_rate=100)]
+    session.edf = edf_meta(["EEG"], sample_rate=100)
     model = replace(create_model(), input_channels=("eeg", "eog"), channel_aliases={"eeg": ("C3-M2",), "eog": ("E1-M2",)})
     with TestClient(create_app(session_service=service, model_catalog=ModelCatalog(models=[model]), inference_runner=SuccessfulInferenceRunner())) as client:
         response = client.post(

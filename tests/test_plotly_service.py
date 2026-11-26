@@ -9,15 +9,13 @@ from sleepwalker.server.recording.plots import EdfPlotSignalReader, HighFrequenc
 from sleepwalker.server.core.sessions import SessionService
 from sleepwalker.server.recording.signals import SignalNotFoundError
 from sleepwalker.server.core.sessions import SessionState
-from sleepwalker.server.recording.study import SignalInfo, StudyFormat
+from tests.utils import edf_meta
 
 
 def make_session(service, source_path=Path("recording.edf")):
     session = service.create([source_path])
     session.state = SessionState.READY
-    session.format = StudyFormat.EDF
-    session.duration = 100.
-    session.signals = [SignalInfo("eeg", "EEG", "uV", 100.)]
+    session.edf = edf_meta(["eeg"], duration=100., sample_rate=100.)
     return session
 
 
@@ -26,13 +24,13 @@ class FakeReader:
         self.calls = []
 
     def read(self, path, signals):
-        self.calls.append((path, [signal.id for signal in signals]))
+        self.calls.append((path, list(signals)))
         times = np.arange(10_000, dtype=float) / 100
-        return [HighFrequencySignal(signal.id, times, np.sin(times)) for signal in signals]
+        return [HighFrequencySignal(signal, times, np.sin(times)) for signal in signals]
 
 
 class FakeFigure:
-    def __init__(self, signals, max_points):
+    def __init__(self, signals, units, max_points):
         self.max_points = max_points
         self.data = []
         self.updates = []
@@ -206,7 +204,7 @@ def test_full_resolution_reader_keeps_all_samples_and_closes_file(monkeypatch):
         read_sizes = []
 
         def getSignalLabels(self):
-            return [" EEG ", "EOG"]
+            return ["EEG", "EOG"]
 
         def getNSamples(self):
             return [100_000, 100_000]
@@ -223,7 +221,7 @@ def test_full_resolution_reader_keeps_all_samples_and_closes_file(monkeypatch):
 
     reader = Reader()
     monkeypatch.setattr("sleepwalker.server.recording.plots.pyedflib.EdfReader", lambda _: reader)
-    signals = [SignalInfo("eeg", "EEG", "uV", 100), SignalInfo("eog", "EOG", "uV", 100)]
+    signals = ["EEG", "EOG"]
     data = EdfPlotSignalReader().read(Path("test.edf"), signals)
     assert reader.closed
     assert max(reader.read_sizes) <= 65536
@@ -250,5 +248,5 @@ def test_full_resolution_reader_closes_file_on_missing_signal(monkeypatch):
     reader = Reader()
     monkeypatch.setattr("sleepwalker.server.recording.plots.pyedflib.EdfReader", lambda _: reader)
     with pytest.raises(SignalNotFoundError):
-        EdfPlotSignalReader().read(Path("test.edf"), [SignalInfo("eeg", "EEG", "uV", 100)])
+        EdfPlotSignalReader().read(Path("test.edf"), ["EEG"])
     assert reader.closed

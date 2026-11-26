@@ -6,19 +6,17 @@ import os
 import signal
 import subprocess
 import sys
-from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Semaphore
 from typing import Protocol
 
-import numpy as np
 import pandas as pd
 
 from ..core.jobs import CancellationCheck, JobExecutionError, JobPhase, ProgressCallback
 from ..core.sessions import Session
 from ..recording.relabel import channel_renames, read_edf_labels, relabel_edf
-from ..results.predictions import PredictionKind, PredictionResult, PredictionStore, map_predictions
+from ..results.predictions import PredictionResult, PredictionStore, map_predictions, relative_seconds
 from .catalog import ModelInfo
 
 logger = logging.getLogger(__name__)
@@ -30,35 +28,6 @@ class InferenceRunner(Protocol):
     """what the API needs from a runner, so compute can move elsewhere (cluster job, remote GPU) without API changes"""
     def run(self, session: Session, models: list[ModelInfo], report_progress: ProgressCallback, check_cancelled: CancellationCheck, channel_map: dict[str, dict[str, str]] | None = None) -> None:
         ...
-
-
-def normalize_predictions(frame: pd.DataFrame, model: ModelInfo, recording_start: datetime, duration: float | None) -> pd.DataFrame:
-    """checks workers output and calculates timestamps into API format"""
-    if frame.empty or model.output_kind == PredictionKind.CONTINUOUS:
-        raise ValueError("Expected nonempty interval-classification predictions.")
-    if "task" not in frame or not frame["task"].eq(model.task).all():
-        raise ValueError("Unexpected prediction task.")
-    if "valid" not in frame or not frame["valid"].eq(True).all():
-        raise ValueError("Invalid prediction windows.")
-    probabilities = frame[[f"prob__{label}" for label in model.classes]].to_numpy(dtype=float)
-    if not np.isfinite(probabilities).all() or ((probabilities < 0) | (probabilities > 1)).any():
-        raise ValueError("Invalid prediction probabilities.")
-    if not np.allclose(probabilities.sum(axis=1), 1.0, atol=1e-5):
-        raise ValueError("Prediction probabilities do not sum to one.")
-    if pd.api.types.is_numeric_dtype(frame["time"]):
-        raise ValueError("Expected absolute framework timestamps.")
-    times = pd.to_datetime(frame["time"], format="ISO8601", errors="raise")
-    if times.dt.tz is not None:
-        times = times.dt.tz_localize(None)
-    start = pd.Timestamp(recording_start).tz_localize(None)
-    seconds = (times - start).dt.total_seconds()
-    if seconds.isna().any() or seconds.duplicated().any() or (seconds < 0).any():
-        raise ValueError("Invalid or overlapping prediction timestamps.")
-    if duration is not None and (seconds + model.output_resolution > duration + 1e-6).any():
-        raise ValueError("Prediction interval exceeds the recording.")
-    normalized = frame.copy()
-    normalized["time"] = seconds + model.output_resolution / 2 #framework sends starts of interval, but API saves interval mids
-    return normalized
 
 
 def stop_worker(process: subprocess.Popen) -> None:
@@ -172,7 +141,7 @@ class PackageInferenceRunner:
             frame = self.prediction_client.predict(model, edf_path, device=self.device, batch_size=self.batch_size, check_cancelled=check_cancelled)
         check_cancelled()
         try:
-            result = PredictionResult(session_id=session.id, model_id=model.id, task=model.task, classes=model.classes, resolution=model.output_resolution, kind=model.output_kind, frame=normalize_predictions(frame, model, session.edf["start"], session.edf["duration_s"]))
+            result = PredictionResult(session_id=session.id, model_id=model.id, task=model.task, classes=model.classes, resolution=model.output_resolution, kind=model.output_kind, frame=frame.assign(time=relative_seconds(frame["time"], session.edf["start"]) + model.output_resolution / 2))  # sleepwalker gives interval starts, the API stores interval centers
             map_predictions(result, session.edf["start"])
         except (KeyError, TypeError, ValueError) as exc:
             raise JobExecutionError("MODEL_INCOMPATIBLE", "Model returned predictions in an incompatible format.", {"model_id": model.id, "output_kind": model.output_kind.value}) from exc

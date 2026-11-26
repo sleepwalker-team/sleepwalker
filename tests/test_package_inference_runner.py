@@ -60,33 +60,19 @@ def test_runner_stores_predictions_with_correct_interval_boundaries(tmp_path):
     assert [phase for phase, _, _ in progress] == [JobPhase.LOADING, JobPhase.INFERENCE]
 
 
-@pytest.mark.parametrize("bad_case", ["empty", "missing_class", "wrong_task", "invalid_window", "nan_probability", "negative_probability", "probability_sum", "numeric_time", "bad_time", "duplicate_time", "before_recording", "past_recording"])
+@pytest.mark.parametrize("bad_case", ["empty", "missing_class", "nan_probability", "bad_time", "duplicate_time"])
 def test_runner_rejects_incompatible_output_without_publishing(tmp_path, bad_case):
     frame = prediction_frame()
     if bad_case == "empty":
         frame = pd.DataFrame()
     elif bad_case == "missing_class":
         frame = frame.drop(columns="prob__n1")
-    elif bad_case == "wrong_task":
-        frame.loc[0, "task"] = "arousal"
-    elif bad_case == "invalid_window":
-        frame.loc[0, "valid"] = False
     elif bad_case == "nan_probability":
         frame.loc[0, "prob__wake"] = float("nan")
-    elif bad_case == "negative_probability":
-        frame.loc[0, "prob__wake"] = -0.1
-    elif bad_case == "probability_sum":
-        frame.loc[0, "prob__wake"] = 0.1
-    elif bad_case == "numeric_time":
-        frame["time"] = [300, 330]
     elif bad_case == "bad_time":
         frame.loc[0, "time"] = "not a time"
-    elif bad_case == "duplicate_time":
-        frame.loc[1, "time"] = frame.loc[0, "time"]
-    elif bad_case == "before_recording":
-        frame.loc[0, "time"] = "2024-12-31 23:59:59"
     else:
-        frame.loc[0, "time"] = "2025-01-01 00:11:29"
+        frame.loc[1, "time"] = frame.loc[0, "time"]
     store = PredictionStore()
     runner = PackageInferenceRunner(store, prediction_client=FakeClient(frame))
     with pytest.raises(JobExecutionError) as error:

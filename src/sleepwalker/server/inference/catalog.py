@@ -15,10 +15,11 @@ from typing import Annotated
 import pandas as pd
 from pydantic import BaseModel, Field, field_validator
 
+from sleepwalker.deployment.package import FORMAT_VERSION
+
 from ..results.predictions import PredictionKind, background_class
 
 logger = logging.getLogger(__name__)
-PACKAGE_FORMAT = "sleepwalker-packaged-model-v1"
 
 Text = Annotated[str, Field(strict=True, pattern=r"\S")]
 
@@ -88,7 +89,7 @@ def read_model_manifest(package_path: Path) -> ModelInfo:
     """Read administrator-supplied JSON only; never deserialize weights in the API."""
     try:
         metadata = json.loads((package_path / "manifest.json").read_text(encoding="utf-8"))
-        if not isinstance(metadata, dict) or metadata.get("format_version") != PACKAGE_FORMAT:
+        if not isinstance(metadata, dict) or metadata.get("format_version") != FORMAT_VERSION:
             raise InvalidModelPackageError(f"Unsupported model package format: {package_path.name}")
 
         contract_type = metadata["classification"].get("type")

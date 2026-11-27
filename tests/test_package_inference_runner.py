@@ -9,7 +9,7 @@ from sleepwalker.server.core.jobs import JobCancelledError, JobExecutionError
 from sleepwalker.server.inference.catalog import ModelInfo
 from sleepwalker.server.inference.runner import PackageInferenceRunner
 from sleepwalker.server.core.jobs import JobPhase
-from sleepwalker.server.results.predictions import map_predictions, PredictionKind, PredictionStore
+from sleepwalker.server.results.predictions import intervals, PredictionKind, PredictionStore
 from sleepwalker.server.core.sessions import Session, SessionState
 import numpy as np
 from pyedflib import highlevel
@@ -53,8 +53,8 @@ def test_runner_stores_predictions_with_correct_interval_boundaries(tmp_path):
     assert result.kind == PredictionKind.EPOCH
     assert result.frame["time"].tolist() == [315, 345]
     assert client.frame["time"].tolist() == ["2025-01-01 00:05:00", "2025-01-01 00:05:30"]
-    predictions = map_predictions(result, session.edf["start"])
-    assert [(p.start, p.end, p.label) for p in predictions] == [(300, 330, "wake"), (330, 360, "n1")]
+    predictions = intervals(result, session.edf["start"])
+    assert list(predictions[["start", "end", "label"]].itertuples(index=False, name=None)) == [(300, 330, "wake"), (330, 360, "n1")]
     assert client.calls == [(model.package_path, session.source_files[0], "cpu", 16)]
     assert session.model_provenance == [model.provenance()]
     assert [phase for phase, _, _ in progress] == [JobPhase.LOADING, JobPhase.INFERENCE]

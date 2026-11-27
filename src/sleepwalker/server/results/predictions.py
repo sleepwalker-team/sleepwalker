@@ -1,7 +1,8 @@
 """Model results per session and their conversion to API-facing records.
 
 A result's frame holds `prob__<class>` columns plus `time`, the interval center.
-Events are derived from the intervals.
+All derived tables (intervals, events, effective annotations) stay DataFrames
+with `start`, `end`, `label` and `prob__<class>` until they become JSON records.
 """
 
 import math
@@ -12,7 +13,6 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
 from threading import RLock
-from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -34,16 +34,6 @@ class PredictionResult: #todo: geht das nicht einfacher?
     kind: PredictionKind = PredictionKind.EPOCH
 
 
-@dataclass(frozen=True)
-class Interval:
-    """A predicted interval, a merged model event, or an effective annotation; also the API record."""
-    start: float
-    end: float
-    label: str
-    probabilities: dict[str, float] | None = None  # None for human corrections
-    id: str | None = None  # events only
-    source: Literal["model", "human"] | None = None  # effective annotations only
-
 def background_class(classes: Sequence[str]) -> str | None: # hardcoded. maybe asking user for background class?
     """Guess the single "nothing happens" class of an event task from its name.
     Packages do not declare it, so this also decides whether a model is an event model.
@@ -57,7 +47,6 @@ class PredictionStore:
 
     def __init__(self) -> None:
         self._results: dict[tuple[str, str], PredictionResult] = {}
-        self._mapped: dict[tuple[str, str], tuple] = {}
         self._lock = RLock()
 
     def add(self, result: PredictionResult) -> None:
@@ -85,17 +74,6 @@ class PredictionStore:
         with self._lock:
             return self._results.get((session_id, task))
 
-    def mapped(self, result: PredictionResult, recording_start: datetime) -> tuple[list[Interval], list[Interval]]:
-        """Records and events of a result, computed once and cached."""
-        key = (result.session_id, result.task)
-        with self._lock:
-            cached = self._mapped.get(key)
-        if cached is None or cached[0] is not result:
-            cached = (result, map_predictions(result, recording_start), model_events(result, recording_start))
-            with self._lock:
-                self._mapped[key] = cached
-        return cached[1], cached[2]
-
     def list_for_session(self, session_id: str) -> list[PredictionResult]:
         with self._lock:
             results = [result for (stored_session_id, _), result in self._results.items() if stored_session_id == session_id]
@@ -106,14 +84,13 @@ class PredictionStore:
             keys = [key for key in self._results if key[0] == session_id]
             for key in keys:
                 del self._results[key]
-                self._mapped.pop(key, None)
             return len(keys)
 
 
-def map_predictions(result: PredictionResult, recording_start: datetime) -> list[Interval]:
-    """Convert a stored frame to time-sorted records; raises ValueError if it is malformed."""
+def intervals(result: PredictionResult, recording_start: datetime) -> pd.DataFrame:
+    """The stored frame as time-sorted intervals: start, end, label, prob__<class>; raises ValueError if it is malformed."""
     frame = result.frame
-    columns = [f"prob__{label}" for label in result.classes]
+    columns = probability_columns(result.classes)
     missing = [column for column in ["time", *columns] if column not in frame.columns]
     if missing:
         raise ValueError(f"Prediction frame is missing columns: {', '.join(missing)}")
@@ -121,50 +98,64 @@ def map_predictions(result: PredictionResult, recording_start: datetime) -> list
     probabilities = frame[columns].to_numpy(dtype=float)
     if not np.isfinite(probabilities).all():
         raise ValueError("Prediction frame contains non-finite probabilities.")
-    rows = [dict(zip(result.classes, row)) for row in probabilities.tolist()]
-
     times = relative_seconds(frame["time"], recording_start)
     if len(np.unique(times)) != len(times):
         raise ValueError("Prediction frame contains duplicate times.")
-    order = np.argsort(times)
 
     half = result.resolution / 2
-    return [Interval(float(times[i] - half), float(times[i] + half), max(result.classes, key=rows[i].__getitem__), rows[i]) for i in order]
+    labels = np.asarray(result.classes)[probabilities.argmax(axis=1)]
+    return pd.DataFrame({"start": times - half, "end": times + half, "label": labels, **dict(zip(columns, probabilities.T))}).sort_values("start", ignore_index=True)
 
 
-def model_events(result: PredictionResult, recording_start: datetime) -> list[Interval]:
-    """Event-model predicts small windows. model_events merges adjacent intervals with the same non-background class; IDs are stable across export and import."""
+def model_events(result: PredictionResult, recording_start: datetime) -> pd.DataFrame:
+    """Event-model predicts small windows. model_events merges adjacent intervals with the same non-background class (mean probabilities); IDs are stable across export and import."""
+    frame = intervals(result, recording_start)
     if result.kind != PredictionKind.EVENT:
-        return []
-    background = background_class(result.classes)
-    groups: list[list[Interval]] = []
-    for interval in map_predictions(result, recording_start):
-        if interval.label == background: #background events do not get merged
-            continue
-        last = groups[-1][-1] if groups else None
-        if last and last.label == interval.label and math.isclose(last.end, interval.start, abs_tol=1e-6): #check if append or new event
-            groups[-1].append(interval)
-        else:
-            groups.append([interval])
-    return [Interval(group[0].start, group[-1].end, group[0].label, {label: sum(interval.probabilities[label] for interval in group) / len(group) for label in result.classes}, id=f"model:{result.task}:{round(group[0].start * 1000)}") for group in groups]
+        frame = frame.iloc[:0]
+    frame = frame[frame["label"] != background_class(result.classes)]  # background intervals do not form events
+    # A new event starts where the class changes or the previous interval does not end exactly here.
+    new = frame["label"].ne(frame["label"].shift()) | ~np.isclose(frame["start"], frame["end"].shift(), rtol=0, atol=1e-6)
+    events = frame.groupby(new.cumsum()).agg(start=("start", "first"), end=("end", "last"), label=("label", "first"), **{column: (column, "mean") for column in probability_columns(result.classes)}).reset_index(drop=True)
+    events.insert(0, "id", [f"model:{result.task}:{round(float(start) * 1000)}" for start in events["start"]])
+    return events
 
 
-def downsample(records: list[Interval], max_points: int) -> list[Interval]:
-    """Merge consecutive records into max_points groups, keeping each class's highest probability."""
-    if len(records) <= max_points:
-        return records
-    edges = np.linspace(0, len(records), max_points + 1).astype(int)
-    reduced = []
-    for records_group in (records[a:b] for a, b in zip(edges, edges[1:])):
-        # A merged interval never spans a gap without predictions.
-        groups = [[records_group[0]]]
-        for record in records_group[1:]:
-            if record.start > groups[-1][-1].end + 1e-6: groups.append([record])
-            else: groups[-1].append(record)
-        for group in groups:
-            probabilities = {label: max(r.probabilities[label] for r in group) for label in group[0].probabilities}
-            reduced.append(Interval(group[0].start, group[-1].end, max(probabilities, key=probabilities.__getitem__), probabilities))
+def downsample(frame: pd.DataFrame, max_points: int) -> pd.DataFrame:
+    """Merge consecutive intervals into max_points groups, keeping each class's highest probability."""
+    if len(frame) <= max_points:
+        return frame
+    columns = [column for column in frame if column.startswith("prob__")]
+    bucket = np.repeat(np.arange(max_points), np.diff(np.linspace(0, len(frame), max_points + 1).astype(int)))
+    # A merged interval never spans a gap without predictions.
+    gap = frame["start"].to_numpy()[1:] > frame["end"].to_numpy()[:-1] + 1e-6
+    group = np.cumsum(np.r_[True, (bucket[1:] != bucket[:-1]) | gap])
+    reduced = frame.groupby(group).agg(start=("start", "first"), end=("end", "last"), **{column: (column, "max") for column in columns}).reset_index(drop=True)
+    reduced.insert(2, "label", np.asarray([column.removeprefix("prob__") for column in columns])[reduced[columns].to_numpy().argmax(axis=1)])
     return reduced
+
+
+def overlapping(frame: pd.DataFrame, start: float, end: float) -> pd.DataFrame:
+    return frame[(frame["end"] > start) & (frame["start"] < end)]
+
+
+def records(frame: pd.DataFrame, classes: Sequence[str], include_probabilities: bool = True) -> list[dict]:
+    """JSON records: probabilities as one dict per row; missing values (human rows, no id) are left out."""
+    columns = probability_columns(classes)
+    base = frame.drop(columns=columns, errors="ignore")
+    rows = base.to_dict("records")
+    optional = {column for column in base if base[column].isna().any()}  # e.g. id or source, only set on some rows
+    if optional:
+        rows = [{key: value for key, value in row.items() if key not in optional or not pd.isna(value)} for row in rows]
+    if include_probabilities:
+        values = frame.reindex(columns=columns).to_numpy(dtype=float)
+        for row, probabilities, complete in zip(rows, values.tolist(), ~np.isnan(values).any(axis=1)):
+            if complete:
+                row["probabilities"] = dict(zip(classes, probabilities))
+    return rows
+
+
+def probability_columns(classes: Sequence[str]) -> list[str]:
+    return [f"prob__{label}" for label in classes]
 
 
 def epoch_starts(result: PredictionResult, recording_start: datetime) -> list[float]:

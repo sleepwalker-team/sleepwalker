@@ -13,7 +13,7 @@ from ..core.jobs import CancellationCheck, Job, JobExecutionError, JobPhase, Job
 from ..core.sessions import Session, utc_now
 from ..core.storage import TemporaryStorage
 from .annotations import AnnotationEdit, AnnotationService, effective_annotations
-from .predictions import Interval, PredictionKind, PredictionResult, PredictionStore, map_predictions, model_events
+from .predictions import PredictionKind, PredictionResult, PredictionStore, intervals, model_events, records
 
 
 class ExportState(str, Enum):
@@ -117,8 +117,8 @@ class ExportService:
             for result in self.prediction_store.list_for_session(session.id):
                 task = prediction_task(result, session, options.probabilities)
                 if options.annotations:
-                    effective = effective_annotations(result, *self.prediction_store.mapped(result, session.edf["start"]), snapshot)
-                    task["effective"] = [record(item, options.probabilities) for item in effective]
+                    effective = effective_annotations(result, intervals(result, session.edf["start"]), model_events(result, session.edf["start"]), snapshot)
+                    task["effective"] = records(effective, result.classes, options.probabilities)
                 payload["tasks"].append(task)
         if options.annotations:
             payload["annotations"] = [annotation_edit(edit) for edit in self.annotation_service.list_edits(session.id)]
@@ -151,16 +151,11 @@ def prediction_task(result: PredictionResult, session: Session, include_probabil
     if session.edf is None:
         raise ValueError("Cannot export predictions without a recording start time.")
 
-    records = [record(prediction, include_probabilities) for prediction in map_predictions(result, session.edf["start"])]
-    task = {"model_id": result.model_id, "task": result.task, "kind": result.kind.value, "classes": list(result.classes), "resolution": result.resolution, "predictions": records}
+    predictions = records(intervals(result, session.edf["start"]), result.classes, include_probabilities)
+    task = {"model_id": result.model_id, "task": result.task, "kind": result.kind.value, "classes": list(result.classes), "resolution": result.resolution, "predictions": predictions}
     if result.kind == PredictionKind.EVENT:
-        task["events"] = [record(event, include_probabilities) for event in model_events(result, session.edf["start"])]
+        task["events"] = records(model_events(result, session.edf["start"]), result.classes, include_probabilities)
     return task
-
-
-def record(interval: Interval, include_probabilities: bool = True) -> dict:
-    values = vars(interval) if include_probabilities else {**vars(interval), "probabilities": None}
-    return {key: value for key, value in values.items() if value is not None}
 
 
 def annotation_edit(edit: AnnotationEdit) -> dict:

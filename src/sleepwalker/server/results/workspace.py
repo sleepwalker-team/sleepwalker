@@ -21,7 +21,7 @@ from ..core.sessions import Session, SessionService, SessionState
 from ..core.storage import DEFAULT_MAX_FILE_SIZE_BYTES, TemporaryStorage
 from ..recording.study import InvalidStudyError, read_study
 from .annotations import AnnotationEdit, AnnotationEditNotFoundError, AnnotationOperation, AnnotationService
-from .predictions import PredictionKind, PredictionResult, PredictionStore, map_predictions, model_events
+from .predictions import PredictionKind, PredictionResult, PredictionStore, intervals, model_events
 
 Number = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 PositiveNumber = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
@@ -248,7 +248,7 @@ class WorkspaceImportService:
             results = [restore_prediction(task, session.id, check_cancelled) for task in workspace.tasks]
             for result in results:
                 check_cancelled()
-                map_predictions(result, edf["start"])
+                intervals(result, edf["start"])
 
             edits = restore_edits(workspace, results, session.id, edf, check_cancelled)
             check_cancelled()
@@ -317,7 +317,7 @@ def restore_edits(workspace: LoadedWorkspace, results: list[PredictionResult], s
     if len({edit.id for edit in workspace.edits}) != len(workspace.edits):
         raise InvalidWorkspaceError("Workspace contains duplicate annotation edits.")
     tasks = {result.task: result for result in results}
-    model_event_ids = {result.task: {event.id for event in model_events(result, edf["start"])} for result in results}
+    model_event_ids = {result.task: set(model_events(result, edf["start"])["id"]) for result in results}
     replay = AnnotationService()
     edit_ids, event_ids, created = {}, {}, {}
     for edit in workspace.edits:

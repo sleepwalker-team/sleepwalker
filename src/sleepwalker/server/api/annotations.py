@@ -4,7 +4,7 @@ from fastapi import APIRouter, status
 
 from ..core.sessions import SessionState
 from ..results.annotations import (AnnotationEdit, AnnotationEditNotFoundError, AnnotationEventNotFoundError, AnnotationOperation, InvalidAnnotationError)
-from ..results.predictions import PredictionKind
+from ..results.predictions import model_events
 from .deps import Annotations, Predictions, SessionDep, require_ready
 from .errors import bad_request, conflict, not_found
 from .schemas import AnnotationEditResponse, AnnotationListResponse, AnnotationRequest
@@ -49,7 +49,7 @@ def create_annotation(session: SessionDep, payload: AnnotationRequest, predictio
         values["label"] = required(payload.label, "label")
         if operation == AnnotationOperation.ADD_EVENT:
             values["end"] = required_number(payload.end, "end")
-    model_event_ids = {event.id for event in predictions.mapped(task, session.edf["start"])[1]} if task.kind == PredictionKind.EVENT else set()
+    model_event_ids = set(model_events(task, session.edf["start"])["id"])
     try:
         edit = annotations.record(session.id, operation, task, duration=session.edf["duration_s"], recording_start=session.edf["start"], model_event_ids=model_event_ids, **values)
     except InvalidAnnotationError as exc:

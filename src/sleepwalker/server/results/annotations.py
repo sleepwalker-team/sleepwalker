@@ -1,13 +1,15 @@
 """Human corrections, stored as an append-only list of edits per session."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
-from operator import attrgetter
 from threading import RLock
 from uuid import uuid4
 
-from .predictions import Interval, PredictionKind, PredictionResult, epoch_starts, resolve_epoch_start
+import numpy as np
+import pandas as pd
+
+from .predictions import PredictionKind, PredictionResult, epoch_starts, probability_columns, resolve_epoch_start
 
 
 class AnnotationOperation(str, Enum):
@@ -143,13 +145,22 @@ class AnnotationService:
         return edit
 
 
-def effective_annotations(result: PredictionResult, records: list[Interval], events: list[Interval], snapshot: AnnotationSnapshot) -> list[Interval]:
-    """Model output with the active human edits applied."""
+def effective_annotations(result: PredictionResult, intervals: pd.DataFrame, events: pd.DataFrame, snapshot: AnnotationSnapshot) -> pd.DataFrame:
+    """Model output with the active human edits applied, with a `source` column ("model" or "human").
+
+    Human rows have no probabilities (NaN). Epoch tasks: one row per epoch; event tasks: the remaining model events plus human events.
+    """
     if result.kind == PredictionKind.EPOCH:
         # Rounded to the 1 µs tolerance with which set_label matched the epoch.
-        labels = {round(edit.start, 6): edit.label for edit in snapshot.labels if edit.task == result.task}
-        return [Interval(r.start, r.end, labels[round(r.start, 6)], source="human") if round(r.start, 6) in labels else replace(r, source="model") for r in records]
+        labels = {np.round(edit.start, 6): edit.label for edit in snapshot.labels if edit.task == result.task}
+        effective = intervals.assign(source="model")
+        human = effective["start"].round(6).map(labels).notna()
+        effective.loc[human, "label"] = effective.loc[human, "start"].round(6).map(labels)
+        effective.loc[human, "source"] = "human"
+        effective.loc[human, probability_columns(result.classes)] = np.nan
+        return effective
     deleted = {edit.event_id for edit in snapshot.deleted_events}
-    model = [replace(e, source="model") for e in events if e.id not in deleted]
-    human = [Interval(e.start, e.end, e.label, id=e.event_id, source="human") for e in snapshot.events if e.task == result.task]
-    return sorted(model + human, key=attrgetter("start"))
+    model = events[~events["id"].isin(deleted)].assign(source="model")
+    human = pd.DataFrame([{"id": e.event_id, "start": e.start, "end": e.end, "label": e.label, "source": "human"} for e in snapshot.events if e.task == result.task], columns=["id", "start", "end", "label", "source"])
+    parts = [part for part in (model, human) if len(part)]  # pandas warns when concatenating empty frames
+    return (pd.concat(parts, ignore_index=True) if parts else model).sort_values("start", kind="stable", ignore_index=True)

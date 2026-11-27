@@ -16,7 +16,7 @@ import pandas as pd
 from ..core.jobs import CancellationCheck, JobExecutionError, JobPhase, ProgressCallback
 from ..core.sessions import Session
 from ..recording.relabel import channel_renames, read_edf_labels, relabel_edf
-from ..results.predictions import PredictionResult, PredictionStore, map_predictions, relative_seconds
+from ..results.predictions import PredictionResult, PredictionStore, intervals, relative_seconds
 from .catalog import ModelInfo
 
 logger = logging.getLogger(__name__)
@@ -142,7 +142,7 @@ class PackageInferenceRunner:
         check_cancelled()
         try:
             result = PredictionResult(session_id=session.id, model_id=model.id, task=model.task, classes=model.classes, resolution=model.output_resolution, kind=model.output_kind, frame=frame.assign(time=relative_seconds(frame["time"], session.edf["start"]) + model.output_resolution / 2))  # sleepwalker gives interval starts, the API stores interval centers
-            map_predictions(result, session.edf["start"])
+            intervals(result, session.edf["start"])  # validates the frame
         except (KeyError, TypeError, ValueError) as exc:
             raise JobExecutionError("MODEL_INCOMPATIBLE", "Model returned predictions in an incompatible format.", {"model_id": model.id, "output_kind": model.output_kind.value}) from exc
         return result

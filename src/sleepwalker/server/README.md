@@ -97,7 +97,7 @@ server/
 | `inference/catalog.py` | `ModelCatalog`: which models exist right now |
 | `inference/runner.py` | Starts the worker, checks and stores its results |
 | `inference/worker.py` | Runs **in the inference venv**, loads the model |
-| `results/predictions.py` | `PredictionStore`, conversion to API records |
+| `results/predictions.py` | `PredictionStore`; intervals, events and reduction as DataFrames, JSON records |
 | `results/annotations.py` | Corrections as an append-only edit list |
 | `results/exports.py` | JSON result export and workspace contents |
 | `results/workspace.py` | Workspace format, safety checks, import |

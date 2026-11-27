@@ -4,7 +4,7 @@ from datetime import datetime
 import pandas as pd
 import pytest
 
-from sleepwalker.server.results.predictions import Interval, background_class, map_predictions, model_events, epoch_starts, resolve_epoch_start
+from sleepwalker.server.results.predictions import background_class, intervals, model_events, epoch_starts, records, resolve_epoch_start
 from sleepwalker.server.results.predictions import PredictionKind, PredictionResult
 
 
@@ -51,9 +51,9 @@ def test_maps_multiclass_predictions_to_relative_epochs() -> None:
         ),
     )
 
-    predictions = map_predictions(result, datetime(2025, 1, 1))
+    predictions = intervals(result, datetime(2025, 1, 1))
 
-    assert [(prediction.start, prediction.end, prediction.label) for prediction in predictions] == [
+    assert list(predictions[["start", "end", "label"]].itertuples(index=False, name=None)) == [
         (0.0, 30.0, "wake"),
         (30.0, 60.0, "n1"),
     ]
@@ -64,12 +64,12 @@ def _events(classes, probabilities, resolution=1.0):
     for index, label in enumerate(classes):
         frame[f"prob__{label}"] = [row[index] for row in probabilities]
     result = PredictionResult("sess-test", "model", "arousal", classes, resolution, frame, PredictionKind.EVENT)
-    return map_predictions(result, datetime(2025, 1, 1)), model_events(result, datetime(2025, 1, 1))
+    return result, intervals(result, datetime(2025, 1, 1)), model_events(result, datetime(2025, 1, 1))
 
 
 def test_event_tasks_map_to_intervals_like_epochs() -> None:
-    intervals, _ = _events(("no_arousal", "arousal"), [(0.08, 0.92)], resolution=5.0)
-    assert intervals == [Interval(0.0, 5.0, "arousal", {"no_arousal": 0.08, "arousal": 0.92})]
+    result, frame, _ = _events(("no_arousal", "arousal"), [(0.08, 0.92)], resolution=5.0)
+    assert records(frame, result.classes) == [{"start": 0.0, "end": 5.0, "label": "arousal", "probabilities": {"no_arousal": 0.08, "arousal": 0.92}}]
 
 
 @pytest.mark.parametrize(("classes", "expected"), [
@@ -85,21 +85,22 @@ def test_background_class_needs_exactly_one_negative_class(classes, expected) ->
 
 
 def test_model_events_merge_adjacent_intervals_of_the_same_class() -> None:
-    _, events = _events(("apnea", "hypopnea", "regular breathing"), [
+    result, _, events = _events(("apnea", "hypopnea", "regular breathing"), [
         (0.1, 0.1, 0.8), (0.6, 0.3, 0.1), (0.8, 0.1, 0.1), (0.2, 0.7, 0.1), (0.1, 0.1, 0.8), (0.1, 0.5, 0.4),
     ])
-    assert [(e.id, e.start, e.end, e.label) for e in events] == [
+    assert list(events[["id", "start", "end", "label"]].itertuples(index=False, name=None)) == [
         ("model:arousal:1000", 1.0, 3.0, "apnea"),
         ("model:arousal:3000", 3.0, 4.0, "hypopnea"),
         ("model:arousal:5000", 5.0, 6.0, "hypopnea"),
     ]
     # Probabilities of an event are the mean over its merged intervals.
-    assert events[0].probabilities == pytest.approx({"apnea": 0.7, "hypopnea": 0.2, "regular breathing": 0.1})
-    assert events[2].probabilities["hypopnea"] == pytest.approx(0.5)
+    probabilities = [record["probabilities"] for record in records(events, result.classes)]
+    assert probabilities[0] == pytest.approx({"apnea": 0.7, "hypopnea": 0.2, "regular breathing": 0.1})
+    assert probabilities[2]["hypopnea"] == pytest.approx(0.5)
 
 
 def test_model_events_do_not_bridge_missing_intervals() -> None:
     frame = pd.DataFrame({"time": [0.5, 2.5], "prob__no_arousal": [0.1, 0.1], "prob__arousal": [0.9, 0.9]})
     result = PredictionResult("sess-test", "model", "arousal", ("no_arousal", "arousal"), 1.0, frame, PredictionKind.EVENT)
-    assert [(e.start, e.end) for e in model_events(result, datetime(2025, 1, 1))] == [(0.0, 1.0), (2.0, 3.0)]
-    assert model_events(replace(result, kind=PredictionKind.EPOCH), datetime(2025, 1, 1)) == []
+    assert list(model_events(result, datetime(2025, 1, 1))[["start", "end"]].itertuples(index=False, name=None)) == [(0.0, 1.0), (2.0, 3.0)]
+    assert model_events(replace(result, kind=PredictionKind.EPOCH), datetime(2025, 1, 1)).empty

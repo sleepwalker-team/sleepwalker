@@ -10,7 +10,7 @@ from ..core.jobs import JobError
 from ..core.sessions import SessionState
 from ..results.annotations import AnnotationOperation
 from ..results.exports import ExportState
-from ..results.predictions import Interval, PredictionKind
+from ..results.predictions import PredictionKind
 
 
 class ErrorResponse(BaseModel):
@@ -60,25 +60,6 @@ class SignalDataResponse(BaseModel):
     end: float
     downsampled: bool
     points: list[tuple[float, float]]
-
-
-class PredictionResponse(BaseModel):
-    task: str
-    kind: PredictionKind
-    classes: list[str]
-    predictions: list[Interval]
-    # True if records were merged to max_points, keeping each class's highest probability.
-    downsampled: bool = False
-    # Only for event tasks: the intervals merged into events.
-    events: list[Interval] | None = None
-    # Only with ?effective=true: model output with the active corrections applied.
-    effective: list[Interval] | None = None
-
-
-class ContextResponse(BaseModel):
-    time: float
-    # None if the task has no prediction at this time.
-    tasks: dict[str, Interval | None]
 
 
 class AnnotationRequest(BaseModel):

@@ -51,7 +51,8 @@ def test_manifest_uses_resolution_per_output_step(make_model_package, sequence_l
     assert read_model_manifest(path).output_resolution == expected
 
 
-@pytest.mark.parametrize(("field", "value"), [("name", ""), ("name", "../escape"), ("task", None), ("input_channels", "eeg"), ("sha256", "bad"), ("payload", "../weights.pt"), ("payload", "/tmp/weights.pt"), ("config", None)])
+# Contract details (classes, resolution, payload) are validated by sleepwalker when it saves a package.
+@pytest.mark.parametrize(("field", "value"), [("config", None), ("classification", None)])
 def test_manifest_rejects_invalid_metadata(make_model_package, field, value):
     path, metadata = make_model_package()
     metadata[field] = value
@@ -60,7 +61,7 @@ def test_manifest_rejects_invalid_metadata(make_model_package, field, value):
         read_model_manifest(path)
 
 
-@pytest.mark.parametrize(("field", "value"), [("sequence_len", 0), ("sequence_len", True), ("sequence_len", 1.5), ("classes", "wake"), ("classes", ["wake", "wake"]), ("target_resolution", "NaT"), ("target_resolution", "0s"), ("target_resolution", "-30s"), ("target_resolution", 30), ("type", "unknown")])
+@pytest.mark.parametrize(("field", "value"), [("type", "unknown"), ("sequence_len", None), ("target_resolution", "not a duration")])
 def test_manifest_rejects_invalid_classification(make_model_package, field, value):
     path, metadata = make_model_package()
     metadata["classification"][field] = value
@@ -77,32 +78,6 @@ def test_manifest_rejects_invalid_json_document(make_model_package, contents):
         read_model_manifest(path)
 
 
-def test_manifest_rejects_missing_payload(make_model_package):
-    path, _ = make_model_package()
-    (path / "model.pt").unlink()
-    with pytest.raises(InvalidModelPackageError):
-        read_model_manifest(path)
-
-
-def test_manifest_rejects_inconsistent_aliases(make_model_package):
-    path, metadata = make_model_package()
-    metadata["config"]["data"]["channels"][0]["logical_name"] = "wrong"
-    save_manifest(path, metadata)
-    with pytest.raises(InvalidModelPackageError):
-        read_model_manifest(path)
-
-
-def test_manifest_rejects_payload_symlink_outside_package(make_model_package, tmp_path):
-    path, metadata = make_model_package()
-    external = tmp_path / "outside.pt"
-    external.write_bytes(b"outside")
-    (path / "link.pt").symlink_to(external)
-    metadata["payload"] = "link.pt"
-    save_manifest(path, metadata)
-    with pytest.raises(InvalidModelPackageError):
-        read_model_manifest(path)
-
-
 def test_catalog_reads_model_subdirectories_and_skips_joint(make_model_package, tmp_path, caplog):
     make_model_package("z")
     make_model_package("a")
@@ -113,7 +88,7 @@ def test_catalog_reads_model_subdirectories_and_skips_joint(make_model_package, 
     (tmp_path / "notes.txt").write_text("not a model")
     catalog = ModelCatalog(tmp_path)
     assert [model.id for model in catalog.list()] == ["a", "z"]
-    assert "Multi-task package is not enabled yet: joint" in caplog.text
+    assert "Only single-head packages are supported: joint" in caplog.text
     with pytest.raises(UnsupportedModelPackageError):
         read_model_manifest(joint)
 

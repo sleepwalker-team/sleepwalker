@@ -99,9 +99,9 @@ Der Docker-Build wurde in dieser Arbeitsumgebung mangels Docker nicht ausgeführ
   jedes aktive Modell vollständig verbunden ist; ein EDF-Kanal versorgt pro Modell
   höchstens einen Eingang. Von Hand verbundene Modelle gehen als `channel_map` an
   die API, die übrigen nutzen die Zuordnung des Servers. Abweichende Ableitungen
-  müssen fachlich geprüft werden. Lehnt der Server ein Modell trotzdem ab, wird es
-  wie bisher unter **Kanalzuordnung** mit den fehlenden Eingängen angezeigt, und
-  die übrigen Modelle werden erneut eingereicht. Die Auswahl sichtbarer Plotkanäle
+  müssen fachlich geprüft werden. Ob die Kanäle wirklich passen, prüft Sleepwalker
+  im Inferenz-Worker: Fehlt einem Modell ein Signal, schlägt nur dieses Modell fehl,
+  die übrigen laufen weiter, und die Meldung nennt den fehlenden Eingang. Die Auswahl sichtbarer Plotkanäle
   verändert die Modelleingänge nicht.
 - **Kanäle …** bestimmt Auswahl und Reihenfolge. Nur ausgewählte Kanäle werden
   in den vorhandenen Resampler geladen.
@@ -231,10 +231,9 @@ python -m pip install pytest httpx
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest ui/tests/test_integration.py -q
 ```
 
-Die Behandlung abgewiesener Modelle lässt sich zusätzlich mit Node.js prüfen:
+Die JavaScript-Logik lässt sich zusätzlich mit Node.js prüfen:
 
 ```bash
-node ui/tests/test_inference.mjs
 node ui/tests/test_corrections.mjs
 node ui/tests/test_sessions.mjs
 node ui/tests/test_colors.mjs

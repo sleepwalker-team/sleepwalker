@@ -94,18 +94,6 @@ def test_start_inference_accepts_physical_signal_aliases() -> None:
     assert runner.model_ids == [model.id]
 
 
-def test_start_inference_does_not_accept_logical_name_instead_of_declared_aliases() -> None:
-    service = SessionService()
-    session = service.create(source_files=[])
-    session.state = SessionState.READY
-    session.edf = edf_meta(["EEG"], sample_rate=100)
-    model = replace(create_model(), channel_aliases={"eeg": ("C3-M2", "C4-M1")})
-    with TestClient(create_app(session_service=service, model_catalog=ModelCatalog(models=[model]), inference_runner=SuccessfulInferenceRunner())) as client:
-        response = client.post(f"/api/v1/sessions/{session.id}/inference", json={"models": [model.id]})
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "MISSING_REQUIRED_CHANNEL"
-
-
 def test_start_inference_rejects_unknown_session() -> None:
     model = create_model()
 
@@ -189,24 +177,6 @@ def test_start_inference_rejects_second_active_job() -> None:
             "job_id": active_job.id,
             "state": "queued",
         },
-    }
-
-
-def test_start_inference_rejects_missing_required_channel() -> None:
-    session_service = SessionService()
-    session = session_service.create(source_files=[])
-    session.state = SessionState.READY
-    session.edf = edf_meta(["EOG"], sample_rate=100.0)
-    model = create_model()
-
-    with TestClient(create_app(model_catalog=ModelCatalog(models=[model]), session_service=session_service)) as client:
-        response = client.post(f"/api/v1/sessions/{session.id}/inference", json={"models": [model.id]})
-
-    assert response.status_code == 422
-    assert response.json()["error"] == {
-        "code": "MISSING_REQUIRED_CHANNEL",
-        "message": "Required signal could not be resolved.",
-        "details": {"model_id": model.id, "channels": ["eeg"]},
     }
 
 
@@ -346,16 +316,3 @@ def test_start_inference_rejects_one_signal_for_two_inputs() -> None:
             json={"models": [model.id], "channel_map": {model.id: {"eeg": "EEG", "eog": "EEG"}}},
         )
     assert response.status_code == 400
-
-
-def test_start_inference_rejects_channel_that_differs_only_in_case() -> None:
-    """Sleepwalker matches channel names exactly, so the API must not accept "eeg" for "EEG"."""
-    service = SessionService()
-    session = service.create(source_files=[])
-    session.state = SessionState.READY
-    session.edf = edf_meta(["eeg"], sample_rate=200.0)
-    model = create_model()
-    with TestClient(create_app(session_service=service, model_catalog=ModelCatalog(models=[model]), inference_runner=SuccessfulInferenceRunner())) as client:
-        response = client.post(f"/api/v1/sessions/{session.id}/inference", json={"models": [model.id]})
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "MISSING_REQUIRED_CHANNEL"

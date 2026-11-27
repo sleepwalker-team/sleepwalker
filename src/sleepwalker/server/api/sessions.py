@@ -61,7 +61,6 @@ def start_inference(session: SessionDep, payload: InferenceRequest, background_t
     models = resolve_models(payload.models, catalog)
     check_tasks_available(models, session, predictions)
     check_channel_map(payload.channel_map, models, session)
-    check_channels([model for model in models if model.id not in payload.channel_map], session)
 
     if runner is None:
         raise APIError(status.HTTP_503_SERVICE_UNAVAILABLE, "COMPUTE_UNAVAILABLE", "Inference execution is not available.")
@@ -124,20 +123,6 @@ def check_channel_map(channel_map: dict[str, dict[str, str]], models: list[Model
         if len(set(mapping.values())) != len(mapping):
             # One EDF signal carries one name, so it cannot feed two inputs of one model.
             raise bad_request("Channel map uses a signal for more than one input of the model.", {"model_id": model_id})
-
-
-def check_channels(models: list[ModelInfo], session: Session) -> None:
-    """For models without a channel map: each input needs a signal named exactly like one of its package names.
-
-    note: duplicates sleepwalker's (BaseDataset.select_channels): calling it
-    would mean loading every selected package. This consumes unnessecary ressources.
-    Additionally, if model does not load correctly, the API process dies instead of just the worker.
-    """
-    available = set(session.edf["signals"])
-    for model in models:
-        missing = [channel for channel in model.input_channels if not available & set(model.channel_aliases.get(channel, (channel,)))]
-        if missing:
-            raise unprocessable("MISSING_REQUIRED_CHANNEL", "Required signal could not be resolved.", {"model_id": model.id, "channels": missing})
 
 
 def to_session_response(session: Session, tasks: list[TaskResponse]) -> SessionResponse:

@@ -156,8 +156,12 @@ def test_real_model_runs_with_a_hand_mapped_channel_and_exports_the_mapping(real
         model = next(model for model in client.get("/api/v1/models").json()["models"] if model["task"] == "sleep")
         with renamed.open("rb") as file:
             session_id = client.post("/api/v1/sessions", files={"files": (renamed.name, file)}).json()["id"]
+        # Without a mapping, sleepwalker finds no signal for "eeg" in the worker; the job fails with a specific error.
         unmapped = client.post(f"/api/v1/sessions/{session_id}/inference", json={"models": [model["id"]]})
-        assert unmapped.json()["error"]["code"] == "MISSING_REQUIRED_CHANNEL"
+        assert unmapped.status_code == 202, unmapped.text
+        error = client.get(f"/api/v1/jobs/{unmapped.json()['id']}").json()["error"]
+        assert error["code"] == "MISSING_REQUIRED_CHANNEL"
+        assert error["details"]["model_id"] == model["id"] and "'eeg'" in error["details"]["reason"]
         accepted = client.post(f"/api/v1/sessions/{session_id}/inference", json={"models": [model["id"]], "channel_map": {model["id"]: {"eeg": "EEG Fpz-Cz"}}})
         assert accepted.status_code == 202, accepted.text
         job = client.get(f"/api/v1/jobs/{accepted.json()['id']}").json()

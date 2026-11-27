@@ -155,7 +155,10 @@ worker's traceback goes to the server log, never to clients.
 
 A model finds its inputs by the EDF signal names its package accepts (`GET /models`
 lists them as `channel_aliases`), matched exactly like sleepwalker does, including
-case. If a recording names a signal differently, the
+case. The inference worker checks this with sleepwalker's own `select_channels`
+after loading the package: a model without its signals fails with
+`MISSING_REQUIRED_CHANNEL` (`details.reason` names the input), the other models of
+the job still run. If a recording names a signal differently, the
 client can assign it: `"channel_map": {"<model id>": {"<input>": "<signal id>", ...}}`
 must cover every input of that model, and one signal can feed only one input per
 model. The worker then gets a copy of the EDF in the session folder in which only

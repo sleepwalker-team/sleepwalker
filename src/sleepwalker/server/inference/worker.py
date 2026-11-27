@@ -7,7 +7,12 @@ import traceback
 
 import torch
 
+from sleepwalker.core.signal import read_edf_meta
 from sleepwalker.deployment import load_packaged_model
+
+
+class MissingChannelError(Exception):
+    pass
 
 
 def predict(request: dict, output: Path) -> None:
@@ -20,6 +25,11 @@ def predict(request: dict, output: Path) -> None:
     if request["sha256"] is not None and manifest["sha256"] != request["sha256"]:
         raise ValueError("Package changed since this job started; start the job again.")
     package = load_packaged_model(package_path, map_location=request["device"])
+    try:
+        # Sleepwalker's own rule for which signal feeds each input, checked before any data is prepared.
+        package.dataset.select_channels(read_edf_meta(request["edf_path"])["signals"])
+    except ValueError as exc:
+        raise MissingChannelError(str(exc)) from exc
     # The package decides how it runs on one recording.
     frame = package.predict_patient(request["edf_path"], device=request["device"], batch_size=request["batch_size"], progress=False)
     if frame.empty:
@@ -34,6 +44,9 @@ def main() -> None:
         request = json.loads(request_path.read_text(encoding="utf-8"))
         predict(request, request_path.parent)
         response["ok"] = True
+    except MissingChannelError as exc:
+        response["code"] = "MISSING_REQUIRED_CHANNEL"
+        response["detail"] = str(exc)
     except (MemoryError, torch.OutOfMemoryError):
         traceback.print_exc()
         response["code"] = "RESOURCE_EXHAUSTED"

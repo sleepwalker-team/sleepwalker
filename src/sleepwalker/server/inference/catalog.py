@@ -6,22 +6,17 @@ manifest JSON is read here; weights are never deserialized in the API process.
 
 import json
 import logging
-import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated
 
 import pandas as pd
-from pydantic import BaseModel, Field, field_validator
 
 from sleepwalker.deployment.package import FORMAT_VERSION
 
 from ..results.predictions import PredictionKind, background_class
 
 logger = logging.getLogger(__name__)
-
-Text = Annotated[str, Field(strict=True, pattern=r"\S")]
 
 
 class InvalidModelPackageError(Exception):
@@ -53,69 +48,23 @@ class ModelInfo: #todo; doppelt sich vom repo; api so dünn wie möglich und mö
         return metadata
 
 
-def require_unique(values: list[str]) -> list[str]:
-    if len(set(values)) != len(values):
-        raise ValueError("Duplicate values are not allowed.")
-    return values
-
-
-class _Channel(BaseModel):
-    logical_name: Text
-    physical_names: list[Text] = Field(min_length=1)
-
-    _unique = field_validator("physical_names")(require_unique)
-
-
-class _Contract(BaseModel):
-    classes: list[Text] = Field(min_length=1)
-    sequence_len: Annotated[int, Field(strict=True, gt=0)]
-    target_resolution: Text
-
-    _unique = field_validator("classes")(require_unique)
-
-
-class _Manifest(BaseModel): #describes model output
-    name: Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")] #prevent escapings
-    task: Text
-    input_channels: list[Text] = Field(min_length=1)
-    payload: Text
-    sha256: Annotated[str, Field(strict=True, pattern=r"^[0-9a-f]{64}$")]
-    classification: _Contract
-
-    _unique = field_validator("input_channels")(require_unique)
-
-
 def read_model_manifest(package_path: Path) -> ModelInfo:
-    """Read administrator-supplied JSON only; never deserialize weights in the API."""
+    """Describe a package from the manifest sleepwalker wrote with it (PackagedModel.save, which already
+    validated the classification contract); weights stay unloaded."""
     try:
-        metadata = json.loads((package_path / "manifest.json").read_text(encoding="utf-8"))
-        if not isinstance(metadata, dict) or metadata.get("format_version") != FORMAT_VERSION:
+        manifest = json.loads((package_path / "manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("format_version") != FORMAT_VERSION:
             raise InvalidModelPackageError(f"Unsupported model package format: {package_path.name}")
+        contract = manifest["classification"]
+        if contract.get("type") != "single-head-multiclass":
+            raise UnsupportedModelPackageError(f"Only single-head packages are supported: {package_path.name}")
 
-        contract_type = metadata["classification"].get("type")
-        if contract_type == "multitask":
-            raise UnsupportedModelPackageError(f"Multi-task package is not enabled yet: {package_path.name}")
-        if contract_type != "single-head-multiclass":
-            raise ValueError("Unsupported classification contract.")
-
-        manifest = _Manifest.model_validate(metadata)
-        channels = [_Channel.model_validate(channel) for channel in metadata["config"]["data"]["channels"]]
-        aliases = {channel.logical_name: tuple(channel.physical_names) for channel in channels}
-        if list(aliases) != manifest.input_channels:
-            raise ValueError("Channel configuration must match logical input channels in order.")
-
-        contract = manifest.classification
-        resolution = pd.to_timedelta(contract.target_resolution).total_seconds() / contract.sequence_len
-        if not math.isfinite(resolution) or resolution <= 0:
-            raise ValueError("Classification resolution must be positive.")
-
-        payload_path = package_path / manifest.payload
-        inside_package = payload_path.resolve().is_relative_to(package_path.resolve())
-        if Path(manifest.payload).name != manifest.payload or "\\" in manifest.payload or not inside_package or not payload_path.is_file():
-            raise ValueError("Payload must be a file inside its model package.")
-
-        return ModelInfo(id=manifest.name, name=manifest.name, task=manifest.task, classes=tuple(contract.classes), input_channels=tuple(manifest.input_channels), output_resolution=resolution, package_path=package_path, channel_aliases=aliases, payload_sha256=manifest.sha256, output_kind=PredictionKind.EVENT if background_class(contract.classes) else PredictionKind.EPOCH)
-    except (OSError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
+        classes = tuple(contract["classes"])
+        # Aliases are no manifest field of their own; they come from the training config the package was saved with.
+        aliases = {channel["logical_name"]: tuple(channel["physical_names"]) for channel in manifest["config"]["data"]["channels"]}
+        resolution = pd.to_timedelta(contract["target_resolution"]).total_seconds() / contract["sequence_len"]
+        return ModelInfo(id=manifest["name"], name=manifest["name"], task=manifest["task"], classes=classes, input_channels=tuple(manifest["input_channels"]), output_resolution=resolution, package_path=package_path, channel_aliases=aliases, payload_sha256=manifest["sha256"], output_kind=PredictionKind.EVENT if background_class(classes) else PredictionKind.EPOCH)
+    except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
         raise InvalidModelPackageError(f"Invalid model metadata: {package_path.name}") from exc
 
 

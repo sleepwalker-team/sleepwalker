@@ -21,7 +21,7 @@ from .catalog import ModelInfo
 
 logger = logging.getLogger(__name__)
 WORKER_PATH = Path(__file__).with_name("worker.py")
-WORKER_ERRORS = {"MODEL_INCOMPATIBLE": "Recording or model package is incompatible.", "INFERENCE_FAILED": "Model inference failed.", "RESOURCE_EXHAUSTED": "Inference could not be completed because compute memory was exhausted."}
+WORKER_ERRORS = {"MISSING_REQUIRED_CHANNEL": "Required signal could not be resolved.", "MODEL_INCOMPATIBLE": "Recording or model package is incompatible.", "INFERENCE_FAILED": "Model inference failed.", "RESOURCE_EXHAUSTED": "Inference could not be completed because compute memory was exhausted."}
 
 
 class InferenceRunner(Protocol):
@@ -79,7 +79,8 @@ def read_worker_result(root: Path, model: ModelInfo, returncode: int, log) -> pd
             if code not in WORKER_ERRORS:
                 raise ValueError("Unknown worker error code.")
             log_tail("Inference worker failed")
-            raise JobExecutionError(code, WORKER_ERRORS[code], {"model_id": model.id})
+            # "detail" is sleepwalker's message, e.g. which logical channel has no signal.
+            raise JobExecutionError(code, WORKER_ERRORS[code], {"model_id": model.id, **({"reason": response["detail"]} if "detail" in response else {})})
         if returncode != 0:
             raise ValueError("Worker exited unsuccessfully.")
         return pd.read_csv(root / "predictions.csv")

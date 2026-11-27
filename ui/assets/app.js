@@ -1,7 +1,6 @@
 import {t, language, locale, setLanguage, applyTranslations, translationFor, renderTranslation} from "./i18n.js?v=20261118-polish";
 import {taskLabelColor} from "./colors.js?v=20261118-polish";
 import {Timeline, currentPrediction, drawOverview, formatTime, thresholdEvents} from "./timeline.js?v=20261118-polish";
-import {submitCompatibleModels} from "./inference.js?v=20261118-polish";
 import {isMatched} from "./channels.js?v=20261118-polish";
 import {openChannelDialog} from "./channel_dialog.js?v=20261118-polish";
 import {activeModelEvents, correctionRange, saveCorrection, selectionAt, selectedCorrections} from "./corrections.js?v=20261118-polish";
@@ -27,7 +26,7 @@ const state = {
   annotations:{edits:[],labels:[],events:[]}, expanded:new Set(), absolute:false,
   view:makeViewId(), revision:0, frameReady:false, plotLoaded:false, generation:0, rangeRequest:0,
   predictionAbort:null, predictionTimer:null, job:null, jobStream:null, jobTimer:null, jobEpoch:0,
-  export:null, busy:false, mutation:false, inputIssues:new Map(), selection:null, mode:"pan", correction:null, displayRange:null, predictionRange:null, overview:new Map(),
+  export:null, busy:false, mutation:false, selection:null, mode:"pan", correction:null, displayRange:null, predictionRange:null, overview:new Map(),
 };
 let profiles = readStorage(localStorage,"sleepwalker.servers",[]);
 if (!Array.isArray(profiles)) profiles = [];
@@ -72,7 +71,7 @@ function errorMessage(error) {
   const messages = {
     SESSION_NOT_FOUND:t("Die Session ist abgelaufen oder wurde gelöscht. EDF oder Workspace erneut öffnen."),
     INVALID_STUDY:t("Die Datei ist keine lesbare EDF-Aufzeichnung."), FILE_TOO_LARGE:t("Die Datei überschreitet die Uploadgrenze des Servers."),
-    MISSING_REQUIRED_CHANNEL:t`Modell „${state.models.find(model=>model.id===error.details?.model_id)?.name||error.details?.model_id||t("unbekannt")}“: keine passende Kanalzuordnung für ${error.details?.channels?.join(", ")||t("die benötigten Eingänge")}. Die Signale können fehlen oder anders heißen.`,
+    MISSING_REQUIRED_CHANNEL:t`Modell „${state.models.find(model=>model.id===error.details?.model_id)?.name||error.details?.model_id||t("unbekannt")}“: keine passende Kanalzuordnung (${error.details?.reason||t("Signal fehlt")}). Die Signale können fehlen oder anders heißen; „Kanalzuordnung“ verbindet sie von Hand.`,
     COMPUTE_UNAVAILABLE:t("Die Inferenzumgebung ist auf diesem Server nicht verfügbar."),
     JOB_ALREADY_RUNNING:t("Für diese Session läuft bereits ein Job."),
     MODEL_INCOMPATIBLE:t("Das Modell ist mit dieser Aufnahme oder den vorhandenen Ergebnissen nicht kompatibel."),
@@ -300,7 +299,7 @@ async function activateSession(session,{title,saved}={}) {
   state.selection=null;state.correction=null;closeSelectionMenu();if($("correction-dialog").open)$("correction-dialog").close();
   state.view=makeViewId();
   state.plotLoaded=false;
-  state.displayRange=null;state.predictionRange=null;state.session=session; state.title=title || saved?.title || t("Aufzeichnung"); state.predictions=new Map();state.modelEvents=new Map();state.overview=new Map();state.thresholds={...saved?.thresholds};state.annotations={edits:[],labels:[],events:[]};state.expanded=new Set((Array.isArray(saved?.expanded)?saved.expanded:[]).filter(id=>typeof id==="string"));state.inputIssues=new Map();renderInputIssues();
+  state.displayRange=null;state.predictionRange=null;state.session=session; state.title=title || saved?.title || t("Aufzeichnung"); state.predictions=new Map();state.modelEvents=new Map();state.overview=new Map();state.thresholds={...saved?.thresholds};state.annotations={edits:[],labels:[],events:[]};state.expanded=new Set((Array.isArray(saved?.expanded)?saved.expanded:[]).filter(id=>typeof id==="string"));
   const available=(session.signals||[]).map(s=>s.id);
   state.channels=Array.isArray(saved?.channels)?saved.channels.filter(c=>available.includes(c)):chooseChannels(session.signals||[]);
   if(!state.channels.length&&available.length)state.channels=chooseChannels(session.signals);
@@ -772,36 +771,15 @@ async function startInference(models) {
     const request=await openChannelDialog(chosen,signals,model=>`${taskName(model)} · ${model.name}`);
     if(!request||generation!==state.generation)return;
     models=request.models;channelMap=request.channel_map;
-    for(const modelId of Object.keys(channelMap))state.inputIssues.delete(modelId);
-    renderInputIssues();
   }
   try {
-    const result=await submitCompatibleModels(models,
-      selected=>api(`${sessionPath(id)}/inference`,{method:"POST",json:{models:selected,channel_map:Object.fromEntries(Object.entries(channelMap).filter(([modelId])=>selected.includes(modelId)))}}),
-      issue=>{state.inputIssues.set(issue.modelId,issue);renderInputIssues();},
-      ()=>generation===state.generation);
-    if(result.cancelled)return;
-    if(result.accepted) {
-      watchJob({id:result.accepted.id,type:"inference"});
-      if(result.skipped.length)notice(t`Inferenz startet für ${result.models.length} Modelle. ${result.skipped.length} Modelle wegen fehlender Kanalzuordnung übersprungen. Details unter „Kanalzuordnung“.`,true);
-    } else {
-      text("inference-state",t("Keine passende Kanalzuordnung für die ausgewählten Modelle"));
-      notice(t("Keines der ausgewählten Modelle konnte gestartet werden. Die benötigten Eingänge und vorhandenen EDF-Kanäle stehen unter „Kanalzuordnung“. Die Signalansicht bleibt verfügbar."),true);
-    }
+    // Sleepwalker checks the channels in the inference worker; a model without its signals fails there, the others still run.
+    const job=await api(`${sessionPath(id)}/inference`,{method:"POST",json:{models,channel_map:channelMap}});
+    if(generation===state.generation)watchJob({id:job.id,type:"inference"});
   } catch(error) {
     if(error.code==="JOB_ALREADY_RUNNING"&&error.details?.job_id)watchJob({id:error.details.job_id,type:"inference"});
     throw error;
   }
-}
-function renderInputIssues() {
-  show("model-input-report",state.inputIssues.size>0);
-  const container=$("model-input-issues");container.replaceChildren();
-  for(const issue of state.inputIssues.values()) {
-    const model=state.models.find(item=>item.id===issue.modelId),row=element("div",undefined,"model-input-issue");
-    row.append(element("strong",model?`${taskName(model)} · ${model.name}`:issue.modelId),element("p",t`Keine Zuordnung für: ${issue.channels.join(", ")}`,"small"));
-    container.append(row);
-  }
-  text("model-input-signals",(state.session?.signals||[]).map(signal=>signal.label).join(", "));
 }
 function openInferenceDialog() {
   const container=$("inference-models");container.replaceChildren();const existing=new Set(state.tasks.map(t=>t.id)),seen=new Set();
@@ -809,10 +787,9 @@ function openInferenceDialog() {
   const updateButton=()=>{$("inference-start").disabled=!container.querySelector("input:checked:not(:disabled)")||Boolean(state.job);};
   for(const model of state.models) {
     if(existing.has(model.task))continue;
-    const row=element("div",undefined,"channel-row inference-model-row"),label=element("label"),input=element("input"),issue=state.inputIssues.get(model.id),description=element("span",`${taskName(model)} · ${model.name}`);
-    input.type="checkbox";input.value=model.id;input.dataset.task=model.task;input.checked=!issue&&!seen.has(model.task);if(!issue)seen.add(model.task);
+    const row=element("div",undefined,"channel-row inference-model-row"),label=element("label"),input=element("input"),description=element("span",`${taskName(model)} · ${model.name}`);
+    input.type="checkbox";input.value=model.id;input.dataset.task=model.task;input.checked=!seen.has(model.task);seen.add(model.task);
     description.append(element("small",t`Benötigte Eingänge: ${model.input_channels.join(", ")}`));
-    if(issue)description.append(element("small",t`Nicht zugeordnet: ${issue.channels.join(", ")}`,"input-issue-text"));
     label.append(input,description);row.append(label);container.append(row);
     input.addEventListener("change",()=>{if(input.checked)for(const other of container.querySelectorAll("input"))if(other!==input&&other.dataset.task===input.dataset.task)other.checked=false;updateButton();});
   }
@@ -927,7 +904,7 @@ function refreshLanguage() {
   renderModels();
   for (const input of $("models").querySelectorAll("input")) input.checked = selectedModels.has(input.value);
   if (state.file) setFile(state.file);
-  updateOpenButtons(); renderResume(); renderInputIssues();
+  updateOpenButtons(); renderResume();
   if (state.session) {
     updateTaskOptions(); renderHistory();
     if (state.job && state.jobSnapshot) renderJob(state.jobSnapshot);

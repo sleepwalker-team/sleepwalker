@@ -179,15 +179,8 @@ dialog > label { margin-top:14px; }
 .channel-row label { display:flex; align-items:center; gap:8px; margin:0; color:var(--ink); overflow-wrap:anywhere; }
 .channel-row small { color:var(--muted); }
 .channel-row button { min-height:26px; padding:2px 9px; }
-.model-input-report { border:1px solid var(--warning-accent); border-radius:var(--radius-control); background:var(--paper); margin:0 0 14px; padding:12px 15px; }
-.model-input-report > summary { color:var(--ink); font-size:12px; }
-.model-input-issue { margin-top:13px; }
-.model-input-issue strong { font-size:12px; font-weight:600; }
-.model-input-issue p { margin:5px 0; }
-.model-input-report p { overflow-wrap:anywhere; }
 .inference-model-row { grid-template-columns:minmax(0,1fr); }
 .inference-model-row small { display:block; font-size:12px; line-height:1.5; margin-top:5px; }
-.inference-model-row .input-issue-text { color:var(--warning-ink); }
 .available-signals { margin:14px 0; }
 .available-signals p { overflow-wrap:anywhere; }
 .visually-hidden,input.visually-hidden { position:absolute; width:1px; height:1px; min-width:0; min-height:0; margin:-1px; padding:0; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }

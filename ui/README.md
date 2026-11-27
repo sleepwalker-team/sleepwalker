@@ -91,7 +91,9 @@ Der Docker-Build wurde in dieser Arbeitsumgebung mangels Docker nicht ausgeführ
   über `channel_aliases` aus `GET /models`), öffnet sich vor dem Start der Dialog
   **Kanalzuordnung**: links die Modelleingänge, rechts die EDF-Kanäle, verbunden
   durch Linien in der Farbe des Modells. Erkannte Paare sind schon verbunden
-  (durchgezogen), Verbindungen von Hand sind gestrichelt. Verbinden per Klick auf
+  (durchgezogen), Verbindungen von Hand sind gestrichelt. Kanäle, die sich nur in
+  Groß-/Kleinschreibung oder Leerzeichen unterscheiden, werden als Verbindung
+  vorgeschlagen und gehen wie Verbindungen von Hand als `channel_map` an die API. Verbinden per Klick auf
   Eingang und dann Kanal oder per Ziehen; eine Linie oder × löst sie wieder.
   „nicht ausführen“ schließt ein Modell aus. Gestartet werden kann erst, wenn
   jedes aktive Modell vollständig verbunden ist; ein EDF-Kanal versorgt pro Modell

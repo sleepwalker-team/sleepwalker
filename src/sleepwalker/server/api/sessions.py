@@ -127,10 +127,15 @@ def check_channel_map(channel_map: dict[str, dict[str, str]], models: list[Model
 
 
 def check_channels(models: list[ModelInfo], session: Session) -> None:
-    """For models without a channel map: each input must match a signal by one of its package names"""
-    available = {label.casefold() for label in session.edf["signals"]}
+    """For models without a channel map: each input needs a signal named exactly like one of its package names.
+
+    note: duplicates sleepwalker's (BaseDataset.select_channels): calling it
+    would mean loading every selected package. This consumes unnessecary ressources.
+    Additionally, if model does not load correctly, the API process dies instead of just the worker.
+    """
+    available = set(session.edf["signals"])
     for model in models:
-        missing = [channel for channel in model.input_channels if not any(alias.strip().casefold() in available for alias in model.channel_aliases.get(channel, (channel,)))]
+        missing = [channel for channel in model.input_channels if not available & set(model.channel_aliases.get(channel, (channel,)))]
         if missing:
             raise unprocessable("MISSING_REQUIRED_CHANNEL", "Required signal could not be resolved.", {"model_id": model.id, "channels": missing})
 

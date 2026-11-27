@@ -1,12 +1,14 @@
 /* Matching model inputs to EDF signals. No DOM, so it can be tested in Node. */
 const key = name => String(name).trim().toLowerCase();
 
-// Same rule as the server: an input matches a signal whose ID or label equals one of its package names.
-export function autoMatch(model, signals) {
+// Same rule as the server and sleepwalker: an input matches a signal named exactly like one of its
+// package names. `tolerant` ignores case and spaces, only to suggest connections in the dialog.
+export function autoMatch(model, signals, tolerant = false) {
+  const normalize = tolerant ? key : String;
   const links = {};
   for (const input of model.input_channels) {
-    const names = (model.channel_aliases?.[input] || [input]).map(key);
-    links[input] = signals.find(signal => names.includes(key(signal.id)) || names.includes(key(signal.label)))?.id ?? null;
+    const names = (model.channel_aliases?.[input] || [input]).map(normalize);
+    links[input] = signals.find(signal => names.includes(normalize(signal.id)))?.id ?? null;
   }
   return links;
 }
@@ -14,10 +16,12 @@ export function autoMatch(model, signals) {
 export const isMatched = (model, signals) => Object.values(autoMatch(model, signals)).every(Boolean);
 
 // One entry per model: {skip, links: {input: signalId|null}, auto: {input: signalId|null}}.
+// Links start with tolerant suggestions; a suggestion that is not an exact match counts as
+// hand-made, so the model is sent with a channel map and the server relabels the signal.
 export function initialMapping(models, signals) {
   return Object.fromEntries(models.map(model => {
     const auto = autoMatch(model, signals);
-    return [model.id, {skip:false, links:{...auto}, auto}];
+    return [model.id, {skip:false, links:autoMatch(model, signals, true), auto}];
   }));
 }
 

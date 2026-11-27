@@ -46,6 +46,7 @@ def create_model() -> ModelInfo:
         input_channels=("eeg",),
         output_resolution=30.0,
         package_path=Path("/models/sleep-model.swmodel"),
+        channel_aliases={"eeg": ("EEG",)},
     )
 
 
@@ -345,3 +346,16 @@ def test_start_inference_rejects_one_signal_for_two_inputs() -> None:
             json={"models": [model.id], "channel_map": {model.id: {"eeg": "EEG", "eog": "EEG"}}},
         )
     assert response.status_code == 400
+
+
+def test_start_inference_rejects_channel_that_differs_only_in_case() -> None:
+    """Sleepwalker matches channel names exactly, so the API must not accept "eeg" for "EEG"."""
+    service = SessionService()
+    session = service.create(source_files=[])
+    session.state = SessionState.READY
+    session.edf = edf_meta(["eeg"], sample_rate=200.0)
+    model = create_model()
+    with TestClient(create_app(session_service=service, model_catalog=ModelCatalog(models=[model]), inference_runner=SuccessfulInferenceRunner())) as client:
+        response = client.post(f"/api/v1/sessions/{session.id}/inference", json={"models": [model.id]})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "MISSING_REQUIRED_CHANNEL"

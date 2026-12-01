@@ -145,7 +145,7 @@ class AnnotationService:
         return edit
 
 
-def effective_annotations(result: PredictionResult, intervals: pd.DataFrame, events: pd.DataFrame, snapshot: AnnotationSnapshot) -> pd.DataFrame:
+def apply_corrections(result: PredictionResult, intervals: pd.DataFrame, events: pd.DataFrame, snapshot: AnnotationSnapshot) -> pd.DataFrame:
     """Model output with the active human edits applied, with a `source` column ("model" or "human").
 
     Human rows have no probabilities (NaN). Epoch tasks: one row per epoch; event tasks: the remaining model events plus human events.
@@ -153,12 +153,12 @@ def effective_annotations(result: PredictionResult, intervals: pd.DataFrame, eve
     if result.kind == PredictionKind.EPOCH:
         # Rounded to the 1 µs tolerance with which set_label matched the epoch.
         labels = {np.round(edit.start, 6): edit.label for edit in snapshot.labels if edit.task == result.task}
-        effective = intervals.assign(source="model")
-        human = effective["start"].round(6).map(labels).notna()
-        effective.loc[human, "label"] = effective.loc[human, "start"].round(6).map(labels)
-        effective.loc[human, "source"] = "human"
-        effective.loc[human, probability_columns(result.classes)] = np.nan
-        return effective
+        corrected = intervals.assign(source="model")
+        human = corrected["start"].round(6).map(labels).notna()
+        corrected.loc[human, "label"] = corrected.loc[human, "start"].round(6).map(labels)
+        corrected.loc[human, "source"] = "human"
+        corrected.loc[human, probability_columns(result.classes)] = np.nan
+        return corrected
     deleted = {edit.event_id for edit in snapshot.deleted_events}
     model = events[~events["id"].isin(deleted)].assign(source="model")
     human = pd.DataFrame([{"id": e.event_id, "start": e.start, "end": e.end, "label": e.label, "source": "human"} for e in snapshot.events if e.task == result.task], columns=["id", "start", "end", "label", "source"])

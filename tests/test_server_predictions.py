@@ -117,7 +117,7 @@ def test_get_context_returns_prediction_of_every_task_at_time() -> None:
     app, session = create_prediction_app()
 
     with TestClient(app) as client:
-        response = client.get(f"/api/v1/sessions/{session.id}/context?time=35")
+        response = client.get(f"/api/v1/sessions/{session.id}/predictions?time=35")
 
     assert response.status_code == 200
     assert response.json() == {
@@ -132,7 +132,7 @@ def test_get_context_returns_null_for_gaps() -> None:
     )
 
     with TestClient(app) as client:
-        response = client.get(f"/api/v1/sessions/{session.id}/context?time=45")
+        response = client.get(f"/api/v1/sessions/{session.id}/predictions?time=45")
 
     assert response.json() == {"time": 45.0, "tasks": {"sleep_stage": None}}
 
@@ -142,7 +142,7 @@ def test_get_context_rejects_time_outside_recording(time) -> None:
     app, session = create_prediction_app()
 
     with TestClient(app) as client:
-        response = client.get(f"/api/v1/sessions/{session.id}/context?time={time}")
+        response = client.get(f"/api/v1/sessions/{session.id}/predictions?time={time}")
 
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "INVALID_TIME_RANGE"
@@ -153,9 +153,9 @@ def test_get_predictions_applies_label_corrections_to_effective() -> None:
     app.state.annotation_service.set_label(session.id, "sleep_stage", 30.0, "wake")
 
     with TestClient(app) as client:
-        response = client.get(f"/api/v1/sessions/{session.id}/predictions/sleep_stage?start=10&end=60&effective=true")
+        response = client.get(f"/api/v1/sessions/{session.id}/predictions/sleep_stage?start=10&end=60&corrected=true")
 
-    assert response.json()["effective"] == [
+    assert response.json()["corrected"] == [
         {"start": 0.0, "end": 30.0, "label": "wake", "probabilities": {"wake": 0.9, "n1": 0.1}, "source": "model"},
         {"start": 30.0, "end": 60.0, "label": "wake", "source": "human"},
     ]
@@ -174,9 +174,9 @@ def test_get_predictions_applies_event_edits_to_effective() -> None:
     added = annotations.add_event(session.id, "arousal", 20.0, 25.0, "arousal")
 
     with TestClient(app) as client:
-        response = client.get(f"/api/v1/sessions/{session.id}/predictions/arousal?effective=true")
+        response = client.get(f"/api/v1/sessions/{session.id}/predictions/arousal?corrected=true")
 
-    assert response.json()["effective"] == [
+    assert response.json()["corrected"] == [
         {"start": 20.0, "end": 25.0, "label": "arousal", "source": "human", "id": added.event_id},
         {"start": 40.0, "end": 45.0, "label": "arousal", "probabilities": {"no_arousal": 0.2, "arousal": 0.8}, "source": "model", "id": "model:arousal:40000"},
     ]

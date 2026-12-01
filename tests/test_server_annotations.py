@@ -53,7 +53,7 @@ def test_set_label_creates_separate_annotation_edit() -> None:
 
     with TestClient(app) as client:
         response = client.post(
-            f"/api/v1/sessions/{session.id}/annotations",
+            f"/api/v1/sessions/{session.id}/corrections",
             json={"operation": "set_label", "task": "sleep_stage", "start": 30.0, "label": "n3"},
         )
 
@@ -68,7 +68,7 @@ def test_set_label_accepts_actual_shifted_epochs_and_stores_canonical_start(star
     app, session, annotations = create_annotation_app(task="desaturation", classes=("desaturation", "no desaturation"), resolution=10, starts=(35.0, 55.0))
     original = app.state.prediction_store.get_by_task(session.id, "desaturation").frame.copy()
     with TestClient(app) as client:
-        response = client.post(f"/api/v1/sessions/{session.id}/annotations", json={"operation": "set_label", "task": "desaturation", "start": start, "label": "desaturation"})
+        response = client.post(f"/api/v1/sessions/{session.id}/corrections", json={"operation": "set_label", "task": "desaturation", "start": start, "label": "desaturation"})
     assert response.status_code == 201, response.text
     expected = 35.0 if start < 40 else 55.0
     assert response.json()["start"] == expected
@@ -80,7 +80,7 @@ def test_set_label_accepts_actual_shifted_epochs_and_stores_canonical_start(star
 def test_set_label_rejects_nonexistent_epochs_including_context_and_prediction_gaps(start):
     app, session, annotations = create_annotation_app(task="desaturation", classes=("desaturation", "no desaturation"), resolution=10, starts=(35.0, 55.0))
     with TestClient(app) as client:
-        response = client.post(f"/api/v1/sessions/{session.id}/annotations", json={"operation": "set_label", "task": "desaturation", "start": start, "label": "desaturation"})
+        response = client.post(f"/api/v1/sessions/{session.id}/corrections", json={"operation": "set_label", "task": "desaturation", "start": start, "label": "desaturation"})
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "INVALID_REQUEST"
     assert annotations.snapshot(session.id).labels == []
@@ -89,7 +89,7 @@ def test_set_label_rejects_nonexistent_epochs_including_context_and_prediction_g
 def test_set_label_cannot_create_overrides_for_an_empty_prediction_task():
     app, session, annotations = create_annotation_app(starts=())
     with TestClient(app) as client:
-        response = client.post(f"/api/v1/sessions/{session.id}/annotations", json={"operation": "set_label", "task": "sleep_stage", "start": 0.0, "label": "n3"})
+        response = client.post(f"/api/v1/sessions/{session.id}/corrections", json={"operation": "set_label", "task": "sleep_stage", "start": 0.0, "label": "n3"})
     assert response.status_code == 400
     assert annotations.snapshot(session.id).labels == []
 
@@ -98,11 +98,11 @@ def test_roundoff_does_not_create_separate_annotation_positions_and_revert_still
     app, session, annotations = create_annotation_app(resolution=10, starts=(35.0,))
     with TestClient(app) as client:
         for start, label in [(35.0, "n3"), (35.0000001, "wake")]:
-            response = client.post(f"/api/v1/sessions/{session.id}/annotations", json={"operation": "set_label", "task": "sleep_stage", "start": start, "label": label})
+            response = client.post(f"/api/v1/sessions/{session.id}/corrections", json={"operation": "set_label", "task": "sleep_stage", "start": start, "label": label})
             assert response.status_code == 201
         assert len(annotations.snapshot(session.id).labels) == 1
         assert annotations.snapshot(session.id).labels[0].label == "wake"
-        reverted = client.post(f"/api/v1/sessions/{session.id}/annotations", json={"operation": "revert", "edit_id": response.json()["edit_id"]})
+        reverted = client.post(f"/api/v1/sessions/{session.id}/corrections", json={"operation": "revert", "edit_id": response.json()["edit_id"]})
     assert reverted.status_code == 201
     assert annotations.snapshot(session.id).labels[0].label == "n3"
 
@@ -116,7 +116,7 @@ def test_event_can_be_added_deleted_and_delete_reverted() -> None:
 
     with TestClient(app) as client:
         added = client.post(
-            f"/api/v1/sessions/{session.id}/annotations",
+            f"/api/v1/sessions/{session.id}/corrections",
             json={
                 "operation": "add_event",
                 "task": "arousal",
@@ -126,7 +126,7 @@ def test_event_can_be_added_deleted_and_delete_reverted() -> None:
             },
         ).json()
         deleted = client.post(
-            f"/api/v1/sessions/{session.id}/annotations",
+            f"/api/v1/sessions/{session.id}/corrections",
             json={
                 "operation": "delete_event",
                 "task": "arousal",
@@ -134,7 +134,7 @@ def test_event_can_be_added_deleted_and_delete_reverted() -> None:
             },
         ).json()
         reverted = client.post(
-            f"/api/v1/sessions/{session.id}/annotations",
+            f"/api/v1/sessions/{session.id}/corrections",
             json={"operation": "revert", "edit_id": deleted["edit_id"]},
         )
 
@@ -148,7 +148,7 @@ def test_annotation_rejects_invalid_label() -> None:
 
     with TestClient(app) as client:
         response = client.post(
-            f"/api/v1/sessions/{session.id}/annotations",
+            f"/api/v1/sessions/{session.id}/corrections",
             json={
                 "operation": "set_label",
                 "task": "sleep_stage",
@@ -166,7 +166,7 @@ def test_annotation_rejects_unknown_task() -> None:
 
     with TestClient(app) as client:
         response = client.post(
-            f"/api/v1/sessions/{session.id}/annotations",
+            f"/api/v1/sessions/{session.id}/corrections",
             json={"operation": "set_label", "task": "unknown", "start": 30.0, "label": "n3"},
         )
 
@@ -183,7 +183,7 @@ def test_set_label_rejects_event_task() -> None:
 
     with TestClient(app) as client:
         response = client.post(
-            f"/api/v1/sessions/{session.id}/annotations",
+            f"/api/v1/sessions/{session.id}/corrections",
             json={
                 "operation": "set_label",
                 "task": "arousal",
@@ -208,7 +208,7 @@ def test_add_event_rejects_epoch_task() -> None:
 
     with TestClient(app) as client:
         response = client.post(
-            f"/api/v1/sessions/{session.id}/annotations",
+            f"/api/v1/sessions/{session.id}/corrections",
             json={
                 "operation": "add_event",
                 "task": "sleep_stage",
@@ -232,7 +232,7 @@ def test_add_event_rejects_epoch_task() -> None:
 def test_get_annotations_returns_empty_lists_for_unannotated_session() -> None:
     app, session, _service = create_annotation_app()
     with TestClient(app) as client:
-        response = client.get(f"/api/v1/sessions/{session.id}/annotations")
+        response = client.get(f"/api/v1/sessions/{session.id}/corrections")
 
     assert response.status_code == 200
     assert response.json() == {"edits": [], "labels": [], "events": [], "deleted_events": []}
@@ -250,7 +250,7 @@ def test_get_annotations_resolves_label_history_without_changing_model_predictio
             "prob__n2": [0.8], "prob__n3": [0.05], "prob__rem": [0.05],
         }),
     ))
-    url = f"/api/v1/sessions/{session.id}/annotations"
+    url = f"/api/v1/sessions/{session.id}/corrections"
 
     with TestClient(app) as client:
         original_predictions = client.get(f"/api/v1/sessions/{session.id}/predictions/sleep_stage").json()
@@ -283,7 +283,7 @@ def test_get_annotations_resolves_event_deletions_and_reverts() -> None:
     app, session, _service = create_annotation_app(
         task="arousal", classes=("no_arousal", "arousal"), kind=PredictionKind.EVENT,
     )
-    url = f"/api/v1/sessions/{session.id}/annotations"
+    url = f"/api/v1/sessions/{session.id}/corrections"
     with TestClient(app) as client:
         first = client.post(url, json={
             "operation": "add_event", "task": "arousal", "start": 10.0, "end": 20.0, "label": "arousal",
@@ -316,7 +316,7 @@ def test_get_annotations_only_returns_requested_session_data() -> None:
     foreign_event = service.add_event(other.id, "arousal", 1.0, 2.0, "arousal")
 
     with TestClient(app) as client:
-        response = client.get(f"/api/v1/sessions/{session.id}/annotations")
+        response = client.get(f"/api/v1/sessions/{session.id}/corrections")
 
     assert response.status_code == 200
     body = response.json()
@@ -332,7 +332,7 @@ def test_get_annotations_rejects_session_that_is_not_ready(state) -> None:
     app, session, _service = create_annotation_app()
     session.state = state
     with TestClient(app) as client:
-        response = client.get(f"/api/v1/sessions/{session.id}/annotations")
+        response = client.get(f"/api/v1/sessions/{session.id}/corrections")
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "INVALID_SESSION_STATE"
@@ -341,7 +341,7 @@ def test_get_annotations_rejects_session_that_is_not_ready(state) -> None:
 
 def test_get_annotations_rejects_unknown_session() -> None:
     with TestClient(create_app()) as client:
-        response = client.get("/api/v1/sessions/sess-unknown/annotations")
+        response = client.get("/api/v1/sessions/sess-unknown/corrections")
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "SESSION_NOT_FOUND"
@@ -352,7 +352,7 @@ def test_get_annotations_rejects_deleted_session_and_removes_history() -> None:
     service.set_label(session.id, "sleep_stage", 0.0, "n1")
     with TestClient(app) as client:
         assert client.delete(f"/api/v1/sessions/{session.id}").status_code == 204
-        response = client.get(f"/api/v1/sessions/{session.id}/annotations")
+        response = client.get(f"/api/v1/sessions/{session.id}/corrections")
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "SESSION_NOT_FOUND"
@@ -362,7 +362,7 @@ def test_get_annotations_rejects_deleted_session_and_removes_history() -> None:
 def test_model_event_can_be_deleted_once_and_restored() -> None:
     # Every interval predicts "arousal" (index 0), so the whole recording is one model event.
     app, session, annotations = create_annotation_app(task="arousal", classes=("arousal", "no_arousal"), kind=PredictionKind.EVENT)
-    url = f"/api/v1/sessions/{session.id}/annotations"
+    url = f"/api/v1/sessions/{session.id}/corrections"
     with TestClient(app) as client:
         event_id = client.get(f"/api/v1/sessions/{session.id}/predictions/arousal").json()["events"][0]["id"]
         unknown = client.post(url, json={"operation": "delete_event", "task": "arousal", "event_id": "model:arousal:5000"})
@@ -380,7 +380,7 @@ def test_model_event_can_be_deleted_once_and_restored() -> None:
 
 def test_a_revert_can_be_reverted_once_through_the_api() -> None:
     app, session, annotations = create_annotation_app()
-    url = f"/api/v1/sessions/{session.id}/annotations"
+    url = f"/api/v1/sessions/{session.id}/corrections"
     with TestClient(app) as client:
         label = client.post(url, json={"operation": "set_label", "task": "sleep_stage", "start": 30.0, "label": "n3"}).json()
         undo = client.post(url, json={"operation": "revert", "edit_id": label["edit_id"]}).json()

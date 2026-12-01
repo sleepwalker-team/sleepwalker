@@ -24,7 +24,7 @@ def from_state(name: str) -> Depends:
     return Depends(dependency)
 
 
-Annotations = Annotated[AnnotationService, from_state("annotation_service")]
+Corrections = Annotated[AnnotationService, from_state("annotation_service")]
 Catalog = Annotated[ModelCatalog, from_state("model_catalog")]
 Cleanup = Annotated[SessionCleanupService, from_state("session_cleanup_service")]
 Executor = Annotated[JobExecutor, from_state("job_executor")]

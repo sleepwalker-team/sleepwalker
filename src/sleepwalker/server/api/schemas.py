@@ -62,7 +62,7 @@ class SignalDataResponse(BaseModel):
     points: list[tuple[float, float]]
 
 
-class AnnotationRequest(BaseModel):
+class CorrectionRequest(BaseModel):
     operation: AnnotationOperation
     task: str | None = None
     start: float | None = None
@@ -72,7 +72,7 @@ class AnnotationRequest(BaseModel):
     edit_id: str | None = None
 
 
-class AnnotationEditResponse(BaseModel):
+class CorrectionResponse(BaseModel):
     edit_id: str
     operation: AnnotationOperation
     created_at: datetime
@@ -84,11 +84,11 @@ class AnnotationEditResponse(BaseModel):
     reverted_edit_id: str | None = None
 
 
-class AnnotationListResponse(BaseModel):
-    edits: list[AnnotationEditResponse]
-    labels: list[AnnotationEditResponse]
-    events: list[AnnotationEditResponse]
-    deleted_events: list[AnnotationEditResponse]
+class CorrectionListResponse(BaseModel):
+    edits: list[CorrectionResponse]
+    labels: list[CorrectionResponse]
+    events: list[CorrectionResponse]
+    deleted_events: list[CorrectionResponse]
 
 
 class InferenceRequest(BaseModel):
@@ -122,7 +122,7 @@ class ExportMode(str, Enum):
 class ExportInclude(BaseModel):
     predictions: bool = True
     probabilities: bool = True
-    annotations: bool = True
+    corrections: bool = True
     metadata: bool = True
 
 

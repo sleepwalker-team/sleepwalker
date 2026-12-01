@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from .api import annotations, exports, health, imports, jobs, models, predictions, sessions, signals
+from .api import corrections, exports, health, imports, jobs, models, predictions, sessions, signals
 from .api.errors import register_exception_handlers
 from .core.jobs import JobExecutor, JobService
 from .core.lifecycle import SessionCleanupService
@@ -95,7 +95,7 @@ def create_app(*, model_catalog: ModelCatalog | None = None, inference_runner: I
     state.workspace_import_service = WorkspaceImportService(state.session_service, state.temporary_storage, state.prediction_store, state.annotation_service)
 
     register_exception_handlers(app)
-    for module in (health, models, sessions, predictions, signals, annotations, jobs, exports, imports):
+    for module in (health, models, sessions, predictions, signals, corrections, jobs, exports, imports):
         app.include_router(module.router)
 
     return app

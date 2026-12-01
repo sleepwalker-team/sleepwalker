@@ -58,7 +58,7 @@ def main():
         page.locator('#correction-label').select_option('n3')
         page.locator('#apply-correction').click()
         expect(page.locator('#correction-dialog')).to_be_hidden()
-        annotations=page.request.get(path+'/annotations').json()
+        annotations=page.request.get(path+'/corrections').json()
         assert annotations['labels'] and all(label['label']=='n3' and label['task']=='sleep' for label in annotations['labels'])
         expect(page.locator('#history')).to_contain_text('Undo')
         page.reload()

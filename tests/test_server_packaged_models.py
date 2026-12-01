@@ -73,7 +73,7 @@ def test_real_package_from_edf_upload_to_api_predictions(real_model_configuratio
         assert tasks[0]["resolution"] == resolution
         corrected_label = result["classes"][0]
         operation = {"operation": "add_event", "end": first_start + resolution} if event_task else {"operation": "set_label"}
-        corrected = client.post(f"/api/v1/sessions/{session_id}/annotations", json={**operation, "task": task, "start": first_start, "label": corrected_label})
+        corrected = client.post(f"/api/v1/sessions/{session_id}/corrections", json={**operation, "task": task, "start": first_start, "label": corrected_label})
         assert corrected.status_code == 201, corrected.text
         assert corrected.json()["start"] == first_start
         assert client.get(f"/api/v1/sessions/{session_id}/predictions/{task}").json() == result
@@ -88,7 +88,7 @@ def test_real_package_from_edf_upload_to_api_predictions(real_model_configuratio
             imported_id = imported.json()["session_id"]
             imported_job = client.get(f"/api/v1/jobs/{imported.json()['id']}").json()
             assert imported_job["state"] == "succeeded", imported_job
-            restored = client.get(f"/api/v1/sessions/{imported_id}/annotations").json()["events"]
+            restored = client.get(f"/api/v1/sessions/{imported_id}/corrections").json()["events"]
             assert len(restored) == 1
             assert restored[0]["start"] == first_start
             assert restored[0]["label"] == corrected_label

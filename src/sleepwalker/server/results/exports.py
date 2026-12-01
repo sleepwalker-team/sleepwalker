@@ -12,7 +12,7 @@ from uuid import uuid4
 from ..core.jobs import CancellationCheck, Job, JobExecutionError, JobPhase, JobState, ProgressCallback
 from ..core.sessions import Session, utc_now
 from ..core.storage import TemporaryStorage
-from .annotations import AnnotationEdit, AnnotationService, effective_annotations
+from .annotations import AnnotationEdit, AnnotationService, apply_corrections
 from .predictions import PredictionKind, PredictionResult, PredictionStore, intervals, model_events, records
 
 
@@ -41,7 +41,7 @@ class Export:
 class ResultExportOptions:
     predictions: bool = True
     probabilities: bool = True
-    annotations: bool = True
+    corrections: bool = True
     metadata: bool = True
 
 
@@ -116,12 +116,12 @@ class ExportService:
             payload["tasks"] = []
             for result in self.prediction_store.list_for_session(session.id):
                 task = prediction_task(result, session, options.probabilities)
-                if options.annotations:
-                    effective = effective_annotations(result, intervals(result, session.edf["start"]), model_events(result, session.edf["start"]), snapshot)
-                    task["effective"] = records(effective, result.classes, options.probabilities)
+                if options.corrections:
+                    corrected = apply_corrections(result, intervals(result, session.edf["start"]), model_events(result, session.edf["start"]), snapshot)
+                    task["corrected"] = records(corrected, result.classes, options.probabilities)
                 payload["tasks"].append(task)
-        if options.annotations:
-            payload["annotations"] = [annotation_edit(edit) for edit in self.annotation_service.list_edits(session.id)]
+        if options.corrections:
+            payload["corrections"] = [annotation_edit(edit) for edit in self.annotation_service.list_edits(session.id)]
 
         return payload
 
@@ -131,11 +131,11 @@ class ExportService:
         tasks = payload["tasks"]
         models = [model_metadata(task, session) for task in tasks]
         prediction_files = {task["task"]: f"predictions/{index:04d}.json" for index, task in enumerate(tasks)}
-        documents = {"manifest.json": {"format": "sleepwalker", "format_version": 2, "created_at": payload["exported_at"], "created_with": created_with(), "source_files": list(sources), "prediction_files": prediction_files, "models": models}, "annotations/edits.json": payload["annotations"]}
+        documents = {"manifest.json": {"format": "sleepwalker", "format_version": 2, "created_at": payload["exported_at"], "created_with": created_with(), "source_files": list(sources), "prediction_files": prediction_files, "models": models}, "annotations/edits.json": payload["corrections"]}  # the archive keeps its v2 file name
         for task in tasks:
-            # Events and the effective annotation are derived again on import.
+            # Events and the corrected predictions are derived again on import.
             task.pop("events", None)
-            task.pop("effective", None)
+            task.pop("corrected", None)
             documents[prediction_files[task["task"]]] = task
 
         return documents, sources

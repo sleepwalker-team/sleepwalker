@@ -39,7 +39,7 @@ def test_result_export_lifecycle_and_download(tmp_path) -> None:
                 "include": {
                     "predictions": True,
                     "probabilities": True,
-                    "annotations": True,
+                    "corrections": True,
                     "metadata": True,
                 },
             },
@@ -60,7 +60,7 @@ def test_result_export_lifecycle_and_download(tmp_path) -> None:
     assert download_response.json()["format"] == "sleepwalker-results"
     assert download_response.json()["session"]["id"] == session.id
     assert download_response.json()["tasks"] == []
-    assert download_response.json()["annotations"] == []
+    assert download_response.json()["corrections"] == []
 
 
 def test_export_rejects_unknown_session() -> None:

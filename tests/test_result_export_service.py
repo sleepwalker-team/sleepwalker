@@ -82,10 +82,10 @@ def test_builds_portable_result_payload_with_predictions_and_annotations() -> No
                     "probabilities": {"wake": 0.8, "n1": 0.2},
                 }
             ],
-            "effective": [{"start": 0.0, "end": 30.0, "label": "n1", "source": "human"}],
+            "corrected": [{"start": 0.0, "end": 30.0, "label": "n1", "source": "human"}],
         }
     ]
-    assert payload["annotations"] == [
+    assert payload["corrections"] == [
         {
             "id": edit.id,
             "session_id": "sess-test",
@@ -125,7 +125,7 @@ def test_can_omit_probabilities_and_exports_hard_labels() -> None:
     )
 
     assert payload["tasks"][0]["predictions"] == [{"start": 0.0, "end": 30.0, "label": "arousal"}]
-    assert payload["tasks"][0]["effective"] == [{"start": 0.0, "end": 30.0, "label": "arousal", "source": "model"}]
+    assert payload["tasks"][0]["corrected"] == [{"start": 0.0, "end": 30.0, "label": "arousal", "source": "model"}]
 
 
 def test_can_exclude_optional_result_sections() -> None:
@@ -133,7 +133,7 @@ def test_can_exclude_optional_result_sections() -> None:
 
     payload = service.build_payload(
         _session(),
-        ResultExportOptions(predictions=False, annotations=False, metadata=False),
+        ResultExportOptions(predictions=False, corrections=False, metadata=False),
     )
 
     assert set(payload) == {"format", "version", "exported_at"}

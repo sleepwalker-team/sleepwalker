@@ -35,7 +35,7 @@ def main():
         frame.wait_for_function("document.querySelector('.js-plotly-plot')?.layout.dragmode==='select'")
         session=json.loads(page.evaluate("sessionStorage.getItem('sleepwalker.session')"))["id"]
         path=f"{args.url}/api/v1/sessions/{session}"
-        snapshot=lambda:context.request.get(path+"/annotations").json()
+        snapshot=lambda:context.request.get(path+"/corrections").json()
         original=context.request.get(path+"/predictions/sleep?start=0&end=120").json()
 
         def point(time,row=0):
@@ -101,12 +101,12 @@ def main():
         page.mouse.move(x,y);page.mouse.down();page.mouse.move(end_x,y,steps=8);page.mouse.up()
         menu(45,1);page.locator("#context-edit").click()
         expect(page.locator("#correction-task")).to_have_value("arousal")
-        page.locator("#correction-start").fill("40");page.locator("#correction-end").fill("50")
+        page.locator("#correction-start").fill("00:00:40");page.locator("#correction-end").fill("00:00:50")
         save()
         first=snapshot()["events"][0]
         assert (first["start"],first["end"])==(40,50)
         menu(45,1,click=True);page.locator("#context-edit").click()
-        page.locator("#correction-start").fill("42");page.locator("#correction-end").fill("54")
+        page.locator("#correction-start").fill("00:00:42");page.locator("#correction-end").fill("00:00:54")
         save()
         events=snapshot()["events"]
         assert len(events)==1 and (events[0]["start"],events[0]["end"])==(42,54)
@@ -114,16 +114,16 @@ def main():
 
         # A failed replacement retains the original and keeps the dialog open.
         menu(45,1);page.locator("#context-edit").click()
-        page.locator("#correction-end").fill("56")
+        page.locator("#correction-end").fill("00:00:56")
         def reject_replacement_delete(route):
             body=route.request.post_data_json or {}
             if body.get("operation")=="delete_event":
                 route.fulfill(status=503,json={"error":{"message":"Test: Löschen fehlgeschlagen."}})
             else:route.continue_()
-        page.route("**/annotations",reject_replacement_delete)
+        page.route("**/corrections",reject_replacement_delete)
         page.locator("#apply-correction").click()
         expect(page.locator("#correction-error")).to_contain_text("Test: Löschen fehlgeschlagen.")
-        page.unroute("**/annotations",reject_replacement_delete)
+        page.unroute("**/corrections",reject_replacement_delete)
         events=snapshot()["events"]
         assert len(events)==1 and events[0]["end"]==54
         page.locator("#correction-cancel").click()

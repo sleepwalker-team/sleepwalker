@@ -105,8 +105,8 @@ def main():
         page.mouse.move(x,y);page.mouse.down();page.mouse.move(end_x,y,steps=8);page.mouse.up()
         page.mouse.click((x+end_x)/2,y,button="right")
         page.locator("#context-edit").click()
-        page.locator("#correction-start").fill("45")
-        page.locator("#correction-end").fill("49")
+        page.locator("#correction-start").fill("00:00:45")
+        page.locator("#correction-end").fill("00:00:49")
         page.locator("#correction-label").select_option("arousal")
         page.locator("#apply-correction").click()
         expect(page.locator("#history")).to_contain_text("Ereignis: Arousal")
@@ -116,7 +116,7 @@ def main():
         page.mouse.click(x+1,y,button="right")
         page.locator("#context-delete").click()
         expect(page.locator("#notice-text")).to_have_text("Änderung gelöscht.")
-        assert not context.request.get(f"{args.url}/api/v1/sessions/{session_id}/annotations").json()["events"]
+        assert not context.request.get(f"{args.url}/api/v1/sessions/{session_id}/corrections").json()["events"]
 
         page.locator("#task-rows [data-task=desaturation]").click()
         expect(page.locator("#prediction-confidence")).not_to_have_text("")

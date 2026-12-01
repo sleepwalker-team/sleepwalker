@@ -117,8 +117,9 @@ Der Docker-Build wurde in dieser Arbeitsumgebung mangels Docker nicht ausgeführ
 - Einen Klassenabschnitt anklicken, um ihn auszuwählen und einzurahmen. Ziehen
   markiert ein Intervall auch direkt in einer Vorhersagespur. Ein Rechtsklick
   auf die Auswahl öffnet das Menü zum Korrigieren oder Bearbeiten. Alternativ
-  öffnet **Auswahl bearbeiten …** den Dialog; die fokussierte Timeline unterstützt
-  außerdem **Umschalt+F10**. Ein Klick auf den Tasknamen klappt dessen einzelne
+  öffnet **Auswahl bearbeiten …** den Dialog; Start und Ende stehen dort wie überall
+  als Zeit seit Aufnahmebeginn (`HH:MM:SS`, Sekundenbruchteile mit Punkt). Die fokussierte
+  Timeline unterstützt außerdem **Umschalt+F10**. Ein Klick auf den Tasknamen klappt dessen einzelne
   Klassenspuren auf. Pfeiltasten oben/unten auf der fokussierten Timeline wählen
   die Aufgabe. Aufgaben können auch im Detailpanel ausgewählt werden.
 - Vorhersagen richten sich nach `kind` und `resolution` der API. Die derzeitigen

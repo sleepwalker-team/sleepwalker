@@ -1,3 +1,5 @@
+"""Human corrections of the model output, stored as an append-only list of edits (see results/annotations.py)."""
+
 import math
 
 from fastapi import APIRouter, status
@@ -5,35 +7,37 @@ from fastapi import APIRouter, status
 from ..core.sessions import SessionState
 from ..results.annotations import (AnnotationEdit, AnnotationEditNotFoundError, AnnotationEventNotFoundError, AnnotationOperation, InvalidAnnotationError)
 from ..results.predictions import model_events
-from .deps import Annotations, Predictions, SessionDep, require_ready
+from .deps import Corrections, Predictions, SessionDep, require_ready
 from .errors import bad_request, conflict, not_found
-from .schemas import AnnotationEditResponse, AnnotationListResponse, AnnotationRequest
+from .schemas import CorrectionListResponse, CorrectionRequest, CorrectionResponse
 
-router = APIRouter(prefix="/api/v1/sessions", tags=["annotations"])
-
-
-def to_annotation_response(edit: AnnotationEdit) -> AnnotationEditResponse:
-    return AnnotationEditResponse(edit_id=edit.id, operation=edit.operation, created_at=edit.created_at, task=edit.task, start=edit.start, end=edit.end, label=edit.label, event_id=edit.event_id, reverted_edit_id=edit.reverted_edit_id)
+router = APIRouter(prefix="/api/v1/sessions", tags=["corrections"])
 
 
-@router.get("/{session_id}/annotations", response_model=AnnotationListResponse)
-def get_annotations(session: SessionDep, annotations: Annotations) -> AnnotationListResponse:
-    require_ready(session, "annotation access")
-    snapshot = annotations.snapshot(session.id)
-    return AnnotationListResponse(edits=[to_annotation_response(edit) for edit in snapshot.edits], labels=[to_annotation_response(edit) for edit in snapshot.labels], events=[to_annotation_response(edit) for edit in snapshot.events], deleted_events=[to_annotation_response(edit) for edit in snapshot.deleted_events])
+def to_correction_response(edit: AnnotationEdit) -> CorrectionResponse:
+    return CorrectionResponse(edit_id=edit.id, operation=edit.operation, created_at=edit.created_at, task=edit.task, start=edit.start, end=edit.end, label=edit.label, event_id=edit.event_id, reverted_edit_id=edit.reverted_edit_id)
 
 
-@router.post("/{session_id}/annotations", response_model=AnnotationEditResponse, status_code=status.HTTP_201_CREATED)
-def create_annotation(session: SessionDep, payload: AnnotationRequest, predictions: Predictions, annotations: Annotations) -> AnnotationEditResponse:
+@router.get("/{session_id}/corrections", response_model=CorrectionListResponse)
+def get_corrections(session: SessionDep, corrections: Corrections) -> CorrectionListResponse:
+    """The full edit history plus what is currently in effect: the latest `set_label` per epoch, active human events, and deleted events."""
+    require_ready(session, "correction access")
+    snapshot = corrections.snapshot(session.id)
+    return CorrectionListResponse(edits=[to_correction_response(edit) for edit in snapshot.edits], labels=[to_correction_response(edit) for edit in snapshot.labels], events=[to_correction_response(edit) for edit in snapshot.events], deleted_events=[to_correction_response(edit) for edit in snapshot.deleted_events])
+
+
+@router.post("/{session_id}/corrections", response_model=CorrectionResponse, status_code=status.HTTP_201_CREATED)
+def create_correction(session: SessionDep, payload: CorrectionRequest, predictions: Predictions, corrections: Corrections) -> CorrectionResponse:
+    """Append one edit: `set_label` (epoch tasks: relabel the epoch starting at `start`), `add_event` / `delete_event` (event tasks), or `revert` (undo an earlier edit; reverting a revert redoes it)."""
     if session.state != SessionState.READY or session.edf is None:
-        raise conflict("INVALID_SESSION_STATE", "Session is not ready for annotations.", {"state": session.state.value})
+        raise conflict("INVALID_SESSION_STATE", "Session is not ready for corrections.", {"state": session.state.value})
 
     if payload.operation == AnnotationOperation.REVERT:
         edit_id = required(payload.edit_id, "edit_id")
         try:
-            return to_annotation_response(annotations.revert(session.id, edit_id))
+            return to_correction_response(corrections.revert(session.id, edit_id))
         except AnnotationEditNotFoundError as exc:
-            raise not_found("EDIT_NOT_FOUND", "Annotation edit not found.", {"edit_id": edit_id}) from exc
+            raise not_found("EDIT_NOT_FOUND", "Correction not found.", {"edit_id": edit_id}) from exc
 
     task_id = required(payload.task, "task")
     task = predictions.get_by_task(session.id, task_id)
@@ -51,12 +55,12 @@ def create_annotation(session: SessionDep, payload: AnnotationRequest, predictio
             values["end"] = required_number(payload.end, "end")
     model_event_ids = set(model_events(task, session.edf["start"])["id"])
     try:
-        edit = annotations.record(session.id, operation, task, duration=session.edf["duration_s"], recording_start=session.edf["start"], model_event_ids=model_event_ids, **values)
+        edit = corrections.record(session.id, operation, task, duration=session.edf["duration_s"], recording_start=session.edf["start"], model_event_ids=model_event_ids, **values)
     except InvalidAnnotationError as exc:
         raise bad_request(str(exc), exc.details) from exc
     except AnnotationEventNotFoundError as exc:
-        raise not_found("EVENT_NOT_FOUND", "Annotation event not found.", {"event_id": values["event_id"]}) from exc
-    return to_annotation_response(edit)
+        raise not_found("EVENT_NOT_FOUND", "Event not found.", {"event_id": values["event_id"]}) from exc
+    return to_correction_response(edit)
 
 
 def required(value: str | None, field: str) -> str:

@@ -43,12 +43,12 @@ All paths start with `/api/v1`, except `/health`.
 | `GET /sessions/{id}` | Session state, recording metadata, tasks | 200 |
 | `DELETE /sessions/{id}` | Cancel its jobs and delete all its data | 204 |
 | `POST /sessions/{id}/inference` | Start models: `{"models": ["id"], "channel_map": {...}}` | 202 job |
-| `GET /sessions/{id}/predictions/{task}?start=&end=&max_points=` | Predictions in a time range | 200 |
-| `GET /sessions/{id}/context?time=` | Every task's prediction at one time | 200 |
+| `GET /sessions/{id}/predictions/{task}?start=&end=&max_points=&corrected=` | One task's predictions in a time window | 200 |
+| `GET /sessions/{id}/predictions?time=` | Every task's prediction at one time | 200 |
 | `GET /sessions/{id}/signals` | Signals of the recording and their metadata | 200 |
 | `GET /sessions/{id}/signals/{signal}?start=&end=&max_points=` | Reduced signal data | 200 |
-| `GET /sessions/{id}/annotations` | Edit history and current corrections | 200 |
-| `POST /sessions/{id}/annotations` | `set_label`, `add_event`, `delete_event`, `revert` | 201 |
+| `GET /sessions/{id}/corrections` | Edit history and corrections in effect | 200 |
+| `POST /sessions/{id}/corrections` | `set_label`, `add_event`, `delete_event`, `revert` | 201 |
 | `POST /sessions/{id}/exports` | Start an export | 202 export (with `job_id`) |
 | `GET /exports/{id}` | Export state | 200 |
 | `GET /exports/{id}/download` | Download a finished export | 200 file |
@@ -57,7 +57,8 @@ All paths start with `/api/v1`, except `/health`.
 | `GET /jobs/{id}/events` | Live job updates (SSE) | 200 stream |
 | `POST /jobs/{id}/cancel` | Request cancellation | 202 |
 
-Times are seconds since the start of the recording. Errors always look like this:
+Times are seconds since the start of the recording; see [Time and intervals](#time-and-intervals).
+`/docs` describes every parameter and shows example responses. Errors always look like this:
 
 ```json
 {"error": {"code": "SESSION_NOT_FOUND", "message": "Session not found.", "details": null}}
@@ -82,7 +83,7 @@ server/
 | Module | Contains |
 | --- | --- |
 | `app.py` | `create_app` wiring, startup and periodic cleanup |
-| `api/*.py` | One router per topic |
+| `api/*.py` | One router per topic; `api/corrections.py` serves the correction edits |
 | `api/deps.py` | Dependencies for routes, e.g. `SessionDep` (404 if unknown) |
 | `api/errors.py` | `APIError`, its helpers and the error format |
 | `api/schemas.py` | All request and response models |
@@ -96,14 +97,45 @@ server/
 | `recording/relabel.py` | EDF copy with renamed signals for a channel mapping |
 | `inference/catalog.py` | `ModelCatalog`: which models exist right now |
 | `inference/runner.py` | Starts the worker, checks and stores its results |
-| `inference/worker.py` | Runs **in the inference venv**, loads the model |
+| `inference/worker.py` | Runs in its own process: loads the package, checks channels, predicts |
 | `results/predictions.py` | `PredictionStore`; intervals, events and reduction as DataFrames, JSON records |
-| `results/annotations.py` | Corrections as an append-only edit list |
+| `results/annotations.py` | Corrections as an append-only edit list (`AnnotationService`, internal name) |
 | `results/exports.py` | JSON result export and workspace contents |
 | `results/workspace.py` | Workspace format, safety checks, import |
 
 To add an endpoint, add a route to the matching `api/` module and its models to
 `api/schemas.py`; the logic belongs in the topic's module.
+
+## What comes from sleepwalker, what is the API's own
+
+The API is meant to be a thin layer between sleepwalker and a GUI. It uses sleepwalker
+wherever sleepwalker already does the job:
+
+| Need | Sleepwalker provides |
+| --- | --- |
+| EDF metadata (signals, units, rates, start, duration) | `core.signal.read_edf_meta`, via `recording/study.py` |
+| Signal samples for plots and REST | `core.signal.read_edf_native` |
+| Describing a model package without loading it | the manifest written by `PackagedModel.save`; `FORMAT_VERSION` |
+| Running a model on one EDF | `load_packaged_model` and `PackagedModel.predict_patient`, in the worker |
+| Which EDF signal feeds which input | `dataset.select_channels`, in the worker |
+| Prediction table (time, `prob__<class>`) | `deployment.predictions` output, stored as it is apart from the time conversion |
+
+The API adds what sleepwalker has no counterpart for: sessions and their expiry,
+background jobs, signal and prediction reduction for display, events merged from
+intervals, the background-class guess, human corrections, the channel mapping chosen
+by a user, and JSON/workspace export and import.
+
+Deliberate choices worth knowing for a handover:
+
+- Packages are loaded only in the worker, never in the API process: a package that
+  fails or hangs while loading cannot take down the API, and a folder of many models
+  costs nothing until one is used. The catalog therefore reads manifests only.
+- The catalog trusts the manifest: sleepwalker validated the classification contract
+  when it saved the package. Channel aliases come from `config.data.channels`, the
+  training config stored with the package, not from a dedicated manifest field.
+- A channel mapping is applied by relabeling a copy of the EDF (`recording/relabel.py`),
+  because sleepwalker itself resolves names through per-cohort alias lists and has no
+  per-recording mapping.
 
 ## Models
 
@@ -167,20 +199,33 @@ and other signals that would also match are renamed `unused N`. The mapping is
 stored with the model's provenance and exported with the workspace. Different
 derivations are a clinical decision; the API only applies what the client chose.
 
-`GET .../predictions/{task}` returns at most `max_points` records (2–100,000, default
-2000). Beyond that, consecutive records are merged into equal groups that keep each
-class's highest probability, so short peaks stay visible, and `downsampled` is true.
-`events` and `effective` are never reduced.
+## Time and intervals
 
-Every record is an interval with `start`, `end`, `label` and `probabilities`; model
-events additionally have an `id`, and their `probabilities` are the mean over the
-merged intervals. `/context` returns the same record per task.
+- **Time** is a float in seconds since the recording start (`recording_start` in
+  `GET /sessions/{id}`). In `/docs` it appears as type `number`.
+- **Every prediction is an interval** `[start, end)`: `start` inclusive, `end`
+  exclusive, length = the task's `resolution`. A record looks like
+  `{"start": 30.0, "end": 60.0, "label": "n1", "probabilities": {"wake": 0.2, "n1": 0.8}}`;
+  `label` is the most likely class.
+- **A window** `start`/`end` in `GET .../predictions/{task}` returns every interval that
+  overlaps it, including intervals cut by its edges. `GET .../predictions?time=t`
+  returns, per task, the interval with `start <= t < end`, or `null`.
+- **`max_points`** (2–100,000, default 2000) caps `predictions`. Beyond it, consecutive
+  intervals are merged into equal groups that keep each class's highest probability,
+  so short peaks stay visible; `downsampled` is then true. Merging never spans a gap
+  without predictions. `events` and `corrected` are never reduced.
+- **Kinds:** `epoch` tasks (sleep stages) label every interval. `event` tasks have one
+  background class ("nothing happens"); consecutive intervals of the same other class
+  form an **event** with an `id` and the mean `probabilities`. A manifest cannot
+  declare the kind yet, so `background_class` guesses it from the class names
+  (`no_arousal`, `no desaturation`, `regular breathing` …). With today's packages,
+  `sleep` is `epoch` and `arousal`, `breathing` and `desaturation` are `event`.
+- **`corrected=true`** adds `corrected`: the model output with all active corrections
+  applied (see [Corrections](#corrections)).
 
-Prediction kinds are `epoch` and `event`. A manifest cannot declare the
-kind yet, so `background_class` guesses it from the class names: a model with exactly
-one background class (such as `no_arousal`, `no desaturation` or `regular breathing`)
-is `event`, every other model is `epoch`. With today's packages, `sleep` is `epoch` and
-`arousal`, `breathing` and `desaturation` are `event`.
+Internally (`results/predictions.py`) all of this stays a DataFrame with `start`,
+`end`, `label` and `prob__<class>` columns, the column layout of sleepwalker's
+prediction tables, and becomes JSON records only for the response.
 
 ## Jobs
 
@@ -198,8 +243,8 @@ reconnecting client starts at the current state.
 ## Corrections
 
 Corrections never change model output; they are appended as edits.
-`GET .../annotations` returns `edits` (full history), `labels` (the latest active
-`set_label` per task and start) and `events` (active human events).
+`GET .../corrections` returns `edits` (full history), `labels` (the latest active
+`set_label` per task and start), `events` (active human events) and `deleted_events`.
 
 - `set_label` applies to `epoch` tasks. `start` must be the start of an existing
   prediction interval, within 1 µs. It is not a multiple of the resolution: a
@@ -207,11 +252,14 @@ Corrections never change model output; they are appended as edits.
 - `add_event` and `delete_event` apply to `event` tasks.
 - `revert` undoes any edit except another `revert`.
 
-`GET .../predictions/{task}?effective=true` and the JSON export (with `annotations`) also return
-`effective`: the model output with all active edits applied. For `epoch` tasks one
-entry per epoch, for `event` tasks the remaining model events plus human events.
-Each entry is an interval record with `source` (`model` or `human`); human entries
-have no `probabilities`.
+`GET .../predictions/{task}?corrected=true` and the JSON export (with `corrections`)
+also return `corrected`: the model output with all active edits applied. For `epoch`
+tasks one entry per epoch, for `event` tasks the remaining model events plus human
+events. Each entry is an interval record with `source` (`model` or `human`); human
+entries have no `probabilities`.
+
+Internally, corrections are still called annotations (`results/annotations.py`,
+`AnnotationService`, and `annotations/edits.json` in the workspace archive).
 
 ## Signals
 
@@ -230,26 +278,24 @@ There are two independent ways to read signals:
 `POST .../exports` accepts two modes:
 
 - `{"mode": "results", "include": {...}}` writes a JSON result document.
-  `include` selects `predictions`, `probabilities`, `annotations` and `metadata`.
+  `include` selects `predictions`, `probabilities`, `corrections` and `metadata`.
   `metadata` also adds `models`: the models behind the predictions, with `version`
   (SHA-256 of the weights) and any channel map. `GET /sessions/{id}` returns the same list.
 - `{"mode": "workspace"}` writes `<id>.sleepwalker.zip`,
   which `POST /sessions/import` can restore:
 
 ```text
-manifest.json           format version, task and model lists, SHA-256 of all files
-study/metadata.json     recording metadata and signals
+manifest.json           format version, models (incl. version and channel map), file lists, SHA-256 of all files
 study/source/<file>     the original study files
 predictions/0000.json   one document per task
-annotations/edits.json  all edits in order
-provenance/models.json  model metadata including version
+annotations/edits.json  all correction edits in order
 ```
 
 Archives contain only data and are never executed. Checksums detect corruption but
 do not prove authenticity. The upload is checked for unsafe paths, size limits
 (10 GiB total, 256 MiB per JSON document, 10,000 files) and the format version. The
-import job then verifies checksums, checks the study against the archive's metadata
-and assigns new IDs to edits and events. A failed import leaves a `failed` session.
+import job then verifies checksums, reads the study from the restored EDF, replays
+the edits through the same rules as the API and assigns new IDs to edits and events. A failed import leaves a `failed` session.
 
 ## Sessions and storage
 
@@ -262,7 +308,8 @@ and on startup leftover session folders from an earlier run are removed.
 
 ```bash
 pytest tests/test_server_*.py tests/test_job_*.py tests/test_catalog.py tests/test_export_service.py \
-  tests/test_workspace_import.py ui/tests/test_integration.py  # main server tests
+  tests/test_workspace_import.py tests/test_prediction_*.py tests/test_signal_reader.py \
+  tests/test_plotly_*.py ui/tests/test_integration.py  # main server tests
 
 # Also runs the real models on synthetic EDFs:
 pytest tests/test_server_packaged_models.py --inference-models src/sleepwalker/server/models

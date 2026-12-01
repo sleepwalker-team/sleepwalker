@@ -98,7 +98,7 @@ def _prepare_import(tmp_path, bundle):
 
 def without_human_ids(tasks):
     """Human event IDs are reassigned on import."""
-    return [{**task, "effective": [{k: v for k, v in e.items() if k != "id" or e["source"] == "model"} for e in task["effective"]]} for task in tasks]
+    return [{**task, "corrected": [{k: v for k, v in e.items() if k != "id" or e["source"] == "model"} for e in task["corrected"]]} for task in tasks]
 
 
 def _run_import(app, session, job, path):
@@ -128,8 +128,8 @@ def test_workspace_round_trip_restores_results_and_remaps_annotation_references(
     assert not path.exists()
     restored = app.state.export_service.build_payload(session)
     assert without_human_ids(restored["tasks"]) == without_human_ids(payload["tasks"])
-    original_ids = {edit["id"] for edit in payload["annotations"]}
-    new_edits = restored["annotations"]
+    original_ids = {edit["id"] for edit in payload["corrections"]}
+    new_edits = restored["corrections"]
     assert original_ids.isdisjoint(edit["id"] for edit in new_edits)
     assert {edit["session_id"] for edit in new_edits} == {session.id}
     assert new_edits[-1]["reverted_edit_id"] == new_edits[-2]["id"]
@@ -137,7 +137,7 @@ def test_workspace_round_trip_restores_results_and_remaps_annotation_references(
         assert app.state.annotation_service.snapshot(session.id).labels == []
     else:
         assert new_edits[0]["event_id"] == new_edits[1]["event_id"]
-        assert new_edits[0]["event_id"] != payload["annotations"][0]["event_id"]
+        assert new_edits[0]["event_id"] != payload["corrections"][0]["event_id"]
         assert len(app.state.annotation_service.snapshot(session.id).events) == 1
     assert app.state.model_catalog.list() == []
 
@@ -183,7 +183,7 @@ def test_workspace_round_trip_preserves_shifted_epoch_edits(tmp_path, start, res
     assert job.state == JobState.SUCCEEDED, job.error
     restored = app.state.export_service.build_payload(session)
     assert without_human_ids(restored["tasks"]) == without_human_ids(payload["tasks"])
-    assert [edit["start"] for edit in restored["annotations"] if edit["operation"] == "set_label"] == [start]
+    assert [edit["start"] for edit in restored["corrections"] if edit["operation"] == "set_label"] == [start]
     assert app.state.annotation_service.snapshot(session.id).labels == []
 
 
@@ -402,7 +402,7 @@ def test_import_http_lifecycle_and_repeated_imports(tmp_path):
             assert prediction.json()["predictions"] == expected["tasks"][0]["predictions"]
             signal = client.get(f"/api/v1/sessions/{session_id}/signals/EEG?start=0&end=1&max_points=10")
             assert signal.status_code == 200
-            annotations = client.get(f"/api/v1/sessions/{session_id}/annotations")
+            annotations = client.get(f"/api/v1/sessions/{session_id}/corrections")
             assert annotations.status_code == 200
             assert len(annotations.json()["edits"]) == 3
             assert len(annotations.json()["events"]) == 1

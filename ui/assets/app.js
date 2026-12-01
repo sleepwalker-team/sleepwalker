@@ -1,6 +1,6 @@
 import {t, language, locale, setLanguage, applyTranslations, translationFor, renderTranslation} from "./i18n.js?v=20261118-polish";
 import {taskLabelColor} from "./colors.js?v=20261118-polish";
-import {Timeline, currentPrediction, drawOverview, formatTime, thresholdEvents} from "./timeline.js?v=20261118-polish";
+import {Timeline, currentPrediction, drawOverview, formatTime, parseTime, thresholdEvents} from "./timeline.js?v=20261118-polish";
 import {isMatched} from "./channels.js?v=20261118-polish";
 import {openChannelDialog} from "./channel_dialog.js?v=20261118-polish";
 import {activeModelEvents, correctionRange, saveCorrection, selectionAt, selectedCorrections} from "./corrections.js?v=20261118-polish";
@@ -339,7 +339,7 @@ function updateTaskOptions() {
 }
 async function refreshAnnotations() {
   if(!state.session||state.session.state!=="ready")return;
-  const generation=state.generation;const data=await api(`${sessionPath(state.session.id)}/annotations`);
+  const generation=state.generation;const data=await api(`${sessionPath(state.session.id)}/corrections`);
   if(generation!==state.generation)return;
   state.annotations=data;
   if(["label","event"].includes(state.selection?.kind)) {
@@ -628,7 +628,7 @@ function openCorrection() {
   for(const task of state.tasks)select.add(new Option(taskName(task),task.id));
   select.value=state.tasks.some(t=>t.id===state.correction.task)?state.correction.task:state.tasks[0].id;
   select.disabled=["event","label","prediction"].includes(state.correction.kind);
-  $("correction-start").value=Number(state.correction.start.toFixed(6));$("correction-end").value=Number(state.correction.end.toFixed(6));
+  $("correction-start").value=formatTime(state.correction.start,true,3);$("correction-end").value=formatTime(state.correction.end,true,3);
   updateCorrectionClasses();show("correction-error",false);updateCorrectionPreview();
   text("correction-title",isChange(state.correction)?t("Änderung bearbeiten"):t("Auswahl korrigieren"));
   $("correction-dialog").showModal();
@@ -642,7 +642,7 @@ function updateCorrectionClasses() {
 }
 function dialogRange() {
   const task=state.tasks.find(t=>t.id===$("correction-task").value);
-  const start=$("correction-start").valueAsNumber,end=$("correction-end").valueAsNumber;
+  const start=parseTime($("correction-start").value),end=parseTime($("correction-end").value);
   return {task,range:correctionRange(task,start,end,state.session.duration)};
 }
 function updateCorrectionPreview() {
@@ -659,7 +659,7 @@ async function mutateAnnotations(action) {
   state.mutation=true;renderContext();renderHistory();
   const post=payload=>{
     if(generation!==state.generation)throw new DOMException(t("Die Session wurde gewechselt."),"AbortError");
-    return api(`${sessionPath(id)}/annotations`,{method:"POST",json:payload});
+    return api(`${sessionPath(id)}/corrections`,{method:"POST",json:payload});
   };
   try {return await action(post);}
   finally {
@@ -947,7 +947,7 @@ $("drop-zone").addEventListener("drop",event=>{event.preventDefault();$("drop-zo
 bind("refresh-sessions",refreshRecentSessions);
 bind("previous",()=>navigate(-1));bind("next",()=>navigate(1));
 $("window-size").addEventListener("change",()=>{const width=$("window-size").value==="all"?state.session.duration:Number($("window-size").value);setRange(state.range[0],state.range[0]+width);});
-$("goto-form").addEventListener("submit",event=>{event.preventDefault();const value=$("goto-time").value;if(!/^\d+:[0-5]\d:[0-5]\d(?:\.\d+)?$/.test(value)){notice(t("Zeit als HH:MM:SS eingeben."),true);return;}const [h,m,s]=value.split(":").map(Number);const time=h*3600+m*60+s;if(time>=state.session.duration){notice(t("Der Zeitpunkt liegt außerhalb der Aufnahme."),true);return;}const width=state.range[1]-state.range[0];setRange(time,time+width);selectTime(time);});
+$("goto-form").addEventListener("submit",event=>{event.preventDefault();const time=parseTime($("goto-time").value);if(Number.isNaN(time)){notice(t("Zeit als HH:MM:SS eingeben."),true);return;}if(time>=state.session.duration){notice(t("Der Zeitpunkt liegt außerhalb der Aufnahme."),true);return;}const width=state.range[1]-state.range[0];setRange(time,time+width);selectTime(time);});
 bind("time-mode",()=>{state.absolute=!state.absolute;text("time-mode",state.absolute?t("Aufnahmeuhrzeit"):t("Zeit seit Aufnahmebeginn"));renderRange();renderContext();drawTimeline();rememberSession();});
 $("task-rows").addEventListener("click",event=>{const row=event.target.closest("[data-task]");if(row)selectTime(state.time,row.dataset.task);});
 bind("refresh-annotations",refreshAnnotations);

@@ -21,11 +21,18 @@ export function currentPrediction(task, predictions, time) {
   if (!task) return null;
   return predictions.find(p => p.start <= time && time < p.end) || null;
 }
-export function formatTime(seconds, fractional = false) {
-  // Round to tenths first, so 82.97 s reads 00:01:23.0 and not 00:01:22.0.
-  const t = fractional ? Math.round(Math.max(0, Number(seconds) || 0) * 10) / 10 : Math.max(0, Number(seconds) || 0);
+export function formatTime(seconds, fractional = false, digits = 1) {
+  // Round first, so 82.97 s reads 00:01:23.0 and not 00:01:22.0.
+  const scale = 10 ** digits, value = Math.max(0, Number(seconds) || 0), t = fractional ? Math.round(value * scale) / scale : value;
   const hours = Math.floor(t / 3600), minutes = Math.floor(t / 60) % 60, secs = Math.floor(t) % 60;
-  return `${String(hours).padStart(2,"0")}:${String(minutes).padStart(2,"0")}:${String(secs).padStart(2,"0")}${fractional && t % 1 > .001 ? (t % 1).toFixed(1).slice(1) : ""}`;
+  const fraction = fractional && t % 1 > .5 / scale ? (t % 1).toFixed(digits).slice(1).replace(/0+$/, "") : "";
+  return `${String(hours).padStart(2,"0")}:${String(minutes).padStart(2,"0")}:${String(secs).padStart(2,"0")}${fraction}`;
+}
+
+// "HH:MM:SS" or "HH:MM:SS.fff" (time since the recording start) to seconds; NaN if malformed.
+export function parseTime(value) {
+  const match = /^\s*(\d+):([0-5]\d):([0-5]\d(?:\.\d+)?)\s*$/.exec(value);
+  return match ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) : NaN;
 }
 
 // Reallocating a canvas is expensive, so its backing store changes only with its size.

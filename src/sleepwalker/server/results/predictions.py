@@ -1,7 +1,7 @@
 """Model results per session and their conversion to API-facing records.
 
 A result's frame holds `prob__<class>` columns plus `time`, the interval center.
-All derived tables (intervals, events, effective annotations) stay DataFrames
+All derived tables (intervals, events, corrected predictions) stay DataFrames
 with `start`, `end`, `label` and `prob__<class>` until they become JSON records.
 """
 
@@ -135,7 +135,13 @@ def downsample(frame: pd.DataFrame, max_points: int) -> pd.DataFrame:
 
 
 def overlapping(frame: pd.DataFrame, start: float, end: float) -> pd.DataFrame:
+    """Intervals [start, end) that overlap the window [start, end), including those cut by its edges."""
     return frame[(frame["end"] > start) & (frame["start"] < end)]
+
+
+def containing(frame: pd.DataFrame, time: float) -> pd.DataFrame:
+    """The interval [start, end) that contains `time`, if any."""
+    return frame[(frame["start"] <= time) & (time < frame["end"])]
 
 
 def records(frame: pd.DataFrame, classes: Sequence[str], include_probabilities: bool = True) -> list[dict]:

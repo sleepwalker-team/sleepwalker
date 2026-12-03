@@ -48,9 +48,9 @@ class SessionService:
         self._sessions: dict[str, Session] = {}
         self._lock = RLock()
 
-    def create(self, source_files: list[Path]) -> Session:
+    def create(self, source_files: list[Path], session_id: str | None = None) -> Session:
         now = self.clock()
-        session = Session(id=f"sess_{uuid4()}", created_at=now, expires_at=now + self.ttl, last_accessed_at=now, source_files=source_files, state=SessionState.CREATED)
+        session = Session(id=session_id or f"sess_{uuid4()}", created_at=now, expires_at=now + self.ttl, last_accessed_at=now, source_files=source_files, state=SessionState.CREATED)
         with self._lock:
             self._sessions[session.id] = session
         return session

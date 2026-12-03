@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from threading import RLock
 
-from ..recording.plots import PlotlyService
 from ..results.annotations import AnnotationService
 from ..results.exports import ExportService
 from ..results.predictions import PredictionStore
@@ -13,14 +12,13 @@ from .storage import TemporaryStorage
 
 
 class SessionCleanupService:
-    def __init__(self, *, session_service: SessionService, job_service: JobService, storage: TemporaryStorage, prediction_store: PredictionStore, annotation_service: AnnotationService, export_service: ExportService, plotly_service: PlotlyService) -> None:
+    def __init__(self, *, session_service: SessionService, job_service: JobService, storage: TemporaryStorage, prediction_store: PredictionStore, annotation_service: AnnotationService, export_service: ExportService) -> None:
         self.session_service = session_service
         self.job_service = job_service
         self.storage = storage
         self.prediction_store = prediction_store
         self.annotation_service = annotation_service
         self.export_service = export_service
-        self.plotly_service = plotly_service
         self._pending_deletions: set[str] = set()
         self._lock = RLock()
 
@@ -57,7 +55,6 @@ class SessionCleanupService:
             if self.session_service.delete(session_id) is None:
                 return False
 
-            self.plotly_service.delete_session(session_id)
             self._pending_deletions.add(session_id)
 
             for job in self.job_service.list_active_jobs(session_id):
@@ -80,7 +77,6 @@ class SessionCleanupService:
             return True
 
     def delete_session_resources(self, session_id: str) -> None:
-        self.plotly_service.delete_session(session_id)
         self.storage.delete_session(session_id)
         self.prediction_store.delete_session(session_id)
         self.annotation_service.delete_session(session_id)

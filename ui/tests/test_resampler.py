@@ -4,7 +4,7 @@ import pytest
 
 from dash import Dash, dcc, html, no_update
 
-from sleepwalker.server.recording.plots import PlotlyService
+from ui.figures import PlotlyService
 from sleepwalker.server.core.sessions import SessionService
 from sleepwalker.server.core.sessions import SessionState
 from tests.utils import edf_meta
@@ -28,7 +28,7 @@ def setup_plot(monkeypatch):
     session = sessions.create(["recording.edf"])
     session.state, session.edf = SessionState.READY, edf_meta(["eeg"], sample_rate=1000)
     reader = ArrayReader()
-    monkeypatch.setattr("sleepwalker.server.recording.plots.read_edf_native", reader.read)
+    monkeypatch.setattr("ui.figures.read_edf_native", reader.read)
     plots = PlotlyService(sessions)
     initial = plots.create_figure(session.id, ["eeg"], max_points=100)
     return plots, session, reader, initial
@@ -70,7 +70,7 @@ def test_pan_reset_and_irrelevant_events_use_resampler_without_edf_reads(monkeyp
 
 def test_real_edf_plotting_keeps_original_resolution():
     sessions = SessionService()
-    path = Path(__file__).parent / "data" / "signals_01.edf"
+    path = Path(__file__).resolve().parents[2] / "tests" / "data" / "signals_01.edf"
     session = sessions.create([path])
     session.state, session.edf = SessionState.READY, edf_meta(["EEG"], sample_rate=200)
     plots = PlotlyService(sessions)

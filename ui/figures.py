@@ -1,4 +1,4 @@
-"""Session-scoped Plotly transport, independent of REST signals."""
+"""Session-scoped Plotly figures of the local EDF copies, resampled in the UI process."""
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -11,8 +11,8 @@ from plotly_resampler import FigureResampler
 
 from sleepwalker.core.signal import read_edf_native
 
-from ..core.sessions import Session, SessionService, SessionState
-from .signals import SignalNotFoundError
+from sleepwalker.server.core.sessions import Session, SessionService, SessionState
+from sleepwalker.server.recording.signals import SignalNotFoundError
 
 
 class PlotSessionNotFoundError(LookupError):

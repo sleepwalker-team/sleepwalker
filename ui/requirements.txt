@@ -2,3 +2,7 @@
 numpy>=1.24
 pandas>=2.0
 pyedflib>=0.1.39
+httpx2
+plotly-resampler>=0.11,<0.12
+plotly>=6,<7
+dash>=3,<4

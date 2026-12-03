@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import httpx2 as httpx
 import numpy as np
 import pandas as pd
 import uvicorn
@@ -59,7 +60,8 @@ def main():
     parser.add_argument("--port", type=int, default=6019)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="sleepwalker-ui-browser-") as directory:
-        uvicorn.run(create_ui_app(test_api(Path(directory))), host="127.0.0.1", port=args.port)
+        api = httpx.AsyncClient(transport=httpx.ASGITransport(app=test_api(Path(directory) / "api")), base_url="http://api")
+        uvicorn.run(create_ui_app(api, TemporaryStorage(Path(directory) / "ui")), host="127.0.0.1", port=args.port)
 
 
 if __name__ == "__main__":

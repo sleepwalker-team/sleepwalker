@@ -13,48 +13,36 @@ Der gesamte UI-Code liegt in `ui/`; die API ist in [`sleepwalker/server/`](../sr
 
 ## Start
 
+Die UI läuft beim User, die API mit der Inferenz auf dem Server.
+Die UI liest die Signale aus einer lokalen Kopie der EDF und resampelt sie selbst;
+Zoomen und Verschieben brauchen deshalb kein Netz. Alle anderen Anfragen
+(`/api/...`, `/health`, `/docs`) leitet sie unverändert an die API weiter.
+
 Aus dem Hauptrepository (dem Verzeichnis mit `pyproject.toml`), mit Python 3.10 oder neuer:
 
 ```bash
 python -m pip install -e . -r ui/requirements.txt
-python -m ui
+
+# Server (GPU-Rechner), siehe src/sleepwalker/server/README.md:
+python -m sleepwalker.server --models src/sleepwalker/server/models --device cuda
+
+# Rechner des Arztes:
+python -m ui --api http://127.0.0.1:6006
 ```
 
-Browser: <http://localhost:6006/ui/>. Ohne Modellkonfiguration funktionieren die
-EDF-Signalansicht und das Öffnen vorhandener Workspaces.
+Browser: <http://localhost:6007/ui/>. `--api` ist die Adresse der API, `--port`
+der Port der UI (Standard 6007) und `--storage` das Verzeichnis der lokalen
+EDF-Kopien (Standard `<tmp>/sleepwalker-ui`).
 
-Für Inferenz die Modellpakete angeben; die Modelle laufen in derselben Umgebung:
+Beim Öffnen einer EDF behält die UI eine Kopie unter `--storage/<session id>` und
+schickt die Datei an die API. Ein Workspace wird weitergeschickt, nur seine EDF
+wird lokal entpackt. Die Kopie wird gelöscht, wenn die Session in der UI gelöscht
+wird, nach 2 Stunden ohne Plotzugriff und beim Beenden der UI. Eine ungültige EDF
+wird lokal abgelehnt, bevor sie hochgeladen wird.
 
-```bash
-python -m ui \
-  --models src/sleepwalker/server/models \
-  --device cpu \
-  --batch-size 1
-```
-
-Dieser Befehl **ersetzt den API-Start für diese Instanz**: Er startet API und GUI
-gemeinsam. Einen bereits laufenden API-Prozess auf Port 6006 unverändert lassen
-und zum Ausprobieren einen anderen Port und eine eigene temporäre Ablage wählen:
-
-```bash
-python -m ui --port 6007 --storage /tmp/sleepwalker-ui-6007
-```
-
-Die separate Ablage verhindert Konflikte mit der exklusiven Speicherbelegung
-des bestehenden Servers. Für einen Host im LAN oder Cluster:
-
-```bash
-python -m ui --host 0.0.0.0 --port 6006 --storage /tmp/sleepwalker-ui
-```
-
-Modelloptionen können wie oben ergänzt werden. `--device cuda` braucht eine
-CUDA-Version von Torch in der Umgebung; mit einer CPU-Version schlägt der
-Modelllauf fehl, auch wenn im Rechner eine GPU vorhanden ist. Die GUI plant keine Clusterjobs.
-Eine intern erreichbare Instanz kann über einen bestehenden Tunnel oder
-Port-Forward im Browser geöffnet werden. Am Ziel muss ebenfalls `python -m ui`
-laufen; eine alleinstehende REST-API stellt den Python-Resampler nicht über HTTP
-bereit. Serverwechsel öffnen deshalb die GUI der Zielinstanz. Externe Zugriffe
-verwenden die vorhandene Infrastruktur für Zugriffsschutz und TLS.
+Liegt die API auf einem anderen Rechner, erreicht man sie zum Testen über einen
+SSH-Tunnel (`ssh -N -L 6006:127.0.0.1:6006 <server>`), so dass `--api` beim
+Standard bleibt. Im Betrieb gehört TLS vor die API.
 
 ## Container
 
@@ -62,19 +50,10 @@ Aus dem Repository-Verzeichnis:
 
 ```bash
 docker build -f ui/Dockerfile -t sleepwalker-ui .
-docker run --rm -p 6006:6006 sleepwalker-ui
+docker run --rm -p 6007:6007 sleepwalker-ui --host 0.0.0.0 --api http://<api-host>:6006
 ```
 
-Das Image enthält Framework, API und UI und kann damit auch Modelle ausführen.
-Für GPU-Inferenz ein CUDA-fähiges Image als `BASE_IMAGE` angeben. Modelle einhängen
-und beim Start die Modelloptionen ergänzen:
-
-```bash
-docker run --rm -p 6006:6006 -v /pfad/zu/modellen:/models:ro sleepwalker-ui \
-  --host 0.0.0.0 --port 6006 --storage /tmp/sleepwalker-ui \
-  --models /models --device cpu
-```
-
+Das Image enthält nur die UI; die API mit den Modellen läuft getrennt.
 Der Docker-Build wurde in dieser Arbeitsumgebung mangels Docker nicht ausgeführt.
 
 ## Bedienung
@@ -185,16 +164,18 @@ Der Docker-Build wurde in dieser Arbeitsumgebung mangels Docker nicht ausgeführ
 
 ## Integration
 
-`app.py` setzt eine äußere Starlette-Anwendung aus statischer Oberfläche, einem
-Dash-Signalplot unter `/ui/plot/` und der unveränderten FastAPI-Anwendung zusammen.
-Der ursprüngliche API-Lifespan läuft genau einmal; sämtliche ursprünglichen
-Routen, HTTP-Verträge und die OpenAPI-Beschreibung bleiben erhalten.
+`app.py` setzt eine Starlette-Anwendung aus statischer Oberfläche, einem
+Dash-Signalplot unter `/ui/plot/` und einer Weiterleitung aller übrigen Pfade an die
+API zusammen. Nur `POST /api/v1/sessions`, `POST /api/v1/sessions/import` und
+`DELETE /api/v1/sessions/{id}` behandelt sie selbst, um die lokale EDF-Kopie
+anzulegen oder zu löschen; Anfrage und Antwort bleiben die der API.
+`figures.py` (`PlotlyService`) hält die Plotly-Resampler-Figuren dieser Kopien.
 
 Die Oberfläche verwendet kleine lokale ES-Module ohne Build-Schritt, externe
 Schriftarten oder CDN-Abhängigkeiten. Der Signalplot ist ein eingebetteter
 Dash-Graph. Eine auf dieselbe Origin beschränkte Nachrichtenverbindung übergibt
-Zeitbereich, Auswahl und Plotstatus. `plots.py` ruft ausschließlich die vorhandene
-Python-Schnittstelle `PlotlyService` für die Signale auf. Uploads sind direkte
+Zeitbereich, Auswahl und Plotstatus. `plots.py` ruft für die Signale
+ausschließlich `PlotlyService` aus `figures.py` auf. Uploads sind direkte
 Multipart-Übertragungen; alle fachlichen Operationen verwenden die bestehenden
 API-Endpunkte. Jobstatus kommt über SSE, bei Streamproblemen über Polling.
 
@@ -240,7 +221,7 @@ node ui/tests/test_sessions.mjs
 node ui/tests/test_colors.mjs
 ```
 
-Die Integrationstests prüfen den unveränderten API-Vertrag, echte EDF-Uploads,
+Die Integrationstests prüfen die Weiterleitung an die API, echte EDF-Uploads und Workspace-Importe mit lokaler Kopie,
 Resampling beim Zoom, voneinander getrennte Tabs, Kanalwechsel, verworfene alte
 Kommandos und die Freigabe inaktiver Views. Für einen echten Browserdurchlauf:
 
@@ -261,7 +242,7 @@ deterministische Testmodelle. Diese dienen zur Prüfung der GUI-Abläufe und sin
 keine medizinischen Modelle. Der normale UI-Start enthält keine Testmodelle.
 
 Verwendete Integrationsschnittstellen: [Dash clientside callbacks](https://dash.plotly.com/clientside-callbacks)
-und die vorhandene [Plotly-Beschreibung](../src/sleepwalker/server/README.md#signals).
+und [plotly-resampler](https://github.com/predict-idlab/plotly-resampler).
 
 Geprüfter Stand vom 16. Oktober 2026: 114 GUI-/API-Integrationstests bestanden,
 vollständiger Chromium-Durchlauf einschließlich Kanalwechsel, Zoom, Korrekturen,

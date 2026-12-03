@@ -1,6 +1,5 @@
 from sleepwalker.server.results.exports import ExportService
 from sleepwalker.server.core.lifecycle import run_session_job
-from sleepwalker.server.recording.plots import PlotlyService
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
@@ -80,7 +79,7 @@ def test_cleanup_removes_expired_session_but_keeps_session_with_active_job(
         storage=storage,
         prediction_store=prediction_store,
         annotation_service=annotation_service,
-        export_service=ExportService(None, None, None), plotly_service=PlotlyService(None),
+        export_service=ExportService(None, None, None),
     )
 
     assert cleanup_service.cleanup_expired() == [removable_session.id]
@@ -114,7 +113,7 @@ def test_requested_delete_waits_for_active_job_before_removing_resources(
         storage=storage,
         prediction_store=prediction_store,
         annotation_service=annotation_service,
-        export_service=ExportService(None, None, None), plotly_service=PlotlyService(None),
+        export_service=ExportService(None, None, None),
     )
 
     assert cleanup_service.request_delete(session.id) is True
@@ -143,7 +142,7 @@ def test_cancelled_job_finalizes_requested_session_delete(tmp_path) -> None:
         storage=storage,
         prediction_store=PredictionStore(),
         annotation_service=AnnotationService(),
-        export_service=ExportService(None, None, None), plotly_service=PlotlyService(None),
+        export_service=ExportService(None, None, None),
     )
     operation_was_called = False
 
@@ -191,7 +190,7 @@ def test_cleanup_removes_export_metadata_and_file(tmp_path) -> None:
         storage=storage,
         prediction_store=PredictionStore(),
         annotation_service=AnnotationService(),
-        export_service=export_store, plotly_service=PlotlyService(None),
+        export_service=export_store,
     )
 
     assert cleanup_service.delete_session(session.id) is True
@@ -218,7 +217,7 @@ def test_cleanup_rechecks_deadline_when_job_finishes_during_cleanup(tmp_path, mo
     cleanup = SessionCleanupService(
         session_service=sessions, job_service=jobs,
         storage=TemporaryStorage(tmp_path / "uploads"), prediction_store=PredictionStore(),
-        annotation_service=AnnotationService(), export_service=ExportService(None, None, None), plotly_service=PlotlyService(None),
+        annotation_service=AnnotationService(), export_service=ExportService(None, None, None),
     )
     assert cleanup.cleanup_expired() == []
     assert sessions.peek(session.id) is session

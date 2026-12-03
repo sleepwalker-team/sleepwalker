@@ -1,4 +1,4 @@
-"""Small Dash adapter for the API's public Python PlotlyService interface."""
+"""Small Dash adapter for the local PlotlyService."""
 
 import copy
 import math
@@ -11,7 +11,7 @@ from threading import RLock
 
 from dash import Dash, Input, Output, Patch, State, ctx, dcc, html, no_update
 
-from sleepwalker.server.recording.plots import (PlotFigureNotFoundError, PlotSessionNotFoundError)
+from .figures import PlotFigureNotFoundError, PlotSessionNotFoundError
 
 # Points per visible width. Data is also sent for one width on each side, so
 # panning shows signal right away instead of an empty edge until mouse release.

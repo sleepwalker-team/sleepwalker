@@ -93,7 +93,6 @@ server/
 | `core/lifecycle.py` | Deletes everything belonging to a session |
 | `recording/study.py` | Recognise and validate uploaded files |
 | `recording/signals.py` | Bounded EDF range reads for REST |
-| `recording/plots.py` | `plotly-resampler` figures for the Dash UI |
 | `recording/relabel.py` | EDF copy with renamed signals for a channel mapping |
 | `inference/catalog.py` | `ModelCatalog`: which models exist right now |
 | `inference/runner.py` | Starts the worker, checks and stores its results |
@@ -263,15 +262,12 @@ Internally, corrections are still called annotations (`results/annotations.py`,
 
 ## Signals
 
-There are two independent ways to read signals:
+`/signals/{signal}` reads the range with sleepwalker in chunks of 2^20 samples and
+returns the first and last sample plus the strongest value per bucket. `max_points`
+is 2–100,000. Memory stays bounded, but a whole night still takes disk and CPU time.
 
-- **REST** (`/signals/{signal}`) reads the range with sleepwalker in chunks of 2^20 samples and
-  returns the first and last sample plus the strongest value per bucket. `max_points`
-  is 2–100,000. Memory stays bounded, but a whole night still takes disk and CPU time.
-- **Plotly** (`app.state.plotly_service`, used by the Dash UI, no HTTP endpoint of its
-  own) keeps the selected signals in RAM at full resolution, about 12 bytes per sample
-  per view (`float32` values, `float64` times shared by signals with the same rate),
-  until the view or session is closed. It must run in the same process as the API.
+The browser UI does not use it for its plots: it keeps a local copy of the EDF and
+resamples it itself (`ui/figures.py`), so the server holds no plot state.
 
 ## Exports and workspaces
 
@@ -309,7 +305,7 @@ and on startup leftover session folders from an earlier run are removed.
 ```bash
 pytest tests/test_server_*.py tests/test_job_*.py tests/test_catalog.py tests/test_export_service.py \
   tests/test_workspace_import.py tests/test_prediction_*.py tests/test_signal_reader.py \
-  tests/test_plotly_*.py ui/tests/test_integration.py  # main server tests
+  tests/test_session_cleanup_service.py ui/tests/test_*.py  # main server and UI tests
 
 # Also runs the real models on synthetic EDFs:
 pytest tests/test_server_packaged_models.py --inference-models src/sleepwalker/server/models

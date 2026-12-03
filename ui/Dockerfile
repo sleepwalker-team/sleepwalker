@@ -1,5 +1,5 @@
 # Build from the repository root: docker build -f ui/Dockerfile -t sleepwalker-ui .
-# For GPU inference, supply a CUDA-capable image as BASE_IMAGE.
+# UI only; the API with the models runs separately and is given with --api.
 ARG BASE_IMAGE=python:3.11-slim
 FROM ${BASE_IMAGE}
 WORKDIR /app
@@ -9,6 +9,6 @@ COPY src /app/src
 COPY ui /app/ui
 RUN python -m pip install --no-cache-dir . -r ui/requirements.txt
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-EXPOSE 6006
+EXPOSE 6007
 ENTRYPOINT ["python", "-m", "ui"]
-CMD ["--host", "0.0.0.0", "--port", "6006", "--storage", "/tmp/sleepwalker-ui"]
+CMD ["--host", "0.0.0.0"]

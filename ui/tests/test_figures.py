@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sleepwalker.server.recording.plots import PlotFigureNotFoundError, PlotlyService, PlotSessionNotFoundError
+from ui.figures import PlotFigureNotFoundError, PlotlyService, PlotSessionNotFoundError
 from sleepwalker.server.core.sessions import SessionService
 from sleepwalker.server.recording.signals import SignalNotFoundError
 from sleepwalker.server.core.sessions import SessionState
@@ -51,7 +51,7 @@ class FakeFigure:
 def use_reader(monkeypatch):
     reader = FakeReader()
     # Looked up on every call, so tests may still replace reader.read.
-    monkeypatch.setattr("sleepwalker.server.recording.plots.read_edf_native", lambda *args: reader.read(*args))
+    monkeypatch.setattr("ui.figures.read_edf_native", lambda *args: reader.read(*args))
     return reader
 
 

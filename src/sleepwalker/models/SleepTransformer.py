@@ -4,20 +4,21 @@ import math
 import pandas as pd
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 from sleepwalker.models.preprocessors.Normalize import Normalize
 from sleepwalker.models.preprocessors.Spectrogram import Spectrogram
 
 class SinusoidalPositionalEncoding(nn.Module):
-    """Add sinusoidal positional encodings to a sequence tensor."""
+    """Add sinusoidal positional encodings to a sequence tensor (paper eq. 9)."""
     def __init__(self, dim, max_len=5000):
         super().__init__()
         pe = torch.zeros(max_len, dim)
         position = torch.arange(0, max_len).unsqueeze(1).float()
 
         num_timescales = (dim + 1) // 2
-        div_term = torch.exp(torch.arange(0, num_timescales).float() * (-math.log(10000.0) / dim))
+        div_term = torch.exp(torch.arange(0, num_timescales).float() * (-2 * math.log(10000.0) / dim))
         angle_rates = position * div_term
 
         pe[:, 0::2] = torch.sin(angle_rates[:, : dim // 2 + dim % 2])
@@ -29,22 +30,65 @@ class SinusoidalPositionalEncoding(nn.Module):
         return x + self.pe[: x.size(1)].unsqueeze(0)
 
 class AttentionPooling(nn.Module):
-    """Attention-weighted pooling over the sequence dimension."""
+    """Attention-weighted pooling over the sequence dimension, initialised N(0, 0.1) as in the original code."""
     def __init__(self, dim, attn_size):
         super().__init__()
-        self.Wa = nn.Linear(dim, attn_size)
-        self.ae = nn.Parameter(torch.randn(attn_size))
-        self.ba = nn.Parameter(torch.zeros(attn_size))
+        self.Wa = nn.Parameter(torch.empty(dim, attn_size))
+        self.ba = nn.Parameter(torch.empty(attn_size))
+        self.ae = nn.Parameter(torch.empty(attn_size))
+        for parameter in (self.Wa, self.ba, self.ae):
+            nn.init.normal_(parameter, std=0.1)
 
     def forward(self, x):
-        a_t = torch.tanh(self.Wa(x) + self.ba)
-        e_t = torch.matmul(a_t, self.ae)
+        a_t = torch.tanh(x @ self.Wa + self.ba)
+        e_t = a_t @ self.ae
         alpha = torch.softmax(e_t, dim=1)
         out = torch.sum(x * alpha.unsqueeze(-1), dim=1)
         return out, alpha
 
+class EncoderLayer(nn.Module):
+    """Post-norm transformer layer as in the original code.
+
+    Dropout acts on the attention weights and on the layer output after the
+    second LayerNorm, LayerNorm eps is 1e-8, and the linear layers use Glorot
+    weights with zero biases. ``attention_out_proj`` adds the output
+    projection W_Z of the paper's eq. 3, which the original code lacks.
+    """
+    def __init__(self, dim, num_heads, d_ff, dropout, attention_out_proj):
+        super().__init__()
+        self.num_heads = num_heads
+        self.dropout_rate = dropout
+        self.query = nn.Linear(dim, dim)
+        self.key = nn.Linear(dim, dim)
+        self.value = nn.Linear(dim, dim)
+        self.out_proj = nn.Linear(dim, dim) if attention_out_proj else None
+        self.norm1 = nn.LayerNorm(dim, eps=1e-8)
+        self.ff1 = nn.Linear(dim, d_ff)
+        self.ff2 = nn.Linear(d_ff, dim)
+        self.norm2 = nn.LayerNorm(dim, eps=1e-8)
+        self.dropout = nn.Dropout(dropout)
+        for layer in (self.query, self.key, self.value, self.out_proj, self.ff1, self.ff2):
+            if layer is not None:
+                nn.init.xavier_uniform_(layer.weight)
+                nn.init.zeros_(layer.bias)
+
+    def forward(self, x):
+        batch, length, dim = x.shape
+        query, key, value = (projection(x).view(batch, length, self.num_heads, dim // self.num_heads).transpose(1, 2) for projection in (self.query, self.key, self.value))
+        attended = F.scaled_dot_product_attention(query, key, value, dropout_p=self.dropout_rate if self.training else 0.0)
+        attended = attended.transpose(1, 2).reshape(batch, length, dim)
+        if self.out_proj is not None:
+            attended = self.out_proj(attended)
+        x = self.norm1(x + attended)
+        x = self.norm2(x + self.ff2(torch.relu(self.ff1(x))))
+        return self.dropout(x)
+
 class TransformerBlock(nn.Module):
-    """Transformer encoder block with optional attention pooling."""
+    """Stack of encoder layers with optional attention pooling.
+
+    ``input_scaling`` multiplies the input by sqrt(input_dim) before the
+    positional encoding, as the original code does (not in the paper's eq. 8).
+    """
     def __init__(
         self,
         input_dim,
@@ -55,23 +99,23 @@ class TransformerBlock(nn.Module):
         dropout,
         use_attention_pooling=False,
         attn_size=None,
+        attention_out_proj=True,
+        input_scaling=False,
     ):
         super().__init__()
 
         self.use_attention_pooling = use_attention_pooling
+        self.input_scaling = input_scaling
         self.pos_enc = SinusoidalPositionalEncoding(input_dim, max_len=max_len)
+        self.transformer = nn.Sequential(*[EncoderLayer(input_dim, num_heads, d_ff, dropout, attention_out_proj) for _ in range(num_layers)])
 
-        encoder_layer = nn.TransformerEncoderLayer(
-            d_model=input_dim, nhead=num_heads, dim_feedforward=d_ff, dropout=dropout, batch_first=True
-        )
-        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=num_layers)
-
-        if self.use_attention_pooling:
-            if attn_size is None:
-                raise ValueError("attn_size must be set when use_attention_pooling=True")
-            self.attn_pool = AttentionPooling(input_dim, attn_size)
+        if self.use_attention_pooling and attn_size is None:
+            raise ValueError("attn_size must be set when use_attention_pooling=True")
+        self.attn_pool = AttentionPooling(input_dim, attn_size) if self.use_attention_pooling else None
 
     def forward(self, x):
+        if self.input_scaling:
+            x = x * math.sqrt(x.shape[-1])
         x = self.pos_enc(x)
         x = self.transformer(x)
         if self.use_attention_pooling:
@@ -85,17 +129,12 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
     Paper: SleepTransformer: Automatic Sleep Staging With Interpretability and Uncertainty Quantification by Phan et al. in IEEE TRANSACTIONS ON BIOMEDICAL ENGINEERING, 2022
     Code: https://github.com/pquochuy/SleepTransformer
 
-    Model size: 3.7 Mio (paper) vs. 3.8 Mio parameters (this config)
+    Model size for one channel: 3,833,989 parameters with the attention output projection (paper eq. 3),
+    3,701,893 without it (original code)
 
-    Expected performance (sleep-edf-78) in the paper:
-    - Accuracy:     84.9
-    - Macro F1:     0.788
-    - Cohens Kappa: 0.789
-
-    Notes on the paper: 
-      - No lr_scheduler used
-      - Early stopping in the paper validates every 100 training steps (batches maybe?) and not after each epoch.
-      - The coderepository (https://github.com/pquochuy/SleepTransformer/blob/26167f26ddd8bb59ce787e56655c6e99ba446d2d/shhs/process_and_save_1file.m#L28) indicates that the rawdata has been filtered by fir1 and filtfilt (Matlab) filters. The paper does not mention this filtering. 
+    Expected performance (sleep-edf-78) in the paper, Table I:
+    - Trained from scratch:            accuracy 81.4, macro F1 0.743, Cohen's kappa 0.743
+    - Initialised with the SHHS model: accuracy 84.9, macro F1 0.788, Cohen's kappa 0.789
     """
     def __init__(
         self,
@@ -122,6 +161,8 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
         fc_hidden_size=1024,
         fc_dropout=0.1,
         sequence_len=1,
+        attention_out_proj=True,
+        input_scaling=False,
     ):
         """Construct the SleepTransformer architecture.
 
@@ -149,6 +190,8 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
             fc_hidden_size: Hidden size of the classifier MLP.
             fc_dropout: Dropout in the classifier MLP.
             sequence_len: Number of center-aligned epochs to return.
+            attention_out_proj: Attention output projection (paper eq. 3; not in the original code).
+            input_scaling: Scale the input by sqrt(d) (original code; not in the paper).
         """
         self.sampling_frequency = float(sampling_frequency)
         self.epoch_len_samples = int(round(pd.to_timedelta(epoch_len).total_seconds() * self.sampling_frequency))
@@ -210,6 +253,8 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
             dropout=frm_attention_dropout,
             use_attention_pooling=True,
             attn_size=frm_attention_size,
+            attention_out_proj=attention_out_proj,
+            input_scaling=input_scaling,
         )
 
         self.sequence_transformer = TransformerBlock(
@@ -220,6 +265,8 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
             d_ff=seq_d_ff,
             dropout=seq_attention_dropout,
             use_attention_pooling=False,
+            attention_out_proj=attention_out_proj,
+            input_scaling=input_scaling,
         )
 
         self._feature_dim = self.sequence_len * self.frm_input_dim
@@ -233,6 +280,12 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
                 nn.Dropout(fc_dropout),
                 nn.Linear(fc_hidden_size, len(self.classes)),
             )
+            # Glorot for weights and biases, as TensorFlow's get_variable initialises the original fc layers.
+            for layer in self.fc:
+                if isinstance(layer, nn.Linear):
+                    nn.init.xavier_uniform_(layer.weight)
+                    bound = math.sqrt(3 / layer.out_features)
+                    nn.init.uniform_(layer.bias, -bound, bound)
         else:
             self.fc = None
 

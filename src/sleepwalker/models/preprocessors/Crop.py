@@ -1,9 +1,11 @@
 """Window-cropping preprocessor for `[B, T, C]` tensors."""
 
-from typing import Any, Literal
+from collections.abc import Sequence
+from typing import Literal
 
 import pandas as pd
 import torch
+from jaxtyping import Float
 
 from sleepwalker.models.preprocessors.Preprocessor import Preprocessor
 
@@ -16,7 +18,7 @@ class Crop(Preprocessor):
         sampling_rate: Sampling interval as a pandas-compatible timedelta.
         where: Crop anchor, one of `"left"`, `"middle"`, or `"right"`.
     """
-    def __init__(self, total_input: str, sampling_rate: str, where: Literal["left", "middle", "right"] = "middle", channels=None, **kwargs: Any) -> None:  # noqa: ANN001
+    def __init__(self, total_input: str, sampling_rate: str, where: Literal["left", "middle", "right"] = "middle", channels: Sequence[int] | None = None) -> None:
         super().__init__(channels=channels)
         self.total_input = pd.to_timedelta(total_input)
         self.sampling_rate = pd.to_timedelta(sampling_rate)
@@ -30,9 +32,8 @@ class Crop(Preprocessor):
         """Return whether this preprocessor requires warmup."""
         return False
 
-    def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
+    def transform_selected(self, data: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch cropped channels"]:
         """Crop one fixed-length segment from each input sequence."""
-        # data: (batch_size, num_samples, num_features)
         B, T, D = data.shape
         L = self.len
 

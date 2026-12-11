@@ -9,6 +9,7 @@ per-experiment test-result artifacts.
 import os
 import random
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -16,10 +17,10 @@ import numpy as np
 import torch
 from torchinfo import summary
 
+from sleepwalker.contract import validate_output_contract
 from sleepwalker.datasets.MultiDataset import combine_datasets
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.deployment import save_packaged_model
-from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.models.BaseModel import ClassifierModel
 from sleepwalker.models.ProbabilityCompositionModel import ProbabilityCompositionModel
 from sleepwalker.telemetry import TelemetrySink
@@ -63,7 +64,7 @@ class RunCfg:
     use_mlflow: bool = False
     log_path: str = "sleepwalker"
     tags: dict[str, str] = field(default_factory=dict)
-    collate_fn: Any = None
+    collate_fn: Callable[..., Any] | None = None
     meta_data: dict[str, Any] = field(default_factory=dict)
     expert_task: str | None = None
     export_package: bool = True
@@ -79,8 +80,7 @@ class RunCfg:
 
 @dataclass
 class RunResult:
-    """
-    Hold the main artifacts returned by :func:`run`.
+    """Hold the main artifacts returned by :func:`run`.
 
     Attributes:
         experiment_name: Run name used during logging.
@@ -211,9 +211,9 @@ def run(cfg: RunCfg) -> RunResult:  # noqa: C901
             logger.info(f"Composition communication: {statistics['communication_scalars_per_window']:,} scalars per window")
 
         # TODO: Remove testing from this ??
-        logger.info(f"Loaded {train_dataset.get_n_patients()} for training")  # pyright: ignore[reportAttributeAccessIssue]
+        logger.info(f"Loaded {train_dataset.get_n_patients()} for training")
         if val_dataset is not None:
-            logger.info(f"Loaded {val_dataset.get_n_patients()} for validation")  # pyright: ignore[reportAttributeAccessIssue]
+            logger.info(f"Loaded {val_dataset.get_n_patients()} for validation")
         logger.info(f"Prepared {len(cfg.test_datasets)} test dataset(s)")
         summary_input, _ = cfg.model.input_spec()
         if isinstance(summary_input, dict):
@@ -297,7 +297,7 @@ def run(cfg: RunCfg) -> RunResult:  # noqa: C901
                         "train_loss": train_result["losses"],
                         "train_cm": train_result["outputs"],
                         "dataset": dataset_name,
-                        "classes": list(output_contract["classes"]) if output_contract is not None and output_contract["type"] == "single-head-multiclass" else train_dataset.get_classes(),  # pyright: ignore[reportAttributeAccessIssue]
+                        "classes": list(output_contract["classes"]) if output_contract is not None and output_contract["type"] == "single-head-multiclass" else train_dataset.get_classes(),
                         "path": os.path.join(cfg.log_path, cfg.experiment_name),
                     }
                     if len(cfg.test_repeats) > 1:

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -28,28 +28,21 @@ from sleepwalker.datasets.events import validate_event_labels
 from sleepwalker.utils import logger
 
 
-def summarize_dataset(  # noqa: ANN201
-    dataset_clazz,  # noqa: ANN001
-    edf_files,  # noqa: ANN001
+def summarize_dataset(
+    dataset_clazz: Callable[..., BaseDataset],
+    edf_files: list[str],
     batch_size: int = 128,
     estimate_class_frequencies: bool = False,
-):
+) -> dict[str, Any]:
     """Summarize a dataset: durations, signal inventory, and optionally class frequencies.
 
-    Parameters
-    ----------
-    dataset_clazz : type
-        Dataset class implementing `get_event_df()` and optionally `get_extra_event_df()`.
-    edf_files : list[str]
-        List of EDF file paths.
-    batch_size : int, default=128
-        Batch size for iteration when estimating class frequencies.
-    estimate_class_frequencies : bool, default=False
-        Whether to iterate over the dataset and compute event class distributions.
+    Args:
+        dataset_clazz: Dataset class implementing `get_event_df()` and optionally `get_extra_event_df()`.
+        edf_files: EDF file paths.
+        batch_size: Batch size used when estimating class frequencies.
+        estimate_class_frequencies: Whether to iterate over the dataset and count its classes.
 
-    Returns
-    -------
-    dict
+    Returns:
         {
             "meta": DataFrame with file-level info,
             "summary": {
@@ -125,12 +118,12 @@ def summarize_dataset(  # noqa: ANN201
         signal_coverage = dff.sort_values("coverage[%]", ascending=False)
 
         signal_summary = signal_coverage.copy()
-        signal_summary["sample_rate"] = [  # pyright: ignore[reportArgumentType, reportCallIssue]
+        signal_summary["sample_rate"] = pd.Series([
             sample_rates[0] if len(sample_rates) == 1 else sample_rates
             for sample_rates in (
                 sorted(signal_sample_rates[signal]) for signal in signal_summary.index
             )
-        ]
+        ], index=signal_summary.index)
     else:
         signal_coverage = pd.DataFrame(columns=["count", "coverage[%]"])
         signal_summary = pd.DataFrame(columns=["count", "coverage[%]", "sample_rate"])
@@ -275,18 +268,14 @@ def get_edf_files_in_repo(root: str|os.PathLike, recursive: bool = True, ending:
     - root: base directory containing EDF files
     - recursive: if True, traverse subdirectories
     - ending: Ending of the file. Typically .edf, but legacy use .rec
-    Returns a list of absolute filepaths ending with ".edf" (or .ending).
+    Returns paths that start with root, unsorted.
     """
     edfs: list[str] = []
     if recursive:
         for dirpath, _, files in os.walk(root):
-            for f in files:
-                if f.endswith(f"{ending}"):
-                    edfs.append(os.path.join(dirpath, f))
+            edfs.extend(os.path.join(dirpath, f) for f in files if f.endswith(f"{ending}"))
     else:
-        for f in os.listdir(root):
-            if f.endswith(f"{ending}"):
-                edfs.append(os.path.join(root, f))
+        edfs.extend(os.path.join(root, f) for f in os.listdir(root) if f.endswith(f"{ending}"))
 
     if len(edfs) == 0:
         logger.warning(f"No EDF files found in {root}. Is this expected?")
@@ -316,7 +305,7 @@ def random_split(
     test_frac: float = 0.3,
     seed: int | None = None,
     *,
-    dataset: Callable = BaseDataset,
+    dataset: type[BaseDataset] = BaseDataset,
 ) -> tuple[list[str], list[str]]:
     """Split recording paths while keeping each participant in one partition.
 
@@ -337,7 +326,7 @@ def random_split(
     return train, test
 
 
-def kfold_split(paths: list[str], n_splits: int = 5, *, dataset: Callable = BaseDataset) -> list[tuple[list[str], list[str]]]:
+def kfold_split(paths: list[str], n_splits: int = 5, *, dataset: type[BaseDataset] = BaseDataset) -> list[tuple[list[str], list[str]]]:
     """Return recording-path folds, keeping each participant's recordings together."""
     identities = {path: dataset.identify_patient(path) for path in paths}
     participants = sorted(set(identities.values()))
@@ -349,9 +338,7 @@ def kfold_split(paths: list[str], n_splits: int = 5, *, dataset: Callable = Base
         folds.append((train, test))
     return folds
 
-# def publish_split(all_patients: Sequence[str], include_patterns: Optional[Sequence[str]] = None) -> Tuple[List[List[str]], List[List[str]]]:
-#     pats = [p for p in all_patients if matches_any(p, include_patterns)]
-#     return [pats], [[]]
+
 
 def estimate_class_cnts(loader: DataLoader, classes: Sequence[str] | None = None) -> dict[str, float]:
     """Estimate multiclass target counts from a dataloader.
@@ -391,7 +378,7 @@ def estimate_class_cnts(loader: DataLoader, classes: Sequence[str] | None = None
         cname:c.item() for cname,c in zip(classes, class_cnts)
     }
 
-def dataloader_to_numpy(loader: DataLoader):  # noqa: ANN201
+def dataloader_to_numpy(loader: DataLoader) -> tuple[Any, Any, Any, list[Any], list[Any]]:
     X = []
     Y = []
     Y_extra = []
@@ -431,7 +418,7 @@ def value_to_numpy(value: Any) -> Any:
         return np.int64(value.value)
     return np.asarray(value)
 
-def stack_numpy_values(values: list[int], key: str) -> np.ndarray:
+def stack_numpy_values(values: Sequence[Any], key: str) -> np.ndarray:
     arrays = [value_to_numpy(v) for v in values]
     first = arrays[0]
     if np.asarray(first).ndim == 0:
@@ -442,7 +429,7 @@ def stack_numpy_values(values: list[int], key: str) -> np.ndarray:
         raise ValueError(f"Cannot stack exported values for key '{key}'. Ensure the field has a stable shape across items.") from exc
 
 
-def export_batch_collate(batch: list, extra_keys: Sequence[str] | None = None) -> dict[str, Any] | None:
+def export_batch_collate(batch: Sequence[Mapping[str, Any] | None], extra_keys: Sequence[str] | None = None) -> dict[str, Any] | None:
     """Collate a batch for cache export without losing selected metadata.
 
     Args:
@@ -459,9 +446,7 @@ def export_batch_collate(batch: list, extra_keys: Sequence[str] | None = None) -
     ignore_list = list(keep_ignored)
 
     if items:
-        for key in items[0].keys():
-            if key not in keep_stacked and key not in keep_ignored:
-                ignore_list.append(key)
+        ignore_list.extend(key for key in items[0] if key not in keep_stacked and key not in keep_ignored)
 
     return batch_collate(items, ignore_list=ignore_list)
 

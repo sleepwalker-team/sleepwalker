@@ -1,6 +1,7 @@
 """SHHS dataset adapter for NSRR and Profusion XML sidecars."""
 
 import os
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -10,7 +11,7 @@ from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.utils import NSRR_EVENT_LABELS, read_nsrr, read_profusion
 
 
-def correct_shhs_waveform(values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple:
+def correct_shhs_waveform(values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple[np.ndarray, str]:
     """Use relative units for SHHS respiratory inputs with missing dimensions.
 
     SHHS equipment documentation distinguishes older respiratory inputs from
@@ -27,7 +28,7 @@ def correct_shhs_waveform(values: np.ndarray, *, unit: str | None, is_recording:
     return values, "relative" if unit is None else unit
 
 
-def correct_shhs_saturation(values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple:
+def correct_shhs_saturation(values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple[np.ndarray, str]:
     """Declare missing SHHS SaO2/SpO2 dimensions as percent.
 
     Local October 2026 inspection found blank dimensions with a 0..100 physical
@@ -39,7 +40,7 @@ def correct_shhs_saturation(values: np.ndarray, *, unit: str | None, is_recordin
     return values, "%" if unit is None else unit
 
 
-def get_preprocessors(channel_name):  # noqa: ANN001, ANN201
+def get_preprocessors(channel_name: str) -> list[Callable[..., Any]]:
     """Return explicit unit-label corrections for one SHHS source channel."""
     if channel_name.upper() in {"AIRFLOW", "ABDO RES", "THOR RES"}:
         return [correct_shhs_waveform]

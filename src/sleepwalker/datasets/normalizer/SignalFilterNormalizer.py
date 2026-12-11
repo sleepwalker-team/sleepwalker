@@ -43,13 +43,14 @@ class SignalFilterNormalizer(Normalizer):
 
     def __init__(
         self,
+        *,
         fs: float,
         lowcut: float | None = None,
         highcut: float | None = None,
         notch_freq: float | None = None,
         band_order: int = 4,
         notch_q: int = 30,
-        clip_range: tuple | None = None,
+        clip_range: tuple[float, float] | None = None,
         normalize: bool = True,
         mean: float = 0.0,
         std: float = 1.0,
@@ -109,12 +110,14 @@ class SignalFilterNormalizer(Normalizer):
 
         return filtered
 
-    def __call__(self, values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple[np.ndarray, str | None]:
+    def __call__(self, values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple[np.ndarray, str | None] | None:
         """Filter and optionally standardize a single-channel signal.
 
         Args:
             values: Input array of shape ``(N, 1)``, where the single column holds
                 the signal samples.
+            unit: Unit of the input samples.
+            is_recording: Unused; part of the channel processor signature.
 
         Returns:
             The filtered array and its unit. Fixed standardization returns

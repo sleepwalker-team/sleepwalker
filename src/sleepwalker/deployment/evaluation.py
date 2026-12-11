@@ -4,12 +4,14 @@ import copy
 import json
 from collections.abc import Callable, Mapping
 from functools import partial
+from io import TextIOBase
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 import torch
+from jaxtyping import Int
 from sklearn.metrics import confusion_matrix
 
 from sleepwalker.config import (
@@ -21,10 +23,11 @@ from sleepwalker.config import (
     read_yaml,
     select_fold,
 )
+from sleepwalker.contract import validate_output_contract
 from sleepwalker.core.signal import read_edf_meta
+from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
-from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.deployment.package import PackagedModel
 from sleepwalker.metrics import (
     accuracy_from_confusion_matrix,
@@ -35,7 +38,7 @@ from sleepwalker.metrics import (
     recall_from_confusion_matrix,
     support_from_confusion_matrix,
 )
-from sleepwalker.prediction_transforms import apply_pipeline
+from sleepwalker.prediction_transforms import apply_pipeline, prefixed_columns
 from sleepwalker.trainer.utils.disk import NumpyEncoder
 from sleepwalker.trainer.utils.targets import prepare_target
 from sleepwalker.utils import logger
@@ -98,7 +101,7 @@ def build_dataset_arguments(spec: Mapping[str, Any]) -> tuple[str, dict[str, Any
     return name, arguments
 
 
-def build_evaluation_target(package: PackagedModel, entry: Mapping[str, Any], annotation_labels: list[str]) -> Callable:
+def build_evaluation_target(package: PackagedModel, entry: Mapping[str, Any], annotation_labels: list[str]) -> Callable[..., dict[str, Any] | None]:
     contract = copy.deepcopy(package.output_contract)
     if contract is None:
         raise TypeError(f"Package '{package.name}' does not contain a classifier.")
@@ -127,7 +130,7 @@ def validate_dataset_entry(entry: Mapping[str, Any]) -> None:
         raise ValueError("data.datasets must be a non-empty mapping of tasks to complete specifications.")
 
 
-def build_explicit_dataset(spec: Mapping[str, Any]):  # noqa: ANN201
+def build_explicit_dataset(spec: Mapping[str, Any]) -> BaseDataset:
     """Construct YAML preprocessing directly; never inherit package settings."""
     required = {"name", "channels", "sample_frequency", "offset_left", "offset_right", "stride", "resample_type"}
     missing = sorted(required - set(spec))
@@ -145,7 +148,7 @@ def build_explicit_dataset(spec: Mapping[str, Any]):  # noqa: ANN201
     return import_name(dataset_name)(**arguments)
 
 
-def prepare_dataset(package: PackagedModel, entry: Mapping[str, Any]) -> tuple:
+def prepare_dataset(package: PackagedModel, entry: Mapping[str, Any]) -> tuple[BaseDataset | PairedDataset, list[str], str | None]:
     validate_dataset_entry(entry)
     if isinstance(package.dataset, PairedDataset):
         if "datasets" not in entry or set(entry["datasets"]) != set(package.dataset.datasets):
@@ -177,11 +180,11 @@ def prepare_dataset(package: PackagedModel, entry: Mapping[str, Any]) -> tuple:
     return dataset, patients, selected_fold
 
 
-def write_record(handle, record: Mapping[str, Any]) -> None:  # noqa: ANN001
+def write_record(handle: TextIOBase, record: Mapping[str, Any]) -> None:
     handle.write(json.dumps(record, ensure_ascii=False, cls=NumpyEncoder) + "\n")
 
 
-def confusion_metrics(matrix: np.ndarray, classes: list[str]) -> dict[str, Any]:
+def confusion_metrics(matrix: Int[np.ndarray, "classes classes"], classes: list[str]) -> dict[str, Any]:
     matrix = np.asarray(matrix, dtype=np.int64)
     if matrix.shape != (len(classes), len(classes)):
         raise ValueError(f"Expected a {len(classes)}x{len(classes)} confusion matrix, got {matrix.shape}.")
@@ -222,10 +225,10 @@ def patient_classification_metrics(frame: pd.DataFrame, classes: list[str]) -> d
 
 def mean_patient_metrics(values: list[dict[str, Any]], classes: list[str]) -> dict[str, Any]:
     fields = ["accuracy", "f1_micro", "f1_macro", "cohen_kappa", "precision_macro", "recall_macro", "sensitivity_macro", "auroc_macro", "average_precision_macro"]
-    result = {field: float(np.mean([value[field] for value in values])) if values and all(value.get(field) is not None for value in values) else None for field in fields}
+    result: dict[str, Any] = {field: float(np.mean([value[field] for value in values])) if values and all(value.get(field) is not None for value in values) else None for field in fields}
     result["n_patients"] = len(values)
-    result["probability_mean_policy"] = "all_evaluated_patients; undefined constituent yields null"  # pyright: ignore[reportArgumentType]
-    result["per_class"] = {  # pyright: ignore[reportArgumentType]
+    result["probability_mean_policy"] = "all_evaluated_patients; undefined constituent yields null"
+    result["per_class"] = {
         name: {
             field: float(np.mean([value["per_class"][name][field] for value in values])) if values and all(value["per_class"][name].get(field) is not None for value in values) else None
             for field in ["precision", "recall", "sensitivity", "f1", "auroc", "average_precision"]
@@ -255,7 +258,7 @@ def task_resolutions(package: PackagedModel) -> dict[str, pd.Timedelta]:
     return {task: pd.to_timedelta(spec["step"]) for task, spec in contract["tasks"].items()}
 
 
-def expected_windows_by_patient(dataset: Any) -> dict[str, int]:
+def expected_windows_by_patient(dataset: BaseDataset | PairedDataset) -> dict[str, int]:
     return {str(file.path): int(upper - lower) for file, lower, upper in zip(dataset.edf_files, dataset.lower_bounds, dataset.upper_bounds)}
 
 
@@ -265,14 +268,14 @@ def predict_package(package: PackagedModel, data: Mapping[str, Any], test: Mappi
     if dataset.get_n_patients() == 0 or len(dataset) == 0:
         raise ValueError(f"Package '{package.name}' produced no evaluable windows.")
     expected = expected_windows_by_patient(dataset)
-    predictions, received = package.predict_dataset(dataset, batch_size=int(test.get("batch_size", 64)), num_workers=int(test.get("num_workers_dataloader", 0)), n_repeat=1, device=device, seed=seed, rejection_strategy="none", progress=True, progress_label=progress_label, return_received_windows=True)
+    predictions, received = package.predict_with_window_counts(dataset, batch_size=int(test.get("batch_size", 64)), num_workers=int(test.get("num_workers_dataloader", 0)), n_repeat=1, device=device, seed=seed, rejection_strategy="none", progress=True, progress_label=progress_label)
     if prediction_output is not None:
-        write_prediction_feather(prediction_output, predictions)  # pyright: ignore[reportArgumentType]
+        write_prediction_feather(prediction_output, predictions)
     coverage = {}
     for patient in patients:
         patient = str(patient)
         expected_count = int(expected.get(patient, 0))
-        received_count = int(received.get(patient, 0))  # pyright: ignore[reportAttributeAccessIssue]
+        received_count = int(received.get(patient, 0))
         missing = max(0, expected_count - received_count) if expected_count else 0
         coverage[patient] = {
             "initialized": patient in expected,
@@ -284,12 +287,12 @@ def predict_package(package: PackagedModel, data: Mapping[str, Any], test: Mappi
     package.model.to("cpu")
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
-    return predictions, coverage, task_resolutions(package), [str(patient) for patient in patients]  # pyright: ignore[reportReturnType]
+    return predictions, coverage, task_resolutions(package), [str(patient) for patient in patients]
 
 
-def merged_active_intervals(frame: pd.DataFrame, resolution: pd.Timedelta, active_classes: list[str]) -> tuple[np.ndarray, np.ndarray]:
-    probability_columns = [column for column in frame if column.startswith("prob__")]  # pyright: ignore[reportAttributeAccessIssue]
-    classes = [column.removeprefix("prob__") for column in probability_columns]  # pyright: ignore[reportAttributeAccessIssue]
+def merged_active_intervals(frame: pd.DataFrame, resolution: pd.Timedelta, active_classes: list[str]) -> tuple[Int[np.ndarray, " intervals"], Int[np.ndarray, " intervals"]]:
+    probability_columns = prefixed_columns(frame, "prob__")
+    classes = [column.removeprefix("prob__") for column in probability_columns]
     predictions = np.asarray(classes, dtype=object)[frame[probability_columns].to_numpy(dtype=float).argmax(axis=1)]
     active = np.isin(predictions, active_classes)
     starts = frame.loc[active, "time"].astype("int64").to_numpy()
@@ -309,7 +312,7 @@ def merged_active_intervals(frame: pd.DataFrame, resolution: pd.Timedelta, activ
     return np.asarray(merged_starts, dtype=np.int64), np.asarray(merged_ends, dtype=np.int64)
 
 
-def active_duration_at(values: np.ndarray, starts: np.ndarray, ends: np.ndarray) -> np.ndarray:
+def active_duration_at(values: Int[np.ndarray, " queries"], starts: Int[np.ndarray, " intervals"], ends: Int[np.ndarray, " intervals"]) -> Int[np.ndarray, " queries"]:
     if len(starts) == 0:
         return np.zeros(len(values), dtype=np.int64)
     durations = ends - starts
@@ -331,7 +334,7 @@ def condition_endpoint(child: pd.DataFrame, parent: pd.DataFrame, *, child_resol
     child_ends = child_starts + int(child_resolution.value)
     active_duration = active_duration_at(child_ends, starts, ends) - active_duration_at(child_starts, starts, ends)
     active = active_duration >= int(child_resolution.value * minimum_coverage)
-    probability_columns = [column for column in result if column.startswith("prob__")]  # pyright: ignore[reportAttributeAccessIssue]
+    probability_columns = prefixed_columns(result, "prob__")
     default_column = f"prob__{target_default}"
     result.loc[~active, probability_columns] = 0.0
     result.loc[~active, default_column] = 1.0
@@ -394,7 +397,7 @@ def apply_dependency_graph(frames: Mapping[str, pd.DataFrame], resolutions: Mapp
     return result
 
 
-def evaluate_predictions(handle, package: Any, dataset: Any, predictions: pd.DataFrame, analyses: list, *, dataset_label: str, fold, n_patients_requested: int) -> None:  # noqa: ANN001
+def evaluate_predictions(handle: TextIOBase, package: PackagedModel, dataset: Any, predictions: pd.DataFrame, analyses: list[tuple[str, list[Any]]], *, dataset_label: str, fold: str | None, n_patients_requested: int) -> None:
     """Analyze complete patient timelines and write patient/pooled JSONL metrics.
 
     Prediction, target preparation and cohort selection happen before this call.
@@ -441,7 +444,7 @@ def evaluate_predictions(handle, package: Any, dataset: Any, predictions: pd.Dat
         logger.progress_close()
 
 
-def analyze_patient(predictions: pd.DataFrame, resolutions: dict[str, Any], classes_by_task: dict[str, Any], pipeline: list, dependencies: list, patient: str = "") -> dict[str, Any]:
+def analyze_patient(predictions: pd.DataFrame, *, resolutions: dict[str, Any], classes_by_task: dict[str, Any], pipeline: list[Any], dependencies: list[dict[str, Any]], patient: str = "") -> dict[str, Any]:
     """Analyze one system timeline, then apply cross-task dependencies."""
     frames = {}
     for task, classes in classes_by_task.items():

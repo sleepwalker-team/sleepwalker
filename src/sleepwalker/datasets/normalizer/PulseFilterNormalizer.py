@@ -21,5 +21,5 @@ class PulseFilterNormalizer(SignalFilterNormalizer):
             `normalize`, `mean`, `std`).
     """
 
-    def __init__(self, fs, lowcut: float = 0.5, highcut: float = 8.0, band_order: int = 4, **kwargs: Any) -> None:  # noqa: ANN001
+    def __init__(self, fs: float, lowcut: float = 0.5, highcut: float = 8.0, band_order: int = 4, **kwargs: Any) -> None:
         super().__init__(fs=fs, lowcut=lowcut, highcut=highcut, band_order=band_order, **kwargs)

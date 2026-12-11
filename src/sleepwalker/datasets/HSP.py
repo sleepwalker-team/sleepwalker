@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import multiprocessing
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from os.path import basename
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from sleepwalker.datasets.events import SLEEP_STAGE_LABELS
@@ -194,7 +195,6 @@ def hsp_path_preference(edf_path: str) -> tuple[int, str]:
 
 def get_annotated_hsp_edf_files(root: str | Path, recursive: bool = True) -> list[str]:
     """List unique HSP EDF records that have an annotation sidecar."""
-
     records: dict[str, str] = {}
     for edf_path in sorted(get_edf_files_in_repo(str(root), recursive=recursive),key=hsp_path_preference):
         if get_hsp_annotation_path(edf_path) is None:
@@ -329,10 +329,10 @@ def get_hsp_annotation_label_counts(annotation_path: str | Path) -> dict[str, in
         raise ValueError(f"Annotation file has no Label/event column: {annotation_path}")
     df["Label"] = df["Label"].astype(str).str.lower()
     df = map_hsp_sane_labels(df)
-    return df["Label"].value_counts().sort_index().astype(int).to_dict()  # pyright: ignore[reportReturnType]
+    return {str(label): int(count) for label, count in df["Label"].value_counts().sort_index().items()}
 
 
-def hsp_normalizer(channel_name: str, sample_frequency: float):  # noqa: ANN201
+def hsp_normalizer(channel_name: str, sample_frequency: float) -> Callable[..., Any] | None:
     """Return a convenience normalizer for an HSP channel.
 
     The defaults below mirror the pragmatic Ruhrlandklinik helper: EEG/EOG use
@@ -381,7 +381,7 @@ def hsp_group_name(subgroup: str, grouped: bool) -> str | None:
         return "Pulse"
     return None
 
-def correct_hsp_saturation(values, *, unit: str | None, is_recording):  # noqa: ANN001, ANN201
+def correct_hsp_saturation(values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple[np.ndarray, str | None]:
     """Correct the known HSP saturation microvolt label to percent.
 
     Local HSP EDF inspection found SaO2/SpO2 percentage samples labelled uV.
@@ -398,9 +398,9 @@ def get_preprocessors(
     channel_name: str,
     group_name: str | None,
     normalize: bool,
-    override_normalize: dict[str, object | None] | None,
+    override_normalize: Mapping[str, Callable[..., Any] | None] | None,
     sample_frequency: float,
-) -> list:
+) -> list[Callable[..., Any]]:
     """Resolve the effective normalizer for one HSP channel."""
     value = hsp_normalizer(channel_name, sample_frequency) if normalize else None
     if override_normalize is not None:
@@ -409,7 +409,7 @@ def get_preprocessors(
         elif group_name is not None and group_name in override_normalize:
             value = override_normalize[group_name]
     target = "%" if channel_name in HSP_CHANNEL_GROUPS["spo2"] else "uV"
-    correction = [correct_hsp_saturation] if channel_name in HSP_CHANNEL_GROUPS["spo2"] else []
+    correction: list[Callable[..., Any]] = [correct_hsp_saturation] if channel_name in HSP_CHANNEL_GROUPS["spo2"] else []
     return correction + [ConvertUnit(target)] + ([] if value is None else [value])
 
 
@@ -418,7 +418,7 @@ def get_channels(
     grouped: bool,
     normalize: bool,
     sample_frequency: float,
-    override_normalize: dict[str, object | None] | None = None,
+    override_normalize: Mapping[str, Callable[..., Any] | None] | None = None,
 ) -> list[ChannelConfig]:
     """Build HSP channel configurations from groups and/or channel names.
 
@@ -505,8 +505,7 @@ def get_channels(
     return requested
 
 class HSP(BaseDataset):
-    '''
-    Summary of core statistics for this dataset.
+    """Summary of core statistics for this dataset.
 
         Durations:
             min     : 0 days 00:01:30
@@ -2142,7 +2141,7 @@ class HSP(BaseDataset):
             - desaturation - min 89.0 % - drop -4.0 % - 1003
             - new sensitivity 150 µvp-p e1-m2 - 1002
             - new sensitivity 50 µvp-p chin1-chin3, new high filters 50.0hz notch 60hz chin1-chin3 - 1001
-    '''
+    """
     @staticmethod
     def identify_patient(recording_path: str) -> str:
         """Group all sessions under the same HSP sub-* directory."""

@@ -4,6 +4,8 @@ from copy import deepcopy
 from typing import Any
 
 import torch
+from jaxtyping import Float
+from torch import nn
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel
 
@@ -18,7 +20,7 @@ class ProbabilityCompositionModel(BaseModel, ClassifierModel):
     loading, timestamps, and dataset construction belong to deployment.composition.
     """
 
-    def __init__(self, *, experts: dict[str, Any], input_shapes: dict[str, Any], native_lengths: dict[str, int], outputs: dict[str, Any], output_resamplers: dict[str, Any], resamplers: dict[str, Any], regime: str, context_init_std: float = 0.005) -> None:
+    def __init__(self, *, experts: dict[str, nn.Module], input_shapes: dict[str, Any], native_lengths: dict[str, int], outputs: dict[str, Any], output_resamplers: dict[str, Any], resamplers: dict[str, Any], regime: str, context_init_std: float = 0.005) -> None:
         super().__init__()
         if regime not in {"frozen", "task-local", "joint"}:
             raise ValueError("regime must be frozen, task-local, or joint.")
@@ -45,19 +47,19 @@ class ProbabilityCompositionModel(BaseModel, ClassifierModel):
                 head.bias.zero_()
             self.correction_heads[target] = head
         if self.regime == "frozen":
-            self.experts.requires_grad_(False)
+            self.experts.requires_grad_(requires_grad=False)
             self.experts.eval()
 
-    def train(self, mode: bool = True):  # noqa: ANN201
+    def train(self, mode: bool = True) -> "ProbabilityCompositionModel":
         super().train(mode)
         if self.regime == "frozen":
             self.experts.eval()
         return self
 
-    def input_spec(self) -> tuple:  # pyright: ignore[reportIncompatibleMethodOverride]
+    def input_spec(self) -> tuple:
         return self.input_shapes, {"layout": "mapping", "inputs": list(self.expert_names)}
 
-    def compute(self, x: dict[str, Any]) -> dict[str, Any]:  # pyright: ignore[reportIncompatibleMethodOverride]
+    def compute(self, x: dict[str, Float[torch.Tensor, "batch _ _ _"]]) -> dict[str, Float[torch.Tensor, "batch _ _"]]:
         if set(x) != set(self.expert_names):
             raise ValueError(f"Probability composition expected inputs {self.expert_names}, got {sorted(x)}.")
         logits, probabilities = {}, {}
@@ -81,5 +83,5 @@ class ProbabilityCompositionModel(BaseModel, ClassifierModel):
             for target in self.expert_names
         }
 
-    def communication_scalars(self):  # noqa: ANN201
+    def communication_scalars(self) -> int:
         return sum(output["sequence_len"] * sum(len(self.outputs[source]["classes"]) for source in self.expert_names if source != target) for target, output in self.outputs.items())

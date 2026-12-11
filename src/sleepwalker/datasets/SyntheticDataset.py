@@ -12,12 +12,12 @@ from .Basedataset import BaseDataset
 
 
 def load_stages(edf_path: str, start_datetime: pd.Timestamp, basename:str = "stages") -> pd.DataFrame:
-    """
-    Load sleep stages corresponding to an EDF file.
+    """Load sleep stages corresponding to an EDF file.
 
     Args:
         edf_path: Path to EDF file, e.g. ".../signals_03.edf"
         start_datetime: Start datetime of the EDF recording
+        basename: Prefix of the stage file, as in ``stages_03.txt``
 
     Returns:
         pd.DataFrame with columns [Label, Starttime, Endtime, Duration]
@@ -62,8 +62,7 @@ def load_stages(edf_path: str, start_datetime: pd.Timestamp, basename:str = "sta
     return result
 
 class SyntheticDataset(BaseDataset):
-    """
-    Synthetic dataset for testing models and trainers without EDF dependencies.
+    """Synthetic dataset for testing models and trainers without EDF dependencies.
 
     It simulates EDF-like inputs and event DataFrames. Both main events
     and optional extra events can be generated.
@@ -80,12 +79,9 @@ class SyntheticDataset(BaseDataset):
         self._has_extra = has_extra
         super().__init__(**kwargs)
 
-    def supported_events(self) -> list[str]:
-        return ["wake", "n1", "n2", "n3", "rem"]
-
-    def get_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
-        """Load the primary stage annotations for one synthetic EDF path."""
-        return load_stages(edf_path=edf_path, start_datetime=start_datetime)
+    def has_extra_target(self) -> bool:
+        """Return whether this dataset exposes secondary target annotations."""
+        return self._has_extra
 
     def get_extra_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame | None:
         """Load the secondary stage annotations when enabled."""
@@ -96,6 +92,9 @@ class SyntheticDataset(BaseDataset):
         except FileNotFoundError:
             return None
 
-    def has_extra_target(self) -> bool:
-        """Return whether this dataset exposes secondary target annotations."""
-        return self._has_extra
+    def supported_events(self) -> list[str]:
+        return ["wake", "n1", "n2", "n3", "rem"]
+
+    def get_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
+        """Load the primary stage annotations for one synthetic EDF path."""
+        return load_stages(edf_path=edf_path, start_datetime=start_datetime)

@@ -10,8 +10,8 @@ from sleepwalker.datasets.events import (
     exclude_events_on_wake,
     merge_event_intervals,
 )
-from sleepwalker.trainer.utils.filtering import trim_event
 from sleepwalker.training.callbacks import prepare_sleep_events
+from sleepwalker.training.filtering import trim_event
 
 
 def event_table(rows, *, timezone=None):

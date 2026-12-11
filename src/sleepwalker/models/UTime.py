@@ -4,8 +4,10 @@ import math
 
 import pandas as pd
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from einops import rearrange
+from jaxtyping import Float
+from torch import nn
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 
@@ -19,7 +21,7 @@ class ChannelWiseNormalization(nn.Module):
         self.gamma = nn.Parameter(torch.ones(num_channels))
         self.beta = nn.Parameter(torch.zeros(num_channels))
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch channels time"]) -> Float[torch.Tensor, "batch channels time"]:
         # x has shape (batch_size, num_channels, time_steps)
         mean = x.mean(dim=2, keepdim=True)
         var = x.var(dim=2, keepdim=True, unbiased=False)
@@ -29,11 +31,11 @@ class ChannelWiseNormalization(nn.Module):
 class Conv1dLayerNorm(nn.Module):
     """Apply ``LayerNorm`` to a ``Conv1d`` tensor by permuting dimensions."""
 
-    def __init__(self, num_channels) -> None:  # noqa: ANN001
+    def __init__(self, num_channels: int) -> None:
         super().__init__()
         self.layer_norm = nn.LayerNorm(num_channels)
 
-    def forward(self, x: torch.Tensor):  # noqa: ANN201
+    def forward(self, x: Float[torch.Tensor, "batch channels time"]) -> Float[torch.Tensor, "batch channels time"]:
         # Permute to [batch_size, length, channels] for LayerNorm
         x = x.permute(0, 2, 1)
         x = self.layer_norm(x)
@@ -43,7 +45,7 @@ class Conv1dLayerNorm(nn.Module):
 class DepthwiseSeparableConv1d(nn.Module):
     """Implement a depthwise-separable 1D convolution."""
 
-    def __init__(self, in_channels, out_channels, kernel_size, stride: int = 1, padding: int = 0, dilation: int = 1, bias: bool = True) -> None:  # noqa: ANN001
+    def __init__(self, in_channels: int, out_channels: int, *, kernel_size: int, stride: int = 1, padding: int = 0, dilation: int = 1, bias: bool = True) -> None:
         super().__init__()
 
         # Depthwise convolution: one filter per input channel
@@ -66,14 +68,14 @@ class DepthwiseSeparableConv1d(nn.Module):
             bias=bias
         )
 
-    def forward(self, x: torch.Tensor):  # noqa: ANN201
+    def forward(self, x: Float[torch.Tensor, "batch in_channels time"]) -> Float[torch.Tensor, "batch out_channels out_time"]:
         x = self.depthwise(x)
         return self.pointwise(x)
 
 class ConvBlock(nn.Module):
     """Stack two 1D convolutions with optional normalization and dropout."""
 
-    def __init__(self, in_channels: int, out_channels: int, activation: str, norm: str, dropout_p: float, kernel_size: int, conv: str) -> None:
+    def __init__(self, in_channels: int, out_channels: int, *, activation: str, norm: str, dropout_p: float, kernel_size: int, conv: str) -> None:
         super().__init__()
         if activation == "relu":
             self.act = nn.ReLU()
@@ -108,7 +110,7 @@ class ConvBlock(nn.Module):
             self.conv1 = nn.Conv1d(in_channels, out_channels, kernel_size=kernel_size, padding=kernel_size//2)
             self.conv2 = nn.Conv1d(out_channels, out_channels, kernel_size=kernel_size, padding=kernel_size//2)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch in_channels time"]) -> Float[torch.Tensor, "batch out_channels out_time"]:
         x = self.conv1(x)
         if self.norm1:
             x = self.norm1(x)
@@ -127,21 +129,21 @@ class ConvBlock(nn.Module):
 class Encoder(nn.Module):
     """Encode a sequence while storing skip connections for the decoder."""
 
-    def __init__(self, in_channels: int, n_channels: list[int], maxpool: list[int], activation: str, norm: str, dropout_p: float, kernel_size: list[int], conv: str) -> None:
+    def __init__(self, in_channels: int, n_channels: list[int], *, maxpool: list[int], activation: str, norm: str, dropout_p: float, kernel_size: list[int], conv: str) -> None:
         super().__init__()
         layers = []
         self.pools = []
 
         for i in range(len(n_channels)-1):
             if conv == "depthwise-first" and i == 0:
-                layers.append(ConvBlock(n_channels[i],n_channels[i+1], activation, norm, dropout_p, kernel_size[i], "depthwise"))
+                layers.append(ConvBlock(n_channels[i], n_channels[i+1], activation=activation, norm=norm, dropout_p=dropout_p, kernel_size=kernel_size[i], conv="depthwise"))
             else:
-                layers.append(ConvBlock(n_channels[i],n_channels[i+1], activation, norm, dropout_p, kernel_size[i], conv))
+                layers.append(ConvBlock(n_channels[i], n_channels[i+1], activation=activation, norm=norm, dropout_p=dropout_p, kernel_size=kernel_size[i], conv=conv))
             self.pools.append(nn.MaxPool1d(maxpool[i]))
 
         self.enc_blocks = nn.ModuleList(layers)
 
-    def forward(self, x: torch.Tensor) -> tuple:
+    def forward(self, x: Float[torch.Tensor, "batch channels time"]) -> tuple[Float[torch.Tensor, "batch width tokens"], list[Float[torch.Tensor, "batch _ _"]]]:
         connections = []
         for block, pool in zip(self.enc_blocks, self.pools):
             x = block(x)
@@ -154,7 +156,7 @@ class Encoder(nn.Module):
 class Decoder(nn.Module):
     """Decode bottleneck features back to the input resolution."""
 
-    def __init__(self, n_channels: list[int], upsample: list[int], activation: str, norm: str, dropout_p: float, kernel_size: list[int], conv: str) -> None:
+    def __init__(self, n_channels: list[int], *, upsample: list[int], activation: str, norm: str, dropout_p: float, kernel_size: list[int], conv: str) -> None:
         super().__init__()
         self.upsample = nn.ModuleList()
         self.dec_blocks = nn.ModuleList()
@@ -166,11 +168,11 @@ class Decoder(nn.Module):
             self.upsample.append(torch.nn.Upsample(scale_factor=rev_upsample[i], mode="nearest"))
 
             if conv == "depthwise-first" and i == (len(rev_n_channels) - 2):
-                self.dec_blocks.append(ConvBlock(2*rev_n_channels[i], rev_n_channels[i+1], activation, norm, dropout_p, rev_kernel_size[i], "depthwise"))
+                self.dec_blocks.append(ConvBlock(2*rev_n_channels[i], rev_n_channels[i+1], activation=activation, norm=norm, dropout_p=dropout_p, kernel_size=rev_kernel_size[i], conv="depthwise"))
             else:
-                self.dec_blocks.append(ConvBlock(2*rev_n_channels[i], rev_n_channels[i+1], activation, norm, dropout_p, rev_kernel_size[i], conv))
+                self.dec_blocks.append(ConvBlock(2*rev_n_channels[i], rev_n_channels[i+1], activation=activation, norm=norm, dropout_p=dropout_p, kernel_size=rev_kernel_size[i], conv=conv))
 
-    def forward(self, x: torch.Tensor, connections: list) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch width tokens"], connections: list[Float[torch.Tensor, "batch _ _"]]) -> Float[torch.Tensor, "batch out_channels time"]:
         connections = list(reversed(connections))
 
         for upsample, dec_block, conn in zip(self.upsample, self.dec_blocks, connections):
@@ -217,6 +219,7 @@ class UTime(BaseModel, EmbeddingModel, ClassifierModel):
             ``sequence_len * epoch_len`` centered within the decoded input.
     """
     def __init__(self,  # noqa: C901
+        *,
         ts_len: int,
         n_channels: int,
         sampling_frequency: int | str,
@@ -224,7 +227,7 @@ class UTime(BaseModel, EmbeddingModel, ClassifierModel):
         activation: str = "relu",
         norm: str = "channel",
         channel: int | list[int] = 32,
-        n_layers = None,  # noqa: ANN001
+        n_layers: int | None = None,
         maxpool: int | list[int] = 4,
         dropout_p: float = 0.2,
         kernel: int | list[int] = 5,
@@ -264,17 +267,17 @@ class UTime(BaseModel, EmbeddingModel, ClassifierModel):
         if isinstance(kernel, int):
             kernel = [kernel for _ in range(n_layers)]
 
-        if not isinstance(channel, list) and n_layers is not None:
+        if isinstance(channel, int):
             channel = [channel * 2 ** i for i in range(n_layers)]
 
-        if len(kernel) != len(maxpool) or len(kernel) != len(channel):  # pyright: ignore[reportArgumentType]
-            raise ValueError(f"UTime requires one kernel and pooling factor per channel level, got channels={len(channel)}, kernels={len(kernel)}, pools={len(maxpool)}.")  # pyright: ignore[reportArgumentType]
+        if len(kernel) != len(maxpool) or len(kernel) != len(channel):
+            raise ValueError(f"UTime requires one kernel and pooling factor per channel level, got channels={len(channel)}, kernels={len(kernel)}, pools={len(maxpool)}.")
 
         channel = [self.n_channels] + channel
 
         self.epoch_len_str = epoch_len
         if self.epoch_len_str is not None:
-            self.epoch_len_s = pd.to_timedelta(epoch_len).total_seconds()  # pyright: ignore[reportArgumentType, reportCallIssue]
+            self.epoch_len_s = pd.to_timedelta(self.epoch_len_str).total_seconds()
             samples_per_epoch = self.epoch_len_s / self.fs.total_seconds()
             rounded_samples = round(samples_per_epoch)
             if samples_per_epoch <= 0 or not math.isclose(samples_per_epoch, rounded_samples, rel_tol=0, abs_tol=1e-6):
@@ -286,9 +289,9 @@ class UTime(BaseModel, EmbeddingModel, ClassifierModel):
             self.samples_per_epoch = None
 
         # TODO ADD dilation size
-        self.encoder = Encoder(self.n_channels, channel, maxpool, activation, norm, dropout_p, kernel, conv)
-        self.bottleneck = ConvBlock(channel[-1], channel[-1], activation, norm, dropout_p, kernel[-1], "depthwise" if conv == "depthwise" else "regular")
-        self.decoder = Decoder(channel, maxpool, activation, norm, dropout_p, kernel, conv)
+        self.encoder = Encoder(self.n_channels, channel, maxpool=maxpool, activation=activation, norm=norm, dropout_p=dropout_p, kernel_size=kernel, conv=conv)
+        self.bottleneck = ConvBlock(channel[-1], channel[-1], activation=activation, norm=norm, dropout_p=dropout_p, kernel_size=kernel[-1], conv="depthwise" if conv == "depthwise" else "regular")
+        self.decoder = Decoder(channel, upsample=maxpool, activation=activation, norm=norm, dropout_p=dropout_p, kernel_size=kernel, conv=conv)
 
         if self.epoch_len_s is None:
             if self.classes is not None:
@@ -305,7 +308,7 @@ class UTime(BaseModel, EmbeddingModel, ClassifierModel):
                 raise ValueError(f"sequence_len={self.sequence_len} and epoch_len={epoch_len} require {output_samples} samples, but ts_len={self.ts_len}.")
             self._feature_dim = self.sequence_len * mlp_size
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
         """Compute pooled or sequence-aligned features from raw windows.
 
         Args:
@@ -337,7 +340,7 @@ class UTime(BaseModel, EmbeddingModel, ClassifierModel):
             start = (x.shape[-1] - output_samples) // 2
             x = x[..., start:start + output_samples]
             x = self.avg_pool(x)
-            x = x.transpose(1, 2).reshape(B, -1)
+            x = rearrange(x, "batch features steps -> batch (steps features)")
         else:
             x = x.mean(dim=2)
         return x
@@ -353,7 +356,7 @@ class UTime(BaseModel, EmbeddingModel, ClassifierModel):
             {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels},
         )
 
-    def compute(self, x: torch.Tensor) -> torch.Tensor:
+    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps classes"]:
         features = self.encode(x)
         if self.classes is None:
             raise ValueError("UTime classification requires classes to be set.")

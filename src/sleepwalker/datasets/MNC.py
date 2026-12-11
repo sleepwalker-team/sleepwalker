@@ -11,9 +11,7 @@ from sleepwalker.datasets.events import decode_event_labels
 
 
 def read_mnc(xml_path: str, start_date: datetime) -> pd.DataFrame:
-    """
-    Reads MNC XML sleep annotation files and returns a DataFrame with
-    proper absolute timestamps.
+    """Read an MNC XML annotation file into a table with absolute timestamps.
 
     Args:
         xml_path: Path to the XML annotation file.
@@ -83,7 +81,8 @@ MNC_EVENT_LABELS = {"wake": "wake", "nrem1": "n1", "nrem2": "n2", "nrem3": "n3",
 
 
 class MNC(BaseDataset):
-    """
+    """MNC dataset.
+
     Dataset URL:
         https://sleepdata.org/datasets/mnc/pages/README.md
         https://sleepdata.org/datasets/mnc/pages/montage-and-sampling-rate-information.md

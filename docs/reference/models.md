@@ -1,6 +1,6 @@
 # Models
 
-All Sleepwalker models follow the same input convention: a `[B, T, C]` tensor (batch, time, channel — the `"BTC"` layout), where \(T = \operatorname{round}(\texttt{total\_input} \cdot f_s)\) and \(C\) is the number of logical channels. What a model does with that tensor is declared through two capability markers: [`ClassifierModel`](#classifier-model) means "`forward()` returns classification logits", and [`EmbeddingModel`](#embedding-model) means the model also exposes `features()` for embedding extraction. A model can be both, which is the common case: the same backbone supports a classification head and downstream embedding use.
+All Sleepwalker models follow the same input convention: a `[B, T, C]` tensor (batch, time, channel — the `"BTC"` layout), where \(T = \operatorname{round}(\texttt{window\_size} \cdot f_s)\) and \(C\) is the number of logical channels. What a model does with that tensor is declared through two capability markers: [`ClassifierModel`](#classifier-model) means "`forward()` returns classification logits", and [`EmbeddingModel`](#embedding-model) means the model also exposes `features()` for embedding extraction. A model can be both, which is the common case: the same backbone supports a classification head and downstream embedding use.
 
 Models are selected in YAML by their **fully qualified import path** (`sleepwalker.models.UTime.UTime`); there is no short-name registry. The user-facing guide for these concepts is [Models: classification and embeddings](../how-to/models.md); this page is the generated reference.
 
@@ -41,7 +41,7 @@ documents source topology, geometry, stages and protocol differences.
 
 ## Classification models
 
-Every supervised classifier below is sequence-capable: `sequence_len = 1` produces one label per input window, `sequence_len = S` produces \(S\) center-aligned step logits. All return `[B, S, K]` logits from `compute()`.
+Every supervised classifier below is sequence-capable: `sequence_len = 1` produces one label per input window, `sequence_len = S` produces \(S\) step logits. All return `[B, S, K]` logits from `compute()`.
 
 | Model | Capabilities | Built-in preprocessors | Notes |
 | --- | --- | --- | --- |
@@ -99,7 +99,7 @@ Every supervised classifier below is sequence-capable: `sequence_len = 1` produc
 
 ### `MaskedAutoencoder` {#maskedautoencoder}
 
-A plain `nn.Module` (not a `BaseModel`): preprocessors are a `ModuleDict` keyed by **modality**, and every call takes an explicit modality name — `forward(x, modality)` returns `(patches, mask)` for reconstruction training, `embed(x, modality)` returns latents `[B, N, enc_dim, D]`.
+A plain `nn.Module` (not a `BaseModel`): preprocessors are a `ModuleDict` keyed by **modality**, and every call takes an explicit modality name — `forward(x, modality)` returns `(patches, mask)` for reconstruction training, `embed(x, modality)` returns latents `[B, N, enc_dim, D]` (batch, time tokens, features, channels).
 
 ::: sleepwalker.models.MaskedAutoencoder.MaskedAutoencoder
     options:

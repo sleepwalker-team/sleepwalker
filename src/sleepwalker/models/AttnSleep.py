@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from einops import rearrange
+from jaxtyping import Float
+from torch import nn
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 
@@ -22,7 +23,7 @@ class SELayer(nn.Module):
             nn.Sigmoid(),
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch channels time"]) -> Float[torch.Tensor, "batch channels time"]:
         b, c, _ = x.size()
         y = self.avg_pool(x).view(b, c)
         y = self.fc(y).view(b, c, 1)
@@ -31,7 +32,7 @@ class SELayer(nn.Module):
 
 class SEBasicBlock(nn.Module):
     """Residual 1D block with squeeze-and-excitation."""
-    def __init__(self, inplanes: int, planes: int, stride: int = 1, downsample=None, reduction: int = 16) -> None:  # noqa: ANN001
+    def __init__(self, inplanes: int, planes: int, stride: int = 1, downsample: nn.Module | None = None, reduction: int = 16) -> None:
         super().__init__()
         self.conv1 = nn.Conv1d(inplanes, planes, kernel_size=3, stride=stride, padding=1)
         self.bn1 = nn.BatchNorm1d(planes)
@@ -41,7 +42,7 @@ class SEBasicBlock(nn.Module):
         self.se = SELayer(planes, reduction)
         self.downsample = downsample
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch in_channels time"]) -> Float[torch.Tensor, "batch out_channels time"]:
         residual = x
         out = self.relu(self.bn1(self.conv1(x)))
         out = self.se(self.bn2(self.conv2(out)))
@@ -87,13 +88,13 @@ class MRCNN(nn.Module):
         self.inplanes = 128
         self.AFR = self.make_layer(SEBasicBlock, afr_reduced_cnn_size, 1)
 
-    def make_layer(self, block: Callable, planes: int, blocks: int):  # noqa: ANN201
+    def make_layer(self, block: type[SEBasicBlock], planes: int, blocks: int) -> nn.Sequential:
         downsample = nn.Sequential(nn.Conv1d(self.inplanes, planes, kernel_size=1, bias=False), nn.BatchNorm1d(planes))
         layers = [block(self.inplanes, planes, downsample=downsample)]
         layers += [block(planes, planes) for _ in range(1, blocks)]
         return nn.Sequential(*layers)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch channels time"]) -> Float[torch.Tensor, "batch features tokens"]:
         x1 = self.features1(x)
         x2 = self.features2(x)
         x = torch.cat((x1, x2), dim=2)
@@ -105,29 +106,29 @@ class MultiHeadedAttention(nn.Module):
     """Standard multi-head self-attention block."""
     def __init__(self, h: int, d_model: int, dropout: float = 0.1) -> None:
         super().__init__()
-        assert d_model % h == 0
+        if d_model % h != 0:
+            raise ValueError(f"d_model ({d_model}) must be divisible by the number of heads ({h}).")
         self.d_k = d_model // h
         self.h = h
         self.linears = nn.ModuleList([nn.Linear(d_model, d_model) for _ in range(4)])
         self.dropout = nn.Dropout(dropout)
 
-    def forward(self, query: torch.Tensor, key: torch.Tensor, value: torch.Tensor) -> torch.Tensor:
-        nbatches = query.size(0)
+    def forward(self, query: Float[torch.Tensor, "batch tokens width"], key: Float[torch.Tensor, "batch tokens width"], value: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
         query, key, value = [
-            lin(x).view(nbatches, -1, self.h, self.d_k).transpose(1, 2)
+            rearrange(lin(x), "batch tokens (heads width) -> batch heads tokens width", heads=self.h)
             for lin, x in zip(self.linears, (query, key, value))
         ]
         scores = torch.matmul(query, key.transpose(-2, -1)) / math.sqrt(self.d_k)
         p_attn = F.softmax(scores, dim=-1)
         p_attn = self.dropout(p_attn)
         x = torch.matmul(p_attn, value)
-        x = x.transpose(1, 2).contiguous().view(nbatches, -1, self.h * self.d_k)
+        x = rearrange(x, "batch heads tokens width -> batch tokens (heads width)")
         return self.linears[-1](x)
 
 
 class EncoderLayer(nn.Module):
     """Transformer-style encoder layer used in the temporal encoder."""
-    def __init__(self, d_model: int, self_attn, feed_forward, dropout: float) -> None:  # noqa: ANN001
+    def __init__(self, d_model: int, self_attn: MultiHeadedAttention, feed_forward: PositionwiseFeedForward, dropout: float) -> None:
         super().__init__()
         self.self_attn = self_attn
         self.feed_forward = feed_forward
@@ -136,7 +137,7 @@ class EncoderLayer(nn.Module):
         self.dropout1 = nn.Dropout(dropout)
         self.dropout2 = nn.Dropout(dropout)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
         x2 = self.norm1(x)
         x = x + self.dropout1(self.self_attn(x2, x2, x2))
         x2 = self.norm2(x)
@@ -145,12 +146,12 @@ class EncoderLayer(nn.Module):
 
 class TCE(nn.Module):
     """Stack of temporal-context encoder layers."""
-    def __init__(self, layer, N: int) -> None:  # noqa: ANN001
+    def __init__(self, layer: EncoderLayer, N: int) -> None:
         super().__init__()
         self.layers = nn.ModuleList([layer for _ in range(N)])
-        self.norm = nn.LayerNorm(layer.self_attn.linears[0].in_features)
+        self.norm = nn.LayerNorm(layer.norm1.normalized_shape[-1])
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
         for layer in self.layers:
             x = layer(x)
         return self.norm(x)
@@ -164,12 +165,13 @@ class PositionwiseFeedForward(nn.Module):
         self.w_2 = nn.Linear(d_ff, d_model)
         self.dropout = nn.Dropout(dropout)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
         return self.w_2(self.dropout(F.relu(self.w_1(x))))
 
 
 class AttnSleep(BaseModel, EmbeddingModel, ClassifierModel):
-    """
+    """AttnSleep model.
+
     Paper: An Attention-Based Deep Learning Approach for Sleep Stage Classification With Single-Channel EEG by Eldele et al. in IEEE TRANSACTIONS ON NEURAL SYSTEMS AND REHABILITATION ENGINEERING 2021
     Code: https://github.com/emadeldeen24/AttnSleep
 
@@ -195,7 +197,7 @@ class AttnSleep(BaseModel, EmbeddingModel, ClassifierModel):
         h: int = 5,
         dropout: float = 0.1,
         afr_reduced_cnn_size: int = 30,
-        preprocessors=None,  # noqa: ANN001
+        preprocessors: list[nn.Module] | None = None,
         sequence_len: int = 1,
     ) -> None:
         """Construct the AttnSleep architecture.
@@ -210,6 +212,7 @@ class AttnSleep(BaseModel, EmbeddingModel, ClassifierModel):
             dropout: Dropout probability.
             afr_reduced_cnn_size: Output width of the CNN reduction block.
             preprocessors: Optional externally supplied preprocessors.
+            sequence_len: Number of center-aligned epochs to return.
         """
         super().__init__(preprocessors=preprocessors)
         self.ts_len = ts_len
@@ -240,7 +243,7 @@ class AttnSleep(BaseModel, EmbeddingModel, ClassifierModel):
         self._feature_dim = flatten_len
         self.fc = nn.Linear(flatten_len, self.sequence_len * len(self.classes)) if self.classes is not None else None
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
         """Compute AttnSleep features from one input batch."""
         x = x.transpose(1, 2)
         x_feat = self.mrcnn(x)
@@ -261,7 +264,7 @@ class AttnSleep(BaseModel, EmbeddingModel, ClassifierModel):
             {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels},
         )
 
-    def compute(self, x: torch.Tensor) -> torch.Tensor:
+    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps classes"]:
         """Encode preprocessed inputs and map them to class logits."""
         x = self.encode(x)
         if self.fc is None or self.classes is None:

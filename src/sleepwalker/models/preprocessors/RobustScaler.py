@@ -1,8 +1,9 @@
 """Online robust scaling preprocessor based on running quantile estimates."""
 
-from typing import Any
+from collections.abc import Sequence
 
 import torch
+from jaxtyping import Float
 
 from sleepwalker.models.preprocessors.Preprocessor import Preprocessor
 
@@ -15,14 +16,14 @@ class RobustScaler(Preprocessor):
         upper_quantile: Upper quantile used for the IQR estimate.
     """
 
-    def __init__(self, lower_quantile: float = 0.25, upper_quantile: float = 0.75, channels=None, **kwargs: Any) -> None:  # noqa: ANN001
+    def __init__(self, lower_quantile: float = 0.25, upper_quantile: float = 0.75, channels: Sequence[int] | None = None) -> None:
         super().__init__(channels=channels)
 
         self.lower_quantile = lower_quantile
         self.upper_quantile = upper_quantile
 
         self.is_initialized = False
-        self.num_features = None
+        self.num_features = 0
         self.cnt = 0
 
         self.register_buffer("n", torch.zeros(0))                       # (F,)
@@ -48,7 +49,7 @@ class RobustScaler(Preprocessor):
 
             # Initialize tensors to store 5 markers (for the P² algorithm) for each feature
             self.marker_heights = torch.zeros(num_features, 5,device=device)
-            self.marker_positions = torch.arange(5).expand(num_features, 5).float().to(device)
+            self.marker_positions = torch.arange(5, device=device, dtype=torch.float32).repeat(num_features, 1)
             self.desired_positions = torch.zeros(num_features, 5,device=device)
 
             self.initialized = torch.zeros(num_features, dtype=torch.bool,device=device)
@@ -57,7 +58,7 @@ class RobustScaler(Preprocessor):
 
         new_data_flat = new_data.view(-1, num_features)  # Shape: (batch_size * num_samples, num_features)
 
-        for feature in range(self.num_features):  # pyright: ignore[reportArgumentType]
+        for feature in range(self.num_features):
             feature_data = new_data_flat[:, feature]
             if not self.initialized[feature]:
                 # Initialize marker heights with the sorted feature data
@@ -77,9 +78,9 @@ class RobustScaler(Preprocessor):
                 self.update_markers(feature, feature_data)
 
     def update_markers(self, feature: int, feature_data: torch.Tensor) -> None:
-        """
-        Vectorized incremental update of the 5 markers using the P² algorithm for the specified feature,
-        ensuring that marker heights are adjusted based on data influence.
+        """Update the 5 markers of one feature using the P² algorithm.
+
+        Marker heights are adjusted based on data influence.
         """
         # Sort feature_data to handle all values at once
         sorted_data, _ = torch.sort(feature_data)
@@ -99,9 +100,7 @@ class RobustScaler(Preprocessor):
                 self.adjust_marker_positions(feature, i, sorted_data[mask])
 
     def adjust_marker_positions(self, feature: int, k: int,  values: torch.Tensor) -> None:
-        """
-        Adjust marker heights in a vectorized manner based on the batch influence.
-        """
+        """Adjust marker heights in a vectorized manner based on the batch influence."""
         delta_pos = (self.marker_positions[feature, k + 1] - self.marker_positions[feature, k - 1])
         if delta_pos == 0:
             return  # Avoid division by zero
@@ -117,7 +116,7 @@ class RobustScaler(Preprocessor):
         self.push(data)
         self.cnt += 1
 
-    def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
+    def transform_selected(self, data: Float[torch.Tensor, " *shape"]) -> Float[torch.Tensor, " *shape"]:
         """Scale data using the current median and IQR estimates."""
         if self.is_initialized: #and self.cnt > 100
             batch_size, num_samples, num_features = data.shape

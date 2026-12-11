@@ -30,7 +30,8 @@ def read_xml(fpath: str, annotator: str, start_date: pd.Timestamp) -> pd.DataFra
 
 
 class MROS(BaseDataset):
-    """
+    """MROS dataset.
+
     Dataset URL:
         https://sleepdata.org/datasets/mros
         https://sleepdata.org/datasets/mros/pages/equipment-mros1.md

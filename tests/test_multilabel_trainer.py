@@ -124,7 +124,7 @@ def test_warmup_uses_configured_class_counts_without_loading_data(monkeypatch):
         "sleepwalker.trainer.MultiLabelTrainer.estimate_multilabel_class_cnts",
         lambda *args, **kwargs: pytest.fail("configured counts must skip online estimation"),
     )
-    trainer.warmup_trainer(None)
+    trainer.warmup_trainer(DataLoader([0]))
 
     for task, cfg in trainer.task_config.items():
         assert isinstance(trainer.task_loss_functions[task], partial)

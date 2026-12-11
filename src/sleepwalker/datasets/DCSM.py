@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+from pathlib import Path
 
 import requests
 from tqdm import tqdm
@@ -524,7 +525,7 @@ files = {
 
 DCSM_URL = "https://sid.erda.dk/share_redirect/fUH3xbOXv8/"
 
-def validate_sha256(local_path, sha256: str):  # noqa: ANN001, ANN201
+def validate_sha256(local_path: str | Path, sha256: str) -> bool:
     file_hash = hashlib.sha256()
     with open(local_path, "rb") as in_f:
         for chunk in iter(lambda: in_f.read(512 * file_hash.block_size), b''):
@@ -538,7 +539,7 @@ def download_and_validate(download_url: str, sha256: str, out_path: str, prefix:
             return
         logger.info("... File exists, but invalid SHA256, re-downloading")
 
-    response = requests.get(download_url, allow_redirects=True, stream=True)
+    response = requests.get(download_url, allow_redirects=True, stream=True, timeout=60)
 
     total_size = int(response.headers.get("content-length", 0))
     block_size = 1024
@@ -549,7 +550,6 @@ def download_and_validate(download_url: str, sha256: str, out_path: str, prefix:
                 for data in response.iter_content(block_size):
                     progress_bar.update(len(data))
                     out_f.write(data)
-                # out_f.write(response.content)
         else:
             raise ValueError(f"Could not download file from URL {download_url}. " f"Received HTTP response with status code {response.status_code}")
 

@@ -105,15 +105,15 @@ from sleepwalker.config import (
     read_yaml,
     select_fold,
 )
+from sleepwalker.contract import (
+    validate_model_input,
+    validate_output_contract,
+)
 from sleepwalker.datasets.Basedataset import BaseDataset, batch_collate
 from sleepwalker.datasets.MultiDataset import combine_datasets
 from sleepwalker.datasets.NumpyDataset import NumpyDataset
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.deployment import PackagedModel
-from sleepwalker.deployment.contract import (
-    validate_model_input,
-    validate_output_contract,
-)
 from sleepwalker.trainer.BatchTrainer import BatchTrainer
 from sleepwalker.trainer.Run import (
     RunCfg,
@@ -136,7 +136,7 @@ CONFIG_FIELDS = {"seed", "fold", "data", "output_contract", "model", "trainer", 
 DRY_RUN_PATIENTS = {"train": 30, "validation": 10, "test": 10}
 
 
-def build_dataset(entry: Mapping[str, Any], output_contract: dict[str, Any] | None = None):  # noqa: ANN201
+def build_dataset(entry: Mapping[str, Any], output_contract: dict[str, Any] | None = None) -> BaseDataset | NumpyDataset:
     """Build the dataset shown in one ``data`` entry."""
     spec = {key: value for key, value in entry.items() if key not in DATA_FIELDS}
     if "channels" in spec:
@@ -150,13 +150,13 @@ def build_dataset(entry: Mapping[str, Any], output_contract: dict[str, Any] | No
     return dataset
 
 
-def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: str | None = None, input_template=None) -> tuple:  # noqa: ANN001
+def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: str | None = None, input_template: BaseDataset | PairedDataset | None = None) -> tuple[list[Any], list[Any], list[tuple[str, Any]]]:
     """Load patient paths and initialize every train/validation/test dataset."""
     entries = config["data"] if isinstance(config["data"], list) else [config["data"]]
     train_datasets, validation_datasets, test_datasets = [], [], []
 
     for entry in entries:
-        template = build_dataset(entry, config.get("output_contract"))
+        template: Any = build_dataset(entry, config.get("output_contract"))
         manifest = read_yaml(entry["files"])
         split = manifest["folds"][select_fold(manifest, fold)]
         workers = (
@@ -171,7 +171,7 @@ def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: 
 
         for role in ("train", "validation", "test"):
             patients = split[role]
-            dataset = template.clone() if hasattr(template, "clone") else build_dataset(entry, config.get("output_contract"))
+            dataset: Any = template.clone() if hasattr(template, "clone") else build_dataset(entry, config.get("output_contract"))
             if entry.get("patient_filter") is not None:
                 filtered = apply_patient_filter(
                     entry["patient_filter"],
@@ -208,7 +208,7 @@ def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: 
     return train_datasets, validation_datasets, test_datasets
 
 
-def run_options_from_dict(config: Mapping[str, Any], dry_run: bool, fold: str | None) -> dict[str, Any]:
+def run_options_from_dict(config: Mapping[str, Any], *, dry_run: bool, fold: str | None) -> dict[str, Any]:
     run_options = copy.deepcopy(config["run"])
     if fold is not None:
         run_options["experiment_name"] = f"{run_options['experiment_name']}-{fold}"
@@ -318,7 +318,7 @@ def check_config(config: Mapping[str, Any]) -> None:
             check_outputs_inside_window(contract, dataset)
     if packaged_model is None:
         validate_model_input(model, context_dataset)
-    run_options = run_options_from_dict(config, False, None)
+    run_options = run_options_from_dict(config, dry_run=False, fold=None)
     deployment_dataset = select_deployment_dataset(run_options, datasets)
     require_export_contract(RunCfg(**run_options, output_contract=contract, deployment_dataset=deployment_dataset, model=model, trainer=trainer, train_datasets=[], val_datasets=[], test_datasets=[]))
 
@@ -333,7 +333,7 @@ def runcfg_from_dict(config: Mapping[str, Any], dry_run: bool = False, fold: str
     if packaged_model is not None:
         for dataset in train_datasets + validation_datasets + [dataset for _, dataset in test_datasets]:
             packaged_model.assert_compatible(dataset)
-    run_options = run_options_from_dict(config, dry_run, selected_fold)
+    run_options = run_options_from_dict(config, dry_run=dry_run, fold=selected_fold)
     run_options["output_contract"] = copy.deepcopy(config.get("output_contract"))
     run_options["deployment_dataset"] = select_deployment_dataset(run_options, train_datasets)
 
@@ -363,7 +363,7 @@ def runcfg_from_checkpoint(path: str | Path) -> RunCfg:
     fold = config.get("fold")
     seed_everything(int(config.get("seed", 17)))
     train_datasets, validation_datasets, test_datasets = initialize_datasets(config, fold=fold, input_template=metadata.get("input_template"))
-    run_options = run_options_from_dict(config, False, fold)
+    run_options = run_options_from_dict(config, dry_run=False, fold=fold)
     run_options["output_contract"] = copy.deepcopy(config.get("output_contract"))
     run_options["deployment_dataset"] = select_deployment_dataset(run_options, train_datasets)
     if run_options.get("telemetry") is not None:

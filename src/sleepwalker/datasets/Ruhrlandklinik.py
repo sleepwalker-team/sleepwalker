@@ -8,7 +8,9 @@ here stays close to what is directly supported by code and tests.
 
 from __future__ import annotations
 
+import io
 import os
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import pandas as pd
@@ -69,7 +71,7 @@ RUHRLAND_QUALITY_CHANNELS = {
 }
 
 
-def ruhrland_normalizer(channel_name: str, sample_frequency: float):  # noqa: ANN201
+def ruhrland_normalizer(channel_name: str, sample_frequency: float) -> Callable[..., Any] | None:
     """Return a convenience normalizer for a Ruhrland channel.
 
     The mappings below are pragmatic defaults for current lab scripts. They
@@ -133,9 +135,9 @@ def get_preprocessors(
     channel_name: str,
     group_name: str | None,
     normalize: bool,
-    override_normalize: dict[str, object | None] | None,
+    override_normalize: Mapping[str, Callable[..., Any] | None] | None,
     sample_frequency: float,
-) -> list:
+) -> list[Callable[..., Any]]:
     """Resolve the effective normalizer for one Ruhrland channel.
 
     Exact channel overrides win over group overrides. When no override matches,
@@ -160,12 +162,12 @@ def get_preprocessors(
     return conversion + ([] if value is None else [value])
 
 
-def resolve_quality(  # noqa: ANN201
+def resolve_quality(
     channel_name: str,
     group_name: str | None,
     include_quality: bool,
     override_quality: dict[str, str | None] | None,
-):
+) -> str | None:
     """Resolve the effective quality channel for one Ruhrland channel.
 
     Exact channel overrides win over group overrides. When no override matches,
@@ -184,11 +186,12 @@ def resolve_quality(  # noqa: ANN201
 
 def get_channels(
     group_names: list[str],
+    *,
     grouped: bool,
     include_quality: bool,
     normalize: bool,
     sample_frequency: float,
-    override_normalize: dict[str, object | None] | None = None,
+    override_normalize: Mapping[str, Callable[..., Any] | None] | None = None,
     override_quality: dict[str, str | None] | None = None,
 ) -> list[ChannelConfig]:
     """Build Ruhrland channel configurations from groups and/or channel names.
@@ -620,9 +623,9 @@ class Ruhrlandklinik(BaseDataset):
         current_start = source_start if current_label is not None else None
         intervals = []
 
-        for _, row in body_positions.iterrows():
-            next_label = str(row["Label"]).lower().strip()
-            next_start = pd.Timestamp(row["Starttime"])
+        for label, start in zip(body_positions["Label"], body_positions["Starttime"]):
+            next_label = str(label).lower().strip()
+            next_start = pd.Timestamp(start)
 
             if current_label is None:
                 current_label = next_label
@@ -665,6 +668,10 @@ class Ruhrlandklinik(BaseDataset):
             .reset_index(drop=True)
         )
 
+    def has_extra_target(self) -> bool:
+        """Report whether auxiliary Ruhrland annotations should be exposed."""
+        return self.return_nox
+
     def get_extra_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame | None:
         """Read auxiliary Ruhrland annotations from the `_AS.csv` sidecar file.
 
@@ -691,7 +698,7 @@ class Ruhrlandklinik(BaseDataset):
                 "ents?ttigung":"entsättigung",
                 "ger?teeinstellungen":"geräteeinstellungen"
             }
-            dfnox["Ereignis"] = dfnox.apply(lambda row: encoding_fix.get(row.Ereignis.lower().strip(), row.Ereignis.lower().strip()), axis=1) # type: ignore
+            dfnox["Ereignis"] = dfnox["Ereignis"].map(lambda event: encoding_fix.get(event.lower().strip(), event.lower().strip()))
             dfnox = dfnox.rename(columns={"Ereignis":"Label", "Anfangszeit":"Starttime", "Endzeit":"Endtime", "Dauer":"Duration"})
             dfnox = dfnox.dropna(subset=["Label", "Starttime"])
             dfnox["Starttime"] = pd.to_datetime(dfnox["Starttime"])
@@ -699,10 +706,6 @@ class Ruhrlandklinik(BaseDataset):
             return decode_event_labels(self.expand_change_based_body_positions(dfnox), mapping=RUHRLAND_EVENT_LABELS)
         except Exception as error:
             raise ValueError(f"Error reading {nox_filepath}: {error}") from error
-
-    def has_extra_target(self) -> bool:
-        """Report whether auxiliary Ruhrland annotations should be exposed."""
-        return self.return_nox
 
     def supported_events(self) -> list[str]:
         return list(dict.fromkeys([*RUHRLAND_EVENT_LABELS.values(), "other"]))
@@ -725,10 +728,10 @@ class Ruhrlandklinik(BaseDataset):
         """
         description_filepath = os.path.splitext(edf_path)[0] + "_MS"
         if os.path.exists(description_filepath + ".xls"):
-            wb = xlrd.open_workbook(description_filepath + ".xls", logfile=open(os.devnull, 'w'))
+            wb = xlrd.open_workbook(description_filepath + ".xls", logfile=io.StringIO())
             xls_file = pd.read_excel(wb, engine='xlrd')
         elif os.path.exists(description_filepath + ".xlsx"):
-            wb = xlrd.open_workbook(description_filepath + ".xlsx", logfile=open(os.devnull, 'w'))
+            wb = xlrd.open_workbook(description_filepath + ".xlsx", logfile=io.StringIO())
             xls_file = pd.read_excel(wb, engine='xlrd')
         else:
             raise ValueError(f"XLS/XLSX description file does not exist for input file '{edf_path}'.")
@@ -739,19 +742,6 @@ class Ruhrlandklinik(BaseDataset):
 
         xls_file["Anfangszeit"] = pd.to_datetime(xls_file["Anfangszeit"])
         xls_file["Endzeit"] = pd.to_datetime(xls_file["Endzeit"])
-
-        # # TODO
-        # # Retrieve event time boundaries.
-        # if self.cutoff_time == "adaptive":
-        #     # Usually we would assume that people would be tagging the start/end of their analysis by a "Start der Analyse" tag. However, only a fraction (8/304 during development) patients had these tags. The tagging of sleepstages seems more reliable. Usually I would assume that a patient start in "Wake" and ends in "Wake", however, this also seems somewhat unreliable. Hence, we take any sleep stage here as boundary
-        #     idx = xls_file[xls_file["Ereignis"].isin(["wach", "n1", "n2", "n3", "rem"]) ].first_valid_index()
-        #     first_event_timestamp = xls_file.loc[idx]["Anfangszeit"]
-
-        #     idx = xls_file[xls_file["Ereignis"].isin(["wach", "n1", "n2", "n3", "rem"]) ].last_valid_index()
-        #     last_event_timestamp = xls_file.loc[idx]["Endzeit"]
-        # else:
-        #     first_event_timestamp = xls_file.iloc[0]["Anfangszeit"] + pd.to_timedelta(self.cutoff_time) #datetime.timedelta(minutes=cutoff_minutes)
-        #     last_event_timestamp = xls_file.iloc[-1]["Endzeit"] - pd.to_timedelta(self.cutoff_time) #datetime.timedelta(minutes=cutoff_minutes)
 
         xls_file["Ereignis"] = xls_file["Ereignis"].apply(lambda x: None if x is None else x.lower().strip())
         xls_file = xls_file.dropna(subset=["Ereignis"]).reset_index(drop=True)

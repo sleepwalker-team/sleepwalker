@@ -63,7 +63,7 @@ def test_patient_analysis_propagates_sleep_and_breathing_errors():
         {"source": "breathing", "target": "desaturation", "active_classes": ["apnea", "hypopnea"], "target_default": "no desaturation", "minimum_coverage": 0.5},
     ], classes_by_task)
 
-    result = analyze_patient(pd.concat(frames, ignore_index=True), resolutions, classes_by_task, [], dependencies)
+    result = analyze_patient(pd.concat(frames, ignore_index=True), resolutions=resolutions, classes_by_task=classes_by_task, pipeline=[], dependencies=dependencies)
 
     assert result["arousal"]["metrics"]["confusion_matrix"] == [[0, 0], [1, 1]]
     assert result["breathing"]["metrics"]["confusion_matrix"][0] == [0, 0, 2]

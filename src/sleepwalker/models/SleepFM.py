@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from einops import rearrange
+from jaxtyping import Bool, Float
 from torch import nn
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
@@ -43,7 +45,7 @@ class SleepFMTokenizer(nn.Module):
         layers.extend([nn.AdaptiveAvgPool1d(1), nn.Flatten(), nn.Linear(128, 128)])
         self.tokenizer = nn.Sequential(*layers)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch channels time"]) -> Float[torch.Tensor, "batch channels tokens width"]:
         batch, channels, samples = x.shape
         patches = x.reshape(batch * channels * (samples // 640), 1, 640)
         return self.tokenizer(patches).reshape(batch, channels, samples // 640, 128)
@@ -54,7 +56,7 @@ class SleepFMAttentionPooling(nn.Module):
         super().__init__()
         self.transformer_layer = nn.TransformerEncoderLayer(d_model=128, nhead=8, dropout=0.0, batch_first=True)
 
-    def forward(self, x: torch.Tensor, key_padding_mask: torch.Tensor | None = None) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch items width"], key_padding_mask: Bool[torch.Tensor, "batch items"] | None = None) -> Float[torch.Tensor, "batch width"]:
         # The released encoder bypasses spatial attention for a single channel.
         if key_padding_mask is not None and key_padding_mask.shape[1] == 1:
             return x.mean(dim=1)
@@ -71,7 +73,7 @@ class SleepFMPositionalEncoding(nn.Module):
         encoding[:, 1::2] = torch.cos(position * div_term)
         self.register_buffer("pe", encoding.unsqueeze(0))
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
         return x + self.pe[:, :x.shape[1]]
 
 
@@ -88,10 +90,10 @@ class SleepFMBackbone(nn.Module):
         self.transformer_encoder = nn.TransformerEncoder(layer, num_layers=6, enable_nested_tensor=False)
         self.temporal_pooling = SleepFMAttentionPooling()
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch channels time"]) -> Float[torch.Tensor, "batch tokens width"]:
         patches = self.patch_embedding(x)
         batch, channels, tokens, width = patches.shape
-        spatial = patches.permute(0, 2, 1, 3).reshape(batch * tokens, channels, width)
+        spatial = rearrange(patches, "batch channels tokens width -> (batch tokens) channels width")
         mask = torch.zeros(spatial.shape[:2], dtype=torch.bool, device=x.device)
         features = self.spatial_pooling(spatial, mask).reshape(batch, tokens, width)
         return self.transformer_encoder(self.layer_norm(self.positional_encoding(features)))
@@ -148,7 +150,7 @@ class SleepFM(BaseModel, EmbeddingModel):
             self.backbone.load_state_dict({key.removeprefix("module."): value for key, value in payload["state_dict"].items()}, strict=True)
             self.eval()
 
-    def encode_tokens(self, x: torch.Tensor) -> torch.Tensor:
+    def encode_tokens(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch 4 tokens width"]:
         """Return contextual modality embeddings for prepared BTC signals."""
         if x.ndim != 3 or tuple(x.shape[1:]) != (self.ts_len, self.n_channels):
             raise ValueError(f"Expected input shaped [B, {self.ts_len}, {self.n_channels}], got {tuple(x.shape)}.")
@@ -156,20 +158,16 @@ class SleepFM(BaseModel, EmbeddingModel):
             raise TypeError("SleepFM requires floating point signals.")
         return torch.stack([self.backbone(x[:, :, indices].transpose(1, 2).contiguous()) for indices in self.modality_channel_indices], dim=1)
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
         return self.encode_tokens(x).flatten(start_dim=1)
 
     def temporal_shape(self) -> tuple[int, int]:
         return self.ts_len // 640, 4 * 128
 
-    def temporal_features(self, x: torch.Tensor) -> torch.Tensor:
+    def temporal_features(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch tokens features"]:
         """Apply preprocessing and return [batch, time, modality * feature]."""
         tokens = self.encode_tokens(self.apply_preprocessors(x))
-        return tokens.permute(0, 2, 1, 3).flatten(start_dim=2)
-
-    def compute(self, x: torch.Tensor) -> torch.Tensor:
-        """Return embeddings without a classification head."""
-        return self.encode(x)
+        return rearrange(tokens, "batch modalities tokens width -> batch tokens (modalities width)")
 
     def feature_dim(self) -> int:
         """Return the number of contextual embedding features per window."""
@@ -178,6 +176,10 @@ class SleepFM(BaseModel, EmbeddingModel):
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
         """Return BTC shape, channel order, and sample frequency."""
         return (1, self.ts_len, self.n_channels), {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels, "input_channels": list(self.input_channels), "sampling_frequency": self.sampling_frequency}
+
+    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
+        """Return embeddings without a classification head."""
+        return self.encode(x)
 
 
 class SleepFMClassifier(BaseModel, EmbeddingModel, ClassifierModel):
@@ -211,16 +213,16 @@ class SleepFMClassifier(BaseModel, EmbeddingModel, ClassifierModel):
             raise ValueError("head must be 'linear' or 'mlp'.")
 
         if self.freeze_encoder:
-            self.encoder.requires_grad_(False)
+            self.encoder.requires_grad_(requires_grad=False)
             self.encoder.eval()
 
-    def train(self, mode: bool = True):  # noqa: ANN201
+    def train(self, mode: bool = True) -> SleepFMClassifier:
         super().train(mode)
         if self.freeze_encoder:
             self.encoder.eval()
         return self
 
-    def encode_steps(self, x: torch.Tensor) -> torch.Tensor:
+    def encode_steps(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps features"]:
         if self.freeze_encoder:
             with torch.no_grad():
                 embeddings = self.encoder.temporal_features(x)
@@ -231,14 +233,14 @@ class SleepFMClassifier(BaseModel, EmbeddingModel, ClassifierModel):
             raise ValueError(f"Encoder returned temporal features shaped {tuple(embeddings.shape)}, expected {expected}.")
         return embeddings.reshape(x.shape[0], self.sequence_len, self.tokens_per_step, self.step_feature_dim).mean(dim=2)
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
         return self.encode_steps(x).reshape(x.shape[0], self.stacked_feature_dim)
 
     def feature_dim(self) -> int:
         return self.stacked_feature_dim
 
-    def compute(self, x: torch.Tensor) -> torch.Tensor:
-        return self.head(self.encode_steps(x))
-
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
         return self.encoder.input_spec()
+
+    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps classes"]:
+        return self.head(self.encode_steps(x))

@@ -38,23 +38,11 @@ This page records useful features discovered while writing and testing the docum
 
 **Target:** Decide whether the public function should return resolved `Path` objects or strings, guarantee deterministic ordering, and test recursive and non-recursive discovery.
 
-## Expand generated API coverage {#expand-generated-api-coverage}
-
-**Current state:** The [Python API](reference/api.md) is rendered from signatures, type annotations, and docstrings with `mkdocstrings`. The list and grouping of documented objects is curated in `api.md` and currently covers the objects used by the guides.
-
-**Target:** Decide which modules form the public API, expand the generated coverage to those modules, and fail the documentation build when a documented public import or cross-reference no longer resolves.
-
 ## Document multitask and overlapping-event targets {#document-multitask-targets}
 
 **Current state:** The [multilabel target guide](how-to/multilabel.md) now documents the task configuration, the padded target and mask tensor shapes, `prepare_target()`, and `MultiLabelTrainer`, and the trainer and target helpers are rendered in the [trainers reference](reference/trainers.md). What is still missing is a verified end-to-end example: no YAML in `configs/` trains `MultiLabelTrainer`, and `MultiTaskClassifierModel` and `ProbabilityCompositionModel` now return task dictionaries, but no end-to-end YAML example has been run against real data.
 
 **Target:** Add one working configuration with overlapping annotations (dataset + two-head model + `MultiLabelTrainer`), verify it end to end, and link it from the guide.
-
-## Re-export dataset building blocks {#re-export-dataset-building-blocks}
-
-**Current state:** `ChannelConfig` and `batch_collate` live in `sleepwalker.datasets.Basedataset` and are not re-exported, so `from sleepwalker.datasets import ChannelConfig` raises `ImportError`. The [loading-data guide](how-to/data.md) therefore imports them from `sleepwalker.datasets.Basedataset`; other guides still use the shorter form and currently fail.
-
-**Target:** Decide the public import surface of `sleepwalker.datasets`, re-export the objects that every example needs, list them in `__all__`, and cover the documented imports in a test that imports every object named in the guides.
 
 ## Implement the DCSM dataset adapter {#implement-the-dcsm-dataset-adapter}
 
@@ -67,12 +55,6 @@ This page records useful features discovered while writing and testing the docum
 **Current state:** Single-head and multitask trainers use the existing frequency-based target acceptance policy. All warmup passes use parallel nonpersistent workers; training workers start after callbacks are configured. Counts are saved and rebound to newly reconstructed datasets on resume. Callback-based balancing requires live datasets with mutable `prepare_target` callbacks.
 
 **Remaining scope:** Frozen numpy caches need a different acceptance location if balancing is required. Exact per-minibatch quotas and arbitrary jointly balanced multitask distributions are not implied by frequency-based rejection.
-
-## Separate test evaluation from the training runner {#separate-test-evaluation-from-the-training-runner}
-
-**Current state:** `run()` trains, exports, and then evaluates every dataset in `test_datasets` inside the same call, writing the combined record to `results.json`. The module docstring marks the testing step as an open question. There is no runner entry point that trains and exports without an evaluation set, and the `dry` path inherits the same structure.
-
-**Target:** Split training/export from test evaluation so a run can be trained without test data, keep the single-call convenience for scripts that want it, and document which artifact holds training-only results.
 
 ## Detect the training device instead of defaulting to a GPU {#detect-the-training-device}
 
@@ -92,12 +74,6 @@ This page records useful features discovered while writing and testing the docum
 
 **Target:** Accept both forms — recognize an `nn.Module` argument inside the optimizer construction and substitute `model.parameters()` — or normalize optimizer factories during configuration. Cover both spellings with a trainer test and state the accepted factory signature in the API reference.
 
-## Expose trainer predictions {#expose-trainer-predictions}
-
-**Current state:** `BaseTrainer.fit()` and `BaseTrainer.test()` return scalar losses and accumulated confusion matrices only; no trainer implements a `predict` method, yet the [Python API](reference/api.md) lists `predict` as a member of `MulticlassTrainer`, where it renders nothing. Getting the predicted label of every window requires re-running the model over a loader manually or going through the exported `PackagedModel`.
-
-**Target:** Decide whether trainers should return (or log) per-window predictions — patient, time, predicted class, and per-class probabilities — from `fit()` and `test()`, or remove the `predict` entry from `api.md` and point users at the packaged prediction path instead. Implement the chosen direction and cover it with a test.
-
 ## Reuse open EDF reader handles {#reuse-open-edf-reader-handles}
 
 **Current state:** The direct loading path opens a `pyedflib.EdfReader` per request. edflib retains parsed metadata while a handle is open, but frees it on close. Warm-file profiling found reader construction around 0.04–0.06 ms per request, below 1% of preparation time in the measured cases; retaining handles has no demonstrated end-to-end benefit yet.
@@ -115,9 +91,3 @@ This page records useful features discovered while writing and testing the docum
 **Current state:** `PatientSampler` requires `get_patient_ranges()`, which `NumpyDataset` does not implement, so `build_loader(..., sampling="patient_balanced")` raises a `ValueError` on a cached dataset. Trainer-side batch balancing is likewise rejected for numpy caches. The exported `patient.npy` array already identifies the per-patient blocks needed to build the ranges.
 
 **Target:** Implement `get_patient_ranges()` on `NumpyDataset` from the cached patient identifiers, decide whether batch balancing should also work on caches, and cover both with tests so the EDF and cache paths share one sampling contract.
-
-## Fix dangling documentation links {#fix-dangling-documentation-links}
-
-**Current state:** Several guides link to pages that do not exist yet: `how-to/dataset-windows.md` is referenced from `getting-started/index.md`, `how-to/index.md`, and `how-to/sleep-edfx.md`, while the existing `how-to/data.md` carries the window-reading content. The documentation build is not checked in CI, so such links are not reported.
-
-**Target:** Either add the missing pages or point the links at the existing pages, keep the navigation in `zensical.toml` complete, and fail the documentation build on unresolved internal links.

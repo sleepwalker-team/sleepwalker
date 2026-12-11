@@ -84,7 +84,6 @@ Sleepwalker does not currently expose a public dataset-download function. See th
       show_root_heading: false
       members:
         - fit
-        - predict
         - test
         - output_contract
 

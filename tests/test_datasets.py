@@ -56,8 +56,8 @@ def test_basedataset_propagates_item_exceptions():
 
     dataset = FailingDataset()
     dataset.edf_files = [
-        EDFFile(channels=["EEG"], path="p1.edf", start_date=pd.Timestamp("2024-01-01"), length=1),
-        EDFFile(channels=["EEG"], path="p2.edf", start_date=pd.Timestamp("2024-01-01"), length=1),
+        EDFFile(channels=["EEG"], path="p1.edf", start_date=pd.Timestamp("2024-01-01"), end_date=pd.Timestamp("2024-01-02"), length=1),
+        EDFFile(channels=["EEG"], path="p2.edf", start_date=pd.Timestamp("2024-01-01"), end_date=pd.Timestamp("2024-01-02"), length=1),
     ]
     dataset.lower_bounds = [0, 1]
     dataset.upper_bounds = [1, 2]
@@ -74,11 +74,6 @@ def test_grouped_multiclass_trainer_averages_repeats():
         def forward(self, x):
             return x.unsqueeze(1)
 
-    class Loader(list):
-        batch_size = 2
-        sampler = [0, 1]
-        dataset = type("Dataset", (), {})()
-
     batch = {
         "data": torch.tensor(
             [[[4.0, 0.0], [-2.0, 0.0]], [[0.0, 4.0], [0.0, -2.0]]]
@@ -87,7 +82,7 @@ def test_grouped_multiclass_trainer_averages_repeats():
             [[1.0, 0.0], [0.0, 1.0]]
         ).unsqueeze(1),
     }
-    loader = Loader([batch])
+    loader = DataLoader([{key: value[row] for key, value in batch.items()} for row in range(2)], batch_size=2)
     trainer = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, device='cpu', output_contract={'type': 'single-head-multiclass', 'classes': ['wake', 'rem'], 'sequence_len': 1, 'step': str(pd.to_timedelta('30s') / 1), 'offset': '0s'})
     trainer.steps = {"train": 0, "val": 0, "test": 0}
     trainer.epoch_step = 0
@@ -104,11 +99,6 @@ def test_multiclass_trainer_excludes_masked_sequence_steps():
         def forward(self, x):
             return x
 
-    class Loader(list):
-        batch_size = 1
-        sampler = torch.utils.data.SequentialSampler([0])
-        dataset = type("Dataset", (), {})()
-
     batch = {
         "data": torch.tensor([[[4.0, 0.0], [4.0, 0.0]]]),
         "target": torch.tensor([[[1.0, 0.0], [0.0, 1.0]]]),
@@ -118,24 +108,12 @@ def test_multiclass_trainer_excludes_masked_sequence_steps():
     trainer.steps = {"train": 0, "val": 0, "test": 0}
     trainer.epoch_step = 0
 
-    loss, cm = trainer.run_epoch(Loader([batch]), None, IdentityModel(), prefix="TEST")
+    loss, cm = trainer.run_epoch(DataLoader([{key: value[0] for key, value in batch.items()}], batch_size=1), None, IdentityModel(), prefix="TEST")
 
     assert loss >= 0
     assert cm.sum() == 1
     assert cm.trace() == 1
 
-
-    # test_abc_dataset()
-    # test_apples_dataset()
-    # test_hchs_dataset()
-    # test_mnc_dataset()
-    # test_mros_dataset()
-    # test_nchsdb_dataset()
-    # test_numom2b_dataset()
-    # test_stages_dataset()
-    # test_wsc_dataset()
-    # test_multi_dataset()
-    # test_cap_dataset()
 
 
 class CacheReadyDataset(DummyDataset):
@@ -168,7 +146,8 @@ class CacheReadyDataset(DummyDataset):
                 EDFFile(
                     channels=["eeg", "emg"],
                     path='patient-a' if idx < 2 else 'patient-b',
-                    start_date=base_time + pd.Timedelta(seconds=idx) - pd.Timedelta(milliseconds=500),
+                    start_date=signal.index[0],
+                    end_date=signal.index[-1] + pd.Timedelta(milliseconds=500),
                     length=1,
                     X=signal,
                 )
@@ -234,7 +213,7 @@ def test_numpy_dataset_export_roundtrip(tmp_path):
 def test_multiclass_trainer_uses_configured_class_counts_without_loading_data(monkeypatch):
     trainer = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, loss_mode='inverse', class_counts={'majority': 9.0, 'minority': 1.0}, device='cpu', output_contract={'type': 'single-head-multiclass', 'classes': ['majority', 'minority'], 'sequence_len': 1, 'step': str(pd.to_timedelta('30s') / 1), 'offset': '0s'})
     dataset = type("Dataset", (), {"get_classes": lambda self: ["majority", "minority"]})()
-    loader = type("Loader", (), {"dataset": dataset})()
+    loader = DataLoader(dataset)
     monkeypatch.setattr("sleepwalker.trainer.MulticlassTrainer.estimate_class_cnts", lambda current_loader: pytest.fail("configured counts must skip online estimation"))
 
     trainer.warmup_trainer(loader)

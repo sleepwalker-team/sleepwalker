@@ -88,7 +88,7 @@ def build_component(spec: Mapping[str, Any], context: Mapping[str, Any] | None =
     return symbol(**arguments)
 
 
-def build_callback(spec: str | Mapping[str, Any] | list | None, context: Mapping[str, Any] | None = None) -> Any:
+def build_callback(spec: str | Mapping[str, Any] | list[Any] | None, context: Mapping[str, Any] | None = None) -> Any:
     """Bind a configured callback without calling it. A list chains prepare_annotations steps."""
     if spec is None or callable(spec):
         return spec
@@ -122,7 +122,7 @@ def build_channel(spec: Mapping[str, Any]) -> ChannelConfig:
     return ChannelConfig(**arguments)
 
 
-def apply_patient_filter(spec: str | Mapping[str, Any] | list, patients: list[str], dataset: Any, num_workers: int = 1) -> list[str]:
+def apply_patient_filter(spec: str | Mapping[str, Any] | list[Any], patients: list[str], dataset: Any, num_workers: int = 1) -> list[str]:
     """Apply configured filters in order to paths already assigned to a split."""
     filters = spec if isinstance(spec, list) else [spec]
     filtered = list(patients)

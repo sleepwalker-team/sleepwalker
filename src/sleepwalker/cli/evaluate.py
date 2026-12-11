@@ -98,7 +98,7 @@ def execute(package_path: str | Path | PackagedModel, config: Mapping[str, Any])
                             raise ValueError(f"Dataset '{label}' produced no evaluable windows.")
                         logger.info(f"Initialized {dataset.get_n_patients()} patients and {len(dataset)} evaluation windows.")
                         predictions = package.predict_dataset(dataset, batch_size=int(test_options.get("batch_size", 64)), num_workers=int(test_options.get("num_workers_dataloader", 0)), n_repeat=int(test_options.get("n_repeat", 1)), device=device, seed=seed, rejection_strategy="none", progress=True, progress_label=label)
-                        evaluate_predictions(handle, package, dataset, predictions, analyses, dataset_label=label, fold=selected_fold, n_patients_requested=len(patients))  # pyright: ignore[reportArgumentType]
+                        evaluate_predictions(handle, package, dataset, predictions, analyses, dataset_label=label, fold=selected_fold, n_patients_requested=len(patients))
                     finally:
                         logger.uncontext()
             os.replace(temporary, output)

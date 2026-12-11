@@ -47,7 +47,7 @@ def read_jsonl(filename: str) -> pd.DataFrame:
     return pd.DataFrame(data)
 
 
-def append_to_jsonl(filename: str, record: dict) -> None:
+def append_to_jsonl(filename: str, record: dict[str, Any]) -> None:
     """Append one JSON record to a `.jsonl` artifact file.
 
     Args:
@@ -87,7 +87,7 @@ class CloudpickleAdapter:
     loads = staticmethod(pickle.loads)
 
 
-def load_checkpoint(path: str | Path, map_location=None) -> dict[str, Any]:  # noqa: ANN001
+def load_checkpoint(path: str | os.PathLike, map_location: str | torch.device | None = None) -> dict[str, Any]:
     """Load model, trainer state, and explicit run metadata from one payload."""
     checkpoint = torch.load(path, map_location=map_location, pickle_module=CloudpickleAdapter, weights_only=False)
     if not isinstance(checkpoint, dict) or set(checkpoint) != {"trainer", "model", "metadata"}:

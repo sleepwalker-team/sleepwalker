@@ -8,7 +8,7 @@ from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.events import decode_event_labels
 
 
-def convert_to_datetime(row, start_date: pd.Timestamp) -> datetime:  # noqa: ANN001
+def convert_to_datetime(row: str, start_date: pd.Timestamp) -> datetime:
     row_ts = datetime.strptime(row, '%H:%M:%S')
     hours, minutes, seconds = row_ts.hour, row_ts.minute, row_ts.second
     year, month, day = start_date.year, start_date.month, start_date.day
@@ -22,7 +22,8 @@ SVUH_UCD_EVENT_LABELS = {'0': 'wake', '1': 'n1', '2': 'n2', '3': 'n3', '4': 'n3'
 
 
 class SVUH_UCD(BaseDataset):
-    """Dataset Summary
+    """SVUH_UCD dataset.
+
         Summary of core statistics for this dataset.
 
         n_patients: 25
@@ -122,6 +123,6 @@ class SVUH_UCD(BaseDataset):
 
         df = pd.concat([df_sleep, df_resp])
 
-        df["Label"] = df.apply(lambda row: None if row.Label is None else row.Label.lower().strip(), axis=1)
+        df["Label"] = df["Label"].map(lambda label: None if label is None else label.lower().strip())
         df = df.dropna()
         return decode_event_labels(df, mapping=SVUH_UCD_EVENT_LABELS)

@@ -18,7 +18,7 @@ from sleepwalker.datasets.events import decode_event_labels
 from sleepwalker.utils import logger
 
 
-def convert_to_datetime(row, start_date: pd.Timestamp) -> datetime:  # noqa: ANN001
+def convert_to_datetime(row: str, start_date: datetime) -> datetime:
     """Convert CAP time-of-day strings into absolute datetimes."""
     try:
         row_ts = datetime.strptime(row, '%H:%M:%S')
@@ -38,7 +38,8 @@ CAP_EVENT_LABELS = {'w': 'wake', 's1': 'n1', 's2': 'n2', 's3': 'n3', 's4': 'n3',
 
 
 class CAP(BaseDataset):
-    """
+    """CAP dataset.
+
     Dataset URL:
         https://physionet.org/content/capslpdb/1.0.0/
 
@@ -187,7 +188,7 @@ class CAP(BaseDataset):
     FILES_TO_EXCLUDE = ['brux1.edf', 'n4.edf', 'n8.edf', 'n16.edf', 'nfle6.edf', 'nfle25.edf', 'nfle27.edf', 'nfle33.edf', 'n12.edf', 'n16.edf']
 
     def __init__(self,
-            disorders = None,  # noqa: ANN001
+            disorders: list[str] | None = None,
             **kwargs: Any
         ) -> None:
         """Configure disorder-based CAP file filtering.
@@ -228,19 +229,19 @@ class CAP(BaseDataset):
                     date = datetime.strptime(line.split("Recording Date:\t")[1].strip(), "%m/%d/%Y")
                 if line.startswith('Sleep Stage'):
                     break
+                if not line:
+                    raise ValueError(f"{label_path} has no 'Sleep Stage' table.")
                 to_skip += 1
 
+        if date is None:
+            raise ValueError(f"{label_path} has no 'Recording Date' line.")
         df = pd.read_csv(label_path, skiprows=to_skip, sep='\t').dropna()
         if "sdb1.edf" in edf_path:
             # "Recording Date" denotes the date when the recording started and SDB1.edf started after 0:00 h
             # Hence, convert_to_datetime will add 1 day to date which is wrong, since Recording Date is already correct in this case
             date -= timedelta(days=1)
 
-        # if "n12.edf" in edf_path:
-        #     # The dates in the EDF file do not match the dates in the txt file by exactly one year. Maybe a typo?
-        #     date -= timedelta(days=365)
-
-        df['Starttime'] = df['Time [hh:mm:ss]'].apply(lambda row: convert_to_datetime(row, date))  # pyright: ignore[reportArgumentType]
+        df['Starttime'] = df['Time [hh:mm:ss]'].apply(lambda row: convert_to_datetime(row, date))
 
         if "Duration[s]" in df.columns:
             df['Endtime'] = df['Starttime'] + df['Duration[s]'].apply(lambda row: pd.to_timedelta(f'{row} s'))
@@ -248,7 +249,6 @@ class CAP(BaseDataset):
             df['Endtime'] = df['Starttime'] + df['Duration [s]'].apply(lambda row: pd.to_timedelta(f'{row} s'))
         df['Label'] = df['Sleep Stage']
 
-        # df["Label"] = df.apply(lambda row: None if row.Label is None else row.Label.lower().strip(), axis=1)
         df = df[['Label', 'Starttime', 'Endtime']].dropna()
 
         return decode_event_labels(df, mapping=CAP_EVENT_LABELS)

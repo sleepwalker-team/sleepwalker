@@ -36,7 +36,8 @@ def read_xml(fpath: str, annotator: str, start_date: pd.Timestamp) -> pd.DataFra
 
 
 class ABC(BaseDataset):
-    """
+    """ABC dataset.
+
     Dataset URL: https://sleepdata.org/datasets/abc/pages/montage-and-sampling-rate-information.md
 
     Dataset Summary
@@ -127,8 +128,6 @@ class ABC(BaseDataset):
         Args:
             annotator: Which XML annotation variant to expose as the primary
                 target.
-            ignore_patients_with_partial_events: Whether to reject patients that
-                do not cover every mapped label at least once.
             **kwargs: Forwarded to :class:`BaseDataset`.
         """
         if annotator not in ["nsrr", "profusion"]:

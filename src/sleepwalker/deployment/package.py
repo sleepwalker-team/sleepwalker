@@ -13,18 +13,20 @@ from typing import Any
 
 import pandas as pd
 import torch
+from torch import nn
 
-from sleepwalker.datasets.Basedataset import batch_collate
-from sleepwalker.datasets.MultiDataset import MultiDataset
-from sleepwalker.datasets.PairedDataset import PairedDataset
-from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
-from sleepwalker.deployment.contract import (
+from sleepwalker.contract import (
     assert_single_dataset_compatible,
     validate_model_input,
     validate_output_contract,
 )
+from sleepwalker.datasets.Basedataset import BaseDataset, batch_collate
+from sleepwalker.datasets.MultiDataset import MultiDataset
+from sleepwalker.datasets.PairedDataset import PairedDataset
+from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.deployment.predictions import format_prediction_batch
 from sleepwalker.models.BaseModel import ClassifierModel, EmbeddingModel
+from sleepwalker.models.BatchClassifierModel import BatchClassifierModel
 from sleepwalker.trainer.utils.disk import CloudpickleAdapter, NumpyEncoder, json_ready
 from sleepwalker.training.execution import RepeatedViewModel
 from sleepwalker.training.loader import build_loader
@@ -76,7 +78,7 @@ class PackagedModel:
     from an untrusted source.
     """
 
-    def __init__(self, name: str, model: Any, dataset: Any, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None, sleepwalker_commit: str | None = None) -> None:
+    def __init__(self, name: str, model: nn.Module, dataset: UnlabelledDataset | PairedDataset, *, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None, sleepwalker_commit: str | None = None) -> None:
         self.name = name
         self.model = model
         self.dataset = dataset
@@ -100,16 +102,16 @@ class PackagedModel:
             if contract["type"] == "single-head-multiclass":
                 if self.task is None:
                     raise ValueError("A single-head classifier package requires task.")
-                if hasattr(self.model, "classes") and list(self.model.classes) != list(contract["classes"]):  # pyright: ignore[reportArgumentType]
+                if list(getattr(self.model, "classes", contract["classes"])) != list(contract["classes"]):
                     raise ValueError("Model classes must match the output contract in order.")
-            elif hasattr(self.model, "outputs"):
+            elif (outputs := getattr(self.model, "outputs", None)) is not None:
                 expected = {name: (list(spec["classes"]), spec["sequence_len"]) for name, spec in contract["tasks"].items()}
-                actual = {name: (list(spec["classes"]), spec["sequence_len"]) for name, spec in self.model.outputs.items()}  # pyright: ignore[reportAttributeAccessIssue, reportCallIssue]
+                actual = {name: (list(spec["classes"]), spec["sequence_len"]) for name, spec in outputs.items()}
                 if actual != expected:
                     raise ValueError("Model task outputs do not match packaged classes and sequence lengths.")
 
-        if hasattr(self.model, "validate_fitted"):
-            self.model.validate_fitted()  # pyright: ignore[reportCallIssue]
+        if isinstance(self.model, BatchClassifierModel):
+            self.model.validate_fitted()
         validate_model_input(self.model, self.dataset)
 
     @property
@@ -121,7 +123,7 @@ class PackagedModel:
             capabilities.append("classification")
         return capabilities
 
-    def assert_compatible(self, dataset: Any) -> None:
+    def assert_compatible(self, dataset: BaseDataset | PairedDataset) -> None:
         """Raise when ``dataset`` cannot supply this model package.
 
         Logical channel order, sampling frequency, resampling, input duration,
@@ -141,7 +143,7 @@ class PackagedModel:
             return
         assert_single_dataset_compatible(self.dataset, dataset)
 
-    def predict_dataset(self, dataset: Any, *, batch_size: int = 64, num_workers: int = 0, n_repeat: int = 1, device: str | torch.device = "cpu", seed: int = 0, rejection_strategy: str = "none", progress: bool = True, progress_label: str | None = None, return_received_windows: bool = False, pin_memory: bool = False) -> pd.DataFrame | tuple[pd.DataFrame, dict[str, int]]:
+    def predict_dataset(self, dataset: BaseDataset | PairedDataset, *, batch_size: int = 64, num_workers: int = 0, n_repeat: int = 1, device: str | torch.device = "cpu", seed: int = 0, rejection_strategy: str = "none", progress: bool = True, progress_label: str | None = None, pin_memory: bool = False) -> pd.DataFrame:
         """Run this classifier on an initialized compatible dataset.
 
         The dataset must already contain its patient cohort. Predictions are
@@ -150,6 +152,10 @@ class PackagedModel:
         requests repeated views of each window for stochastic preprocessing.
         Use ``predict_patient`` when starting from one raw EDF.
         """
+        return self.predict_with_window_counts(dataset, batch_size=batch_size, num_workers=num_workers, n_repeat=n_repeat, device=device, seed=seed, rejection_strategy=rejection_strategy, progress=progress, progress_label=progress_label, pin_memory=pin_memory)[0]
+
+    def predict_with_window_counts(self, dataset: BaseDataset | PairedDataset, *, batch_size: int = 64, num_workers: int = 0, n_repeat: int = 1, device: str | torch.device = "cpu", seed: int = 0, rejection_strategy: str = "none", progress: bool = True, progress_label: str | None = None, pin_memory: bool = False) -> tuple[pd.DataFrame, dict[str, int]]:
+        """Like ``predict_dataset``, and also count the windows delivered per patient."""
         if self.output_contract is None:
             raise TypeError(f"Package '{self.name}' has no classification contract.")
         self.assert_compatible(dataset)
@@ -189,9 +195,7 @@ class PackagedModel:
             if progress:
                 logger.progress_close()
         predictions = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
-        if return_received_windows:
-            return predictions, dict(received_windows)
-        return predictions
+        return predictions, dict(received_windows)
 
     def predict_patient(self, edf_path: str | os.PathLike, *, batch_size: int = 64, num_workers_dataset: int = 0, num_workers_loader: int = 0, n_repeat: int = 1, device: str | torch.device = "cpu", seed: int = 0, rejection_strategy: str = "none", progress: bool = True) -> pd.DataFrame:
         """Apply the stored input contract to one EDF and return predictions.
@@ -211,7 +215,7 @@ class PackagedModel:
         dataset.initialize([str(edf_path)], num_workers=num_workers_dataset, strict=True)
         if dataset.get_n_patients() != 1:
             raise ValueError(f"Could not prepare EDF file {edf_path}.")
-        return self.predict_dataset(dataset, batch_size=batch_size, num_workers=num_workers_loader, n_repeat=n_repeat, device=device, seed=seed, rejection_strategy=rejection_strategy, progress=progress, progress_label=Path(edf_path).name)  # pyright: ignore[reportReturnType]
+        return self.predict_dataset(dataset, batch_size=batch_size, num_workers=num_workers_loader, n_repeat=n_repeat, device=device, seed=seed, rejection_strategy=rejection_strategy, progress=progress, progress_label=Path(edf_path).name)
 
     def save(self, path: str | os.PathLike) -> Path:
         """Write ``manifest.json`` and a checksummed ``model.pt`` payload."""
@@ -261,7 +265,7 @@ class PackagedModel:
         return package
 
 
-def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.Module, dataset: Any, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None) -> PackagedModel:
+def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.Module, dataset: BaseDataset | PairedDataset, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None) -> PackagedModel:
     """Create and save an inference package from a selected trained model.
 
     Label construction is removed from the dataset while EDF preprocessing is
@@ -270,7 +274,7 @@ def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.M
     if isinstance(dataset, MultiDataset):
         raise ValueError("Select an explicit representative deployment dataset before exporting a MultiDataset run.")
     deployment_source = dataset
-    if hasattr(deployment_source, "to_unlabelled"):
+    if isinstance(deployment_source, PairedDataset):
         deployment_dataset = deployment_source.to_unlabelled()
     else:
         deployment_dataset = deployment_source if isinstance(deployment_source, UnlabelledDataset) else UnlabelledDataset.from_dataset(deployment_source)
@@ -287,7 +291,7 @@ def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.M
     return package
 
 
-def load_embedding_model(package: Path | str, map_location: str = "cpu"):  # noqa: ANN201
+def load_embedding_model(package: Path | str, map_location: str = "cpu") -> nn.Module:
     """Load an encoder with its saved preprocessing and trainability state.
 
     The returned module owns its weights; inference does not reopen the source

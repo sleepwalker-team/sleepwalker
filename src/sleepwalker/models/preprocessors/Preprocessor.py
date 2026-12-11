@@ -9,6 +9,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 
 import torch
+from jaxtyping import Float
 from torch import nn
 
 
@@ -24,6 +25,8 @@ class Preprocessor(nn.Module, ABC):
             means all channels. Invalid configurations such as duplicates,
             negative indices, or an empty list are rejected eagerly.
     """
+
+    channels: torch.Tensor
 
     def __init__(self, channels: Sequence[int] | None = None) -> None:
         super().__init__()
@@ -72,14 +75,14 @@ class Preprocessor(nn.Module, ABC):
         if not self._has_channel_selection:
             return transformed
 
-        if transformed.shape[:-1] != data.shape[:-1] or transformed.shape[-1] != len(self.channels):  # pyright: ignore[reportArgumentType]
+        if transformed.shape[:-1] != data.shape[:-1] or transformed.shape[-1] != len(self.channels):
             raise ValueError(
                 "Selective preprocessing requires the transformed tensor to preserve all "
                 "non-channel dimensions and return exactly one output channel per selected input channel."
             )
 
         out = data.clone()
-        out.index_copy_(-1, self.channels, transformed)  # pyright: ignore[reportArgumentType]
+        out.index_copy_(-1, self.channels, transformed)
         return out
 
     def forward(self, data: torch.Tensor) -> torch.Tensor:
@@ -97,14 +100,14 @@ class Preprocessor(nn.Module, ABC):
                 f"Selected channel indices {invalid} are out of range for input with {n_channels} channels."
             )
 
-    def selected_channels(self, data: torch.Tensor) -> torch.Tensor:
+    def selected_channels(self, data: Float[torch.Tensor, "*shape channels"]) -> Float[torch.Tensor, "*shape selected"]:
         """Return either the full tensor or the selected channel subset."""
         if not self._has_channel_selection:
             return data
-        return data.index_select(-1, self.channels)  # pyright: ignore[reportArgumentType]
+        return data.index_select(-1, self.channels)
 
     @abstractmethod
-    def update_selected(self, data: torch.Tensor):  # noqa: ANN201
+    def update_selected(self, data: torch.Tensor) -> None:
         """Update internal state from the selected tensor slice."""
         ...
 

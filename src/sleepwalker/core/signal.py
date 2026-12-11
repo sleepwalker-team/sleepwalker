@@ -85,8 +85,7 @@ def unit_conversion_factor(
 
 
 def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False) -> bool:  # noqa: C901
-    """
-    Attempt to repair common header and consistency issues in an EDF file.
+    """Attempt to repair common header and consistency issues in an EDF file.
 
     This function:
       1. Rewrites incorrect or unset "number of data records".
@@ -94,20 +93,15 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
       3. Corrects invalid digital min/max values that exceed the EDF limits
          (-32768 .. 32767).
 
-    Parameters
-    ----------
-    path_in : str
-        Path to the input EDF file to be checked and possibly fixed.
-    path_out : str, optional
-        Output path for the corrected file. If None, fixes are applied in-place.
+    Args:
+        path_in: EDF file to check and possibly fix.
+        path_out: Where to write the corrected file. If None, fix in place.
+        dry: Report whether the file is readable but change nothing; returns False.
 
-    Returns
-    -------
-    success : bool
-        True if the resulting EDF file is readable after attempted fixes.
+    Returns:
+        True if the resulting EDF file is readable after the attempted fixes.
 
-    Notes
-    -----
+    Notes:
     - This function reimplements minimal EDF header parsing and writing logic.
       It does not depend on pyedflib for writing, as pyedflib cannot repair
       malformed headers.
@@ -125,7 +119,7 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
     def format_int(x: int, width: int) -> str:
         return f"{x:<{width}}"[:width]
 
-    def load_edf(path: str):  # noqa: ANN202
+    def load_edf(path: str) -> dict[str, Any]:
         fields = {}
         with open(path, "rb") as f:
             fields["version"] = f.read(8).decode()
@@ -141,7 +135,7 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
             fields["num_signals"] = ns
 
             # signal headers
-            def read_block(size: int):  # noqa: ANN202
+            def read_block(size: int) -> list[str]:
                 return [f.read(size).decode() for _ in range(ns)]
 
             fields["sig_label"] = read_block(16)
@@ -173,7 +167,7 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
 
         return fields
 
-    def save_edf(path: str, fields) -> None:  # noqa: ANN001
+    def save_edf(path: str, fields: dict[str, Any]) -> None:
         with open(path, "wb") as f:
             for x in [
                 "version",
@@ -207,7 +201,7 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
 
             f.write(fields["rest"])
 
-    def check_if_readable(path: str) -> bool | None:
+    def check_if_readable(path: str) -> bool:
         try:
             reader = EdfReader(path)
             reader.close()
@@ -216,7 +210,7 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
             logger.info(str(e))
             return False
 
-    def try_fix_via_mne(path: str, path_out) -> bool | None:  # noqa: ANN001
+    def try_fix_via_mne(path: str, path_out: str) -> bool:
         try:
             raw = mne.io.read_raw_edf(path, preload=False, verbose="ERROR")
             raw.export(path_out, fmt="edf", physical_range=(-32768, 32767), verbose="ERROR", overwrite=True)
@@ -299,7 +293,7 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
     else:
         logger.info(f"{name}: still not readable after fix")
 
-    return readable  # pyright: ignore[reportReturnType]
+    return readable
 
 def read_edf_meta(
     edf: str | os.PathLike | pyedflib.EdfReader,
@@ -352,11 +346,13 @@ def read_edf_meta(
             "units": units,
             "source": "pyedflib",
         }
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         if verbose:
             logger.warning(f"pyEDFlib failed to read {edf}: {e}")
+        if not isinstance(edf, str):
+            raise
 
-        raw = mne.io.read_raw_edf(edf, preload=False, verbose="ERROR")  # pyright: ignore[reportArgumentType]
+        raw = mne.io.read_raw_edf(edf, preload=False, verbose="ERROR")
 
         labels = raw.ch_names
         fs = {lab: float(raw.info["sfreq"]) for lab in labels}
@@ -364,14 +360,12 @@ def read_edf_meta(
         units = {lab: str(original_units.get(lab, "")).strip() for lab in labels}
         start = raw.info["meas_date"]
         duration_s = raw.n_times / raw.info["sfreq"]
-        if start is None:
-            end = None
-        else:
-            end = start + pd.to_timedelta(f"{duration_s}s")
+        start = pd.NaT if start is None else pd.Timestamp(start).tz_localize(None)
+        end = start + pd.to_timedelta(f"{duration_s}s")
 
         return {
-            "start": pd.Timestamp(start).tz_localize(None),  # pyright: ignore[reportArgumentType]
-            "end": pd.Timestamp(end).tz_localize(None),  # pyright: ignore[reportArgumentType]
+            "start": start,
+            "end": end,
             "duration_s": duration_s,
             "signals": labels,
             "fs": fs,
@@ -514,6 +508,7 @@ def resample_native_signals(
     channels: Sequence[Hashable],
     start: pd.Timestamp,
     end: pd.Timestamp,
+    *,
     frequency: float,
     how: str = "nearest",
     index: pd.DatetimeIndex | None = None,
@@ -571,6 +566,7 @@ def edf_to_df(
     channels: list[str],
     start: pd.Timestamp | None,
     end: pd.Timestamp | None,
+    *,
     frequency: float,
     how: str = "nearest",
     verbose: bool = False,
@@ -604,4 +600,4 @@ def edf_to_df(
         return pd.DataFrame()
     effective_start = pd.Timestamp(start) if start is not None else min(frame.index[0] for frame in native.values())
     effective_end = pd.Timestamp(end) if end is not None else max(frame.index[-1] + pd.to_timedelta(1.0 / native_frequency, unit="s") for native_frequency, frame in native.items())
-    return resample_native_signals(native, channels, effective_start, effective_end, frequency, how)
+    return resample_native_signals(native, channels, effective_start, effective_end, frequency=frequency, how=how)

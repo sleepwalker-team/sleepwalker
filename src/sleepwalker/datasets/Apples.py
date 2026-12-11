@@ -7,6 +7,7 @@ annotation labels largely as stored in the source files.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -18,7 +19,7 @@ from sleepwalker.datasets.events import decode_event_labels
 from .Basedataset import BaseDataset
 
 
-def correct_apples_eeg(values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple:
+def correct_apples_eeg(values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple[np.ndarray, str]:
     """Apply NSRR's microvolt assumption to missing APPLES EEG/EOG units.
 
     NSRR's reproducible APPLES documentation, sections 1, 7 and 10, describes
@@ -30,7 +31,7 @@ def correct_apples_eeg(values: np.ndarray, *, unit: str | None, is_recording: bo
     return values, "uV" if unit is None else unit
 
 
-def correct_apples_waveform(values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple:
+def correct_apples_waveform(values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple[np.ndarray, str]:
     """Declare missing APPLES ECG/EMG/respiratory dimensions as relative.
 
     NSRR reports ECG/EMG/LEG offsets around 100 and variable respiratory/EMG
@@ -43,7 +44,7 @@ def correct_apples_waveform(values: np.ndarray, *, unit: str | None, is_recordin
     return values, "relative" if unit is None else unit
 
 
-def correct_apples_saturation(values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple:
+def correct_apples_saturation(values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple[np.ndarray, str]:
     """Declare missing APPLES SpO2/SaO2 dimensions as percent.
 
     Local October 2026 audit: 20 files have '.' dimensions. Sixteen have 0..255
@@ -58,7 +59,7 @@ def correct_apples_saturation(values: np.ndarray, *, unit: str | None, is_record
     return values, "%" if unit is None else unit
 
 
-def get_preprocessors(channel_name: str) -> list:
+def get_preprocessors(channel_name: str) -> list[Callable[..., Any]]:
     """Return explicit unit-label corrections for one APPLES source channel."""
     name = channel_name.casefold()
     if name in {"c3_m2", "c4_m1", "o1_m2", "o2_m1", "c3-m2", "c4-m1", "o1-m2", "o2-m1", "loc", "roc"}:
@@ -74,9 +75,6 @@ def convert_to_datetime(row: str, start_date: pd.Timestamp) -> datetime:
     """Convert APPLES time strings into absolute datetimes."""
     fmt = "%H:%M:%S.%f" if "." in row else "%H:%M:%S"
     row_ts = datetime.strptime(row, fmt)
-    # try:
-    # except:
-    #     row_ts = datetime.strptime(row, '%H.%M.%S')
     hours, minutes, seconds, microseconds = row_ts.hour, row_ts.minute, row_ts.second, row_ts.microsecond
     year, month, day = start_date.year, start_date.month, start_date.day
     complete_date = datetime(year, month, day, hours, minutes, seconds, microseconds)
@@ -91,7 +89,8 @@ APPLES_EVENT_LABELS = {'wake': 'wake', 'w': 'wake', 'n1': 'n1', 'n2': 'n2', 'n3'
 
 
 class Apples(BaseDataset):
-    """
+    """Apples dataset.
+
     Dataset URL:
         https://sleepdata.org/datasets/apples/pages/README.md
         https://gitlab-scm.partners.org/zzz-public/nsrr/-/tree/master/studies/apples

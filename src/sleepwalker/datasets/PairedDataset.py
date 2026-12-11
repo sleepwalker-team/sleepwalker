@@ -8,12 +8,12 @@ import numpy as np
 import pandas as pd
 import torch
 
-from sleepwalker.datasets.Basedataset import WindowedDataset
+from sleepwalker.datasets.Basedataset import BaseDataset, EDFFile, WindowedDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.utils import logger
 
 
-def initialization_key(dataset: Any):  # noqa: ANN201
+def initialization_key(dataset: UnlabelledDataset) -> bytes:
     """Identify datasets that prepare identical source inputs and recording fits."""
     options = dataset.dataset_kwargs()
     for name in ("stride", "prepare_channels", "input_channels", "prepare_sample", "online_max_tries", "rejection_strategy", "n_views"):
@@ -21,7 +21,7 @@ def initialization_key(dataset: Any):  # noqa: ANN201
     return cloudpickle.dumps(options, protocol=5)
 
 
-def sample_key(dataset: Any):  # noqa: ANN201
+def sample_key(dataset: UnlabelledDataset) -> bytes:
     """Identify datasets that build identical input samples from one timestamp."""
     options = dataset.dataset_kwargs()
     for name in ("stride", "online_max_tries", "rejection_strategy", "n_views"):
@@ -38,7 +38,7 @@ class PairedDataset(WindowedDataset):
     and reuse the resulting prepared samples.
     """
 
-    def __init__(self, datasets: dict[str, Any], *, base, input_offsets: dict[str, Any]) -> None:  # noqa: ANN001
+    def __init__(self, datasets: dict[str, UnlabelledDataset], *, base: BaseDataset, input_offsets: dict[str, list[int]]) -> None:
         self.datasets = dict(datasets)
         self.sample_keys = {name: sample_key(dataset) for name, dataset in self.datasets.items()}
         self.base = base
@@ -62,13 +62,10 @@ class PairedDataset(WindowedDataset):
         self.initialized = False
         self.all_patients = []
 
-    def dataset_kwargs(self):  # noqa: ANN201
-        return self.base.dataset_kwargs()
-
-    def get_input_channels(self) -> dict[str, Any]:
+    def get_input_channels(self) -> dict[str, list[str]]:
         return {name: dataset.get_input_channels() for name, dataset in self.datasets.items()}
 
-    def input_spec(self) -> dict[str, Any]:
+    def input_spec(self) -> dict[str, tuple[int, int, int, int]]:
         channels = self.get_input_channels()
         return {name: (1, len(self.input_offsets[name]), dataset.get_timeseries_len(), len(channels[name])) for name, dataset in self.datasets.items()}
 
@@ -79,13 +76,13 @@ class PairedDataset(WindowedDataset):
         self.base.set_rejection_strategy(strategy)
         self.rejection_strategy = self.base.rejection_strategy
 
-    def clone(self):  # noqa: ANN201
-        datasets = {name: dataset.clone() if isinstance(dataset, UnlabelledDataset) else copy.deepcopy(dataset) for name, dataset in self.datasets.items()}
+    def clone(self) -> "PairedDataset":
+        datasets = {name: dataset.clone() for name, dataset in self.datasets.items()}
         base = self.base.clone() if isinstance(self.base, UnlabelledDataset) else copy.deepcopy(self.base)
         return PairedDataset(datasets, base=base, input_offsets=self.input_offsets)
 
-    def to_unlabelled(self):  # noqa: ANN201
-        datasets = {name: dataset.clone() if isinstance(dataset, UnlabelledDataset) else UnlabelledDataset.from_dataset(dataset) for name, dataset in self.datasets.items()}
+    def to_unlabelled(self) -> "PairedDataset":
+        datasets = {name: dataset.clone() for name, dataset in self.datasets.items()}
         base = self.base.clone() if isinstance(self.base, UnlabelledDataset) else UnlabelledDataset.from_dataset(self.base)
         return PairedDataset(datasets, base=base, input_offsets=self.input_offsets)
 
@@ -121,16 +118,9 @@ class PairedDataset(WindowedDataset):
             valid = np.ones(len(offsets), dtype=bool)
             for name, dataset in self.datasets.items():
                 local = self.component_files[name][str(base_file.path)]
-                if local.end_date is None:
-                    local_offsets = np.arange(local.length, dtype=np.int64) if local.start_offsets is None else np.asarray(local.start_offsets, dtype=np.int64)
-                    first = local.start_date + int(local_offsets.min()) * dataset.stride
-                    last = local.start_date + int(local_offsets.max()) * dataset.stride
                 for offset in self.input_offsets[name]:
                     starts = anchors + pd.Timedelta(offset, unit="ns")
-                    if local.end_date is not None:
-                        valid &= dataset.window_available(starts - dataset.offset_left, starts + dataset.offset_right, local.start_date, local.end_date)
-                    else:
-                        valid &= (starts >= first) & (starts <= last)
+                    valid &= dataset.window_available(starts - dataset.offset_left, starts + dataset.offset_right, local.start_date, local.end_date)
             if valid.any():
                 copied = copy.copy(base_file)
                 copied.start_offsets = offsets[valid]
@@ -148,7 +138,7 @@ class PairedDataset(WindowedDataset):
     def __len__(self) -> int:
         return self.upper_bounds[-1] if self.upper_bounds else 0
 
-    def get_items(self, locations: list) -> list:
+    def get_items(self, locations: list[tuple[EDFFile, pd.Timestamp]]) -> list[dict[str, Any] | None]:
         """Build aligned samples while sharing native reads within each patient."""
         requests = {}
         plans = []
@@ -199,11 +189,11 @@ class PairedDataset(WindowedDataset):
             results.append(result)
         return results
 
-    def get_item(self, file: Any, time: pd.Timestamp) -> dict[str, Any]:
+    def get_item(self, file: EDFFile, time: pd.Timestamp) -> dict[str, Any] | None:
         """Build one aligned sample while leaving window loading to BaseDataset."""
         return self.get_items([(file, time)])[0]
 
-    def __getitems__(self, indices: list[int]) -> list:
+    def __getitems__(self, indices: list[int]) -> list[dict[str, Any] | None]:
         """Fetch one evaluation batch, sharing requests by patient and sample contract."""
         indices = list(indices)
         if not self.initialized:

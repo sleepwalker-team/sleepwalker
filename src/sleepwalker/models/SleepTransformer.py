@@ -4,8 +4,10 @@ import math
 
 import pandas as pd
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from einops import rearrange
+from jaxtyping import Float
+from torch import nn
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 from sleepwalker.models.preprocessors.Normalize import Normalize
@@ -28,7 +30,7 @@ class SinusoidalPositionalEncoding(nn.Module):
 
         self.register_buffer("pe", pe)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
         return x + self.pe[: x.size(1)].unsqueeze(0)
 
 class AttentionPooling(nn.Module):
@@ -41,7 +43,7 @@ class AttentionPooling(nn.Module):
         for parameter in (self.Wa, self.ba, self.ae):
             nn.init.normal_(parameter, std=0.1)
 
-    def forward(self, x: torch.Tensor) -> tuple:
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> tuple[Float[torch.Tensor, "batch width"], Float[torch.Tensor, "batch tokens"]]:
         a_t = torch.tanh(x @ self.Wa + self.ba)
         e_t = a_t @ self.ae
         alpha = torch.softmax(e_t, dim=1)
@@ -74,11 +76,10 @@ class EncoderLayer(nn.Module):
                 nn.init.xavier_uniform_(layer.weight)
                 nn.init.zeros_(layer.bias)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        batch, length, dim = x.shape
-        query, key, value = (projection(x).view(batch, length, self.num_heads, dim // self.num_heads).transpose(1, 2) for projection in (self.query, self.key, self.value))
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
+        query, key, value = (rearrange(projection(x), "batch tokens (heads width) -> batch heads tokens width", heads=self.num_heads) for projection in (self.query, self.key, self.value))
         attended = F.scaled_dot_product_attention(query, key, value, dropout_p=self.dropout_rate if self.training else 0.0)
-        attended = attended.transpose(1, 2).reshape(batch, length, dim)
+        attended = rearrange(attended, "batch heads tokens width -> batch tokens (heads width)")
         if self.out_proj is not None:
             attended = self.out_proj(attended)
         x = self.norm1(x + attended)
@@ -93,6 +94,7 @@ class TransformerBlock(nn.Module):
     """
     def __init__(
         self,
+        *,
         input_dim: int,
         max_len: int,
         num_layers: int,
@@ -111,22 +113,25 @@ class TransformerBlock(nn.Module):
         self.pos_enc = SinusoidalPositionalEncoding(input_dim, max_len=max_len)
         self.transformer = nn.Sequential(*[EncoderLayer(input_dim, num_heads, d_ff, dropout, attention_out_proj) for _ in range(num_layers)])
 
-        if self.use_attention_pooling and attn_size is None:
-            raise ValueError("attn_size must be set when use_attention_pooling=True")
-        self.attn_pool = AttentionPooling(input_dim, attn_size) if self.use_attention_pooling else None  # pyright: ignore[reportArgumentType]
+        self.attn_pool = None
+        if use_attention_pooling:
+            if attn_size is None:
+                raise ValueError("attn_size must be set when use_attention_pooling=True")
+            self.attn_pool = AttentionPooling(input_dim, attn_size)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor | tuple:
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"] | tuple[Float[torch.Tensor, "batch width"], Float[torch.Tensor, "batch tokens"]]:
         if self.input_scaling:
             x = x * math.sqrt(x.shape[-1])
         x = self.pos_enc(x)
         x = self.transformer(x)
-        if self.use_attention_pooling:
-            x, alpha = self.attn_pool(x)  # pyright: ignore[reportOptionalCall]
+        if self.attn_pool is not None:
+            x, alpha = self.attn_pool(x)
             return x, alpha
         return x
 
 class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
-    """
+    """SleepTransformer model.
+
     Paper: SleepTransformer: Automatic Sleep Staging With Interpretability and Uncertainty Quantification by Phan et al. in IEEE TRANSACTIONS ON BIOMEDICAL ENGINEERING, 2022
     Code: https://github.com/pquochuy/SleepTransformer
 
@@ -173,6 +178,7 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
             n_channels: Number of input channels.
             ndim: Number of spectral bins after the spectrogram front-end.
             frame_seq_len: Number of frames per epoch for the first transformer.
+            ts_len: Optional input length in samples; it must equal ``epoch_seq_len`` epochs.
             epoch_seq_len: Number of epochs per input window for the second
                 transformer.
             sampling_frequency: Raw signal sampling frequency in Hz.
@@ -218,7 +224,6 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
         self.classes = list(classes) if classes is not None else None
 
         self.ndim = ndim
-        self.ts_len = ts_len
         self.n_channels = n_channels
         self.nchannel = n_channels
         self.nclass = len(self.classes) if self.classes is not None else 0
@@ -230,8 +235,9 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
         if self.sequence_len > self.epoch_seq_len:
             raise ValueError(f"sequence_len={self.sequence_len} exceeds epoch_seq_len={self.epoch_seq_len}.")
         expected_ts_len = self.epoch_seq_len * self.epoch_len_samples
-        if self.ts_len is not None and self.ts_len != expected_ts_len:
-            raise ValueError(f"SleepTransformer expects epoch_seq_len * epoch_len = {expected_ts_len} samples, got ts_len={self.ts_len}.")
+        if ts_len is not None and ts_len != expected_ts_len:
+            raise ValueError(f"SleepTransformer expects epoch_seq_len * epoch_len = {expected_ts_len} samples, got ts_len={ts_len}.")
+        self.ts_len = expected_ts_len
 
         self.stft_n_fft = 2 * self.ndim
         self.stft_hop_length = frame_hop_samples
@@ -290,7 +296,7 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
         else:
             self.fc = None
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: Float[torch.Tensor, "batch epochs freq frames channels"]) -> Float[torch.Tensor, "batch features"]:
         """Compute SleepTransformer features from spectrogram inputs."""
         if x.ndim != 5:
             raise ValueError(f"Expected spectrograms shaped [B, L, F, T, C], got {tuple(x.shape)}.")
@@ -298,7 +304,7 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
         expected_shape = (self.epoch_seq_len, self.ndim, self.frame_seq_len, self.n_channels)
         if (L, F, T, D) != expected_shape:
             raise ValueError(f"Expected spectrogram dimensions {expected_shape} ([L, F, T, C]), got {(L, F, T, D)}.")
-        x_ep = x.permute(0, 1, 3, 2, 4).reshape(B * L, T, F * D)
+        x_ep = rearrange(x, "batch epochs freq frames channels -> (batch epochs) frames (freq channels)")
         x_ep, _ = self.epoch_transformer(x_ep)
         x_ep = x_ep.view(B, L, -1)
         x_seq = self.sequence_transformer(x_ep)
@@ -312,12 +318,12 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
 
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, int | str]]:
         """Describe the raw BTC input shape expected by ``forward``."""
-        return (  # pyright: ignore[reportReturnType]
+        return (
             (1, self.ts_len, self.n_channels),
             {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels},
         )
 
-    def compute(self, x: torch.Tensor) -> torch.Tensor:
+    def compute(self, x: Float[torch.Tensor, "batch epochs freq frames channels"]) -> Float[torch.Tensor, "batch steps classes"]:
         features = self.encode(x)
         if self.fc is None or self.classes is None:
             raise ValueError("SleepTransformer classification requires classes to be set.")

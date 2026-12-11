@@ -171,7 +171,7 @@ def execute(config: Mapping[str, Any], config_path: str | Path | None = None) ->
                     record = {"record_type": "patient", "system": config["system"]["name"], "dataset": config["data"]["label"], "patient": patient, "coverage": coverage, "tasks": {}}
                     if all(values["initialized"] for values in coverage.values()):
                         try:
-                            record["tasks"] = analyze_patient(patient_predictions, resolutions, classes_by_task, pipeline, dependencies, patient)
+                            record["tasks"] = analyze_patient(patient_predictions, resolutions=resolutions, classes_by_task=classes_by_task, pipeline=pipeline, dependencies=dependencies, patient=patient)
                         except Exception as error:  # noqa: BLE001
                             record["analysis_error"] = f"{type(error).__name__}: {error}"
                     write_record(handle, record)

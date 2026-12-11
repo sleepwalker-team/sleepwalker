@@ -1,6 +1,10 @@
+from collections.abc import Mapping
+from typing import Any, cast
+
 import torch
-import torch.nn as nn
 from einops import rearrange
+from jaxtyping import Float, Int
+from torch import nn
 
 from sleepwalker.models.preprocessors.Normalize import Normalize
 from sleepwalker.models.preprocessors.WindowedSpectrogram import WindowedSpectrogram
@@ -26,7 +30,7 @@ class MaskedAutoencoder(nn.Module):
         dec_dropout: float = 0.1,
         dec_mlp_ratio: int = 4,
         mask_fraction: float = 0.5,
-        groups=None,  # noqa: ANN001
+        groups: Mapping[str, Any] | None = None,
         normalize: bool = False,
     ) -> None:
         super().__init__()
@@ -39,9 +43,9 @@ class MaskedAutoencoder(nn.Module):
                 modality:
                 nn.ModuleList([
                     WindowedSpectrogram(hop_length=window_step_size, win_length=window_size, token_length=token_size),
-                    Normalize(stat_dims=(1,3))  # pyright: ignore[reportArgumentType]
+                    Normalize(stat_dims=(1,3))
                 ])
-                for modality in groups.keys()
+                for modality in groups
             })
         else:
             self.preprocessors = nn.ModuleDict({
@@ -49,7 +53,7 @@ class MaskedAutoencoder(nn.Module):
                 nn.ModuleList([
                     WindowedSpectrogram(hop_length=window_step_size, win_length=window_size, token_length=token_size),
                 ])
-                for modality in groups.keys()
+                for modality in groups
             })
 
         self.token_size = token_size
@@ -106,19 +110,22 @@ class MaskedAutoencoder(nn.Module):
         self.mask_token = nn.Parameter(torch.zeros(1, 1, self.dec_dim))
         nn.init.trunc_normal_(self.mask_token, std=0.02)
 
-    def apply_preprocessors(self, x: torch.Tensor, modality, up=None):  # noqa: ANN001, ANN201
-        steps = self.preprocessors[modality]
-        up = len(steps) if up is None else up  # pyright: ignore[reportArgumentType]
-        if up < 0 or up > len(steps):  # pyright: ignore[reportArgumentType]
-            raise ValueError(f"up must be between 0 and {len(steps)}, got {up}.")  # pyright: ignore[reportArgumentType]
+    def preprocessor_steps(self, modality: str) -> nn.ModuleList:
+        return cast(nn.ModuleList, self.preprocessors[modality])
+
+    def apply_preprocessors(self, x: torch.Tensor, modality: str, up: int | None = None) -> torch.Tensor:
+        steps = self.preprocessor_steps(modality)
+        up = len(steps) if up is None else up
+        if up < 0 or up > len(steps):
+            raise ValueError(f"up must be between 0 and {len(steps)}, got {up}.")
         for p in steps[:up]:
             x = p(x)
         return x
 
-    def input_spec(self):  # noqa: ANN201
+    def input_spec(self) -> tuple[()]:
         return ()
 
-    def get_hyperparameters(self):  # noqa: ANN201
+    def get_hyperparameters(self) -> dict[str, Any]:
         return {
             'token_size': self.token_size,
             'window_size': self.window_size,
@@ -138,22 +145,22 @@ class MaskedAutoencoder(nn.Module):
         }
 
     # TODO: At the moment, we concatenate the channel dimension to the batch dimension, meaning we cut out different timesteps per channel
-    def random_mask(self, B: int, N: int, device):  # noqa: ANN001, ANN201
-        rand_indices = torch.stack([torch.randperm(N) for _ in range(B)], 0).to(device)
+    def random_mask(self, B: int, N: int, device: torch.device | str) -> tuple[Int[torch.Tensor, "batch kept"], Int[torch.Tensor, "batch masked"]]:
+        rand_indices = torch.rand(B, N, device=device).argsort(dim=1)  # a random order per sample
         to_keep = int((1-self.mask_fraction)*N)
         ids_keep = rand_indices[:, :to_keep]
         ids_discard = rand_indices[:, to_keep:]
 
         return ids_keep, ids_discard
 
-    def feature_dim(self):  # noqa: ANN201
+    def feature_dim(self) -> int:
         # TODO: Correct?
         return self.window_size//2 + 1
 
-    def embed(self, x: torch.Tensor, modality):  # noqa: ANN001, ANN201
+    def embed(self, x: Float[torch.Tensor, "batch freq tokens channels"], modality: str) -> Float[torch.Tensor, "batch tokens width channels"]:
         return self.encode(x, modality)
 
-    def encode(self, x: torch.Tensor, modality):  # noqa: ANN001, ANN201
+    def encode(self, x: Float[torch.Tensor, "batch freq tokens channels"], modality: str) -> Float[torch.Tensor, "batch tokens width channels"]:
         # Project into transformer space
         B, _, N, D = x.shape
         x = rearrange(x, 'B F N D -> (B D) N F')
@@ -164,10 +171,10 @@ class MaskedAutoencoder(nn.Module):
         z = self.encoder_norm(z)
         return rearrange(z, '(B D) N F -> B N F D', D=D, B=B)
 
-    def forward(self, x: torch.Tensor, modality):  # noqa: ANN001, ANN201
+    def forward(self, x: Float[torch.Tensor, "batch freq tokens channels"], modality: str) -> tuple[Float[torch.Tensor, "batch freq tokens channels"], Float[torch.Tensor, "batch 1 tokens channels"]]:
         return self.reconstruct(x, modality)
 
-    def reconstruct(self, x: torch.Tensor, modality):  # noqa: ANN001, ANN201
+    def reconstruct(self, x: Float[torch.Tensor, "batch freq tokens channels"], modality: str) -> tuple[Float[torch.Tensor, "batch freq tokens channels"], Float[torch.Tensor, "batch 1 tokens channels"]]:
         # Project into transformer space
         B, _, N, D = x.shape
         x = rearrange(x, 'B F N D -> (B D) N F')
@@ -183,7 +190,7 @@ class MaskedAutoencoder(nn.Module):
 
         # Create mask (for later)
         _Bb = torch.arange(B)[:, None]
-        mask = torch.zeros((B, N)).to(x.device)
+        mask = torch.zeros((B, N), device=x.device)
         mask[_Bb, ids_discard] = 1
 
         z = self.encoder(x)
@@ -191,7 +198,7 @@ class MaskedAutoencoder(nn.Module):
         dec_keep = self.enc_to_dec_projection(z)
 
         # Create full tokens again, filling dropped-out tokens with masking token
-        dec_tokens = torch.zeros(B*D, N, self.dec_dim).to(z.device)
+        dec_tokens = torch.zeros(B*D, N, self.dec_dim, device=z.device)
         dec_tokens[_B, ids_keep_bd] = dec_keep
         dec_tokens[_B, ids_discard_bd] = self.mask_token.expand(B*D, ids_discard_bd.shape[-1], -1)
 

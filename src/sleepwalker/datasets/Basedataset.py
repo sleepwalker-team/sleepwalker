@@ -20,10 +20,9 @@ import os
 import time
 from abc import ABC, abstractmethod
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from pathlib import Path
 from typing import Any, cast
 
 import cloudpickle
@@ -31,6 +30,7 @@ import numpy as np
 import pandas as pd
 import pyedflib
 import torch
+from jaxtyping import Bool, Float, Int
 from torch.utils.data import Dataset, default_collate
 
 from sleepwalker.core.signal import read_edf_native, resample_native_signals
@@ -46,14 +46,14 @@ from sleepwalker.utils import logger
 
 def prepare_tensor_sample(  # noqa: C901
     data: pd.DataFrame,
+    *,
     quality_data: pd.DataFrame | None = None,
     target: pd.DataFrame | torch.Tensor | None = None,
-    target_extra=None,  # noqa: ANN001
+    target_extra: torch.Tensor | None = None,
     patient: str | None = None,
     time: pd.Timestamp | None = None,
     window_start: pd.Timestamp | None = None,
     window_end: pd.Timestamp | None = None,
-    *,
     fill: str = "edge",
     max_nan_fraction: float | None = None,
     quality_max_mean: Mapping[str, float] | None = None,
@@ -64,9 +64,10 @@ def prepare_tensor_sample(  # noqa: C901
 ) -> dict[str, Any] | None:
     """Build the standard tensor sample with optional signal-quality checks."""
     if window_start is not None and window_end is not None:
-        data = fill_signal(data, window_start, window_end, fill=fill)  # pyright: ignore[reportAssignmentType]
-        if data is None:
+        filled = fill_signal(data, window_start, window_end, fill=fill)
+        if filled is None:
             return None
+        data = filled
         if quality_data is not None:
             quality_data = fill_signal(quality_data, window_start, window_end, fill=fill)
             if quality_data is None:
@@ -154,7 +155,7 @@ class ChannelConfig:
     def read_mode_for(self, physical_name: str) -> str:
         return self.read_mode[physical_name] if isinstance(self.read_mode, Mapping) else self.read_mode
 
-    def preprocessors_for(self, physical_name: str) -> list:
+    def preprocessors_for(self, physical_name: str) -> list[Callable[..., Any]]:
         """Return configuration only; recording fitting operates on clones."""
         steps = self.preprocessors[physical_name] if isinstance(self.preprocessors, Mapping) else self.preprocessors
         if isinstance(steps, (str, bytes)) or not isinstance(steps, Sequence):
@@ -169,12 +170,12 @@ class ChannelConfig:
 
 
 
-def prepare_patient_worker(prepare, path: str):  # noqa: ANN001, ANN201
+def prepare_patient_worker(prepare: bytes, path: str | os.PathLike) -> bytes:
     """Carry configured functions and fitted alias state across pool workers."""
     return cloudpickle.dumps(cloudpickle.loads(prepare)(path))
 
 
-def apply_preprocessors(values: np.ndarray, unit: str | None, steps: list, *, is_recording: bool) -> tuple | None:
+def apply_preprocessors(values: Float[np.ndarray, "samples channels"], unit: str | None, steps: list[Callable[..., Any]], *, is_recording: bool) -> tuple[Float[np.ndarray, "samples channels"], str | None] | None:
     """Apply one channel's steps; return values/unit or explicit exclusion.
 
     Recording preparation and window access share this application path.
@@ -197,7 +198,7 @@ def apply_preprocessors(values: np.ndarray, unit: str | None, steps: list, *, is
     return values, unit
 
 
-def fit_preprocessors(values: np.ndarray, unit: str | None, steps: list) -> bool:
+def fit_preprocessors(values: Float[np.ndarray, "samples channels"], unit: str | None, steps: list[Callable[..., Any]]) -> bool:
     """Fit one recording's processor list through its last fitted step.
 
     Predecessors run with is_recording=True so each fit sees their output.
@@ -229,7 +230,7 @@ class EDFFile:
     channels: list[str]
     path: str
     start_date: pd.Timestamp
-    end_date: pd.Timestamp | None = None
+    end_date: pd.Timestamp
     start_offsets: np.ndarray | None = None
     length: int = 0
     X: pd.DataFrame | None = None
@@ -240,7 +241,7 @@ class EDFFile:
     preprocessors: dict[tuple[str, str], list] = field(default_factory=dict)
 
     @classmethod
-    def from_edf(cls, path: Path | str) -> EDFFile:
+    def from_edf(cls, path: str | os.PathLike) -> EDFFile:
         """Read only the source names, units and bounds needed after decoding."""
         with pyedflib.EdfReader(os.fspath(path), annotations_mode=pyedflib.DO_NOT_READ_ANNOTATIONS, check_file_size=pyedflib.DO_NOT_CHECK_FILE_SIZE) as reader:
             channels = reader.getSignalLabels()
@@ -250,7 +251,7 @@ class EDFFile:
             end = start + pd.to_timedelta(reader.getFileDuration(), unit="s")
         return cls(path=os.fspath(path), channels=channels, units=units, start_date=start, end_date=end)
 
-    def get_x(self, start_date: pd.Timestamp, end_date: pd.Timestamp, sample_frequency: float, resample_type: str, channels: Sequence[str] | None = None, read_mode: str = "physical") -> pd.DataFrame:
+    def get_x(self, start_date: pd.Timestamp, end_date: pd.Timestamp, *, sample_frequency: float, resample_type: str, channels: Sequence[str] | None = None, read_mode: str = "physical") -> pd.DataFrame:
         """Load and resample signals for one contiguous patient interval.
 
         Args:
@@ -258,14 +259,14 @@ class EDFFile:
             end_date: Exclusive interval end.
             channels: Prepared physical channels to load. Defaults to all
                 channels prepared for this file.
-
             sample_frequency: Target sampling frequency in Hz.
             resample_type: Resampling method understood by
                 :func:`resample_native_signals`.
+            read_mode: Passed to :meth:`get_native`.
         """
         requested_channels = self.channels if channels is None else list(channels)
         native = self.get_native(start_date, end_date, channels=requested_channels, read_mode=read_mode)
-        return resample_native_signals(native, requested_channels, start_date, end_date, sample_frequency, resample_type)
+        return resample_native_signals(native, requested_channels, start_date, end_date, frequency=sample_frequency, how=resample_type)
 
     def get_native(self, start_date: pd.Timestamp, end_date: pd.Timestamp, channels: Sequence[str] | None = None, read_mode: str = "physical") -> dict[float, pd.DataFrame]:
         """Read requested native channel samples for one interval."""
@@ -273,16 +274,16 @@ class EDFFile:
         unknown_channels = sorted(set(requested_channels) - set(self.channels))
         if unknown_channels:
             raise ValueError(f"Requested channels not prepared for {self.path}: {unknown_channels}.")
-        def load_native(names: list[str], interval_start: pd.Timestamp, interval_end: pd.Timestamp) -> dict:
+        def load_native(names: list[str], interval_start: pd.Timestamp, interval_end: pd.Timestamp) -> dict[float, pd.DataFrame]:
             if self.X is None:
                 return read_edf_native(self.path, names, interval_start, interval_end, verbose=True, read_mode=read_mode)
             if len(self.X.index) < 2:
                 raise ValueError("A preloaded EDFFile requires at least two samples to infer its native frequency.")
-            periods = np.diff(self.X.index.asi8)  # pyright: ignore[reportAttributeAccessIssue]
+            periods = np.diff(self.X.index.astype("int64").to_numpy())
             if not np.all(periods == periods[0]):
                 raise ValueError("A preloaded EDFFile must have a uniform sampling frequency.")
             frequency = 1e9 / float(periods[0])
-            return {frequency: self.X.loc[(self.X.index >= interval_start) & (self.X.index < interval_end), names].copy()}  # pyright: ignore[reportAttributeAccessIssue]
+            return {frequency: self.X.loc[(self.X.index >= interval_start) & (self.X.index < interval_end), names].copy()}
 
         return load_native(requested_channels, start_date, end_date)
 
@@ -377,8 +378,8 @@ def stack_repeated_views(views: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return result
 
 class EventIndex:
-    """
-    Fast indicator sampling for labeled time intervals.
+    """Fast indicator sampling for labeled time intervals.
+
     Semantics: event is active at t iff start <= t < end  (left-closed, right-open).
     All timestamps should be tz-aligned (ideally UTC).
 
@@ -399,15 +400,17 @@ class EventIndex:
             order = np.argsort(s, kind="mergesort")
             s, e = s[order], e[order]
 
-            self.starts[lab] = s  # pyright: ignore[reportArgumentType]
-            self.ends[lab] = e  # paired with starts, retaining individual boundaries  # pyright: ignore[reportArgumentType]
+            label = str(lab)
+            self.starts[label] = s
+            self.ends[label] = e  # paired with starts, retaining individual boundaries
             # Prefix maxima allow skipping expired intervals even when events nest.
-            self.max_ends[lab] = np.maximum.accumulate(e)  # pyright: ignore[reportArgumentType]
+            self.max_ends[label] = np.maximum.accumulate(e)
 
     def query(
         self,
         start: pd.Timestamp | str,
         end: pd.Timestamp | str,
+        *,
         freq: str|pd.Timedelta,
         dtype: str = "int8",
         sparse: bool = False,
@@ -434,7 +437,7 @@ class EventIndex:
         """
         # left-closed, right-open grid to match interval semantics
         idx = pd.date_range(start, end, freq=freq, inclusive="left")
-        t = idx.as_unit("ns").asi8  # ns since epoch  # pyright: ignore[reportAttributeAccessIssue]
+        t = idx.as_unit("ns").astype("int64").to_numpy()  # ns since epoch
 
         out = {}
         for lab in labels:
@@ -456,7 +459,7 @@ class EventIndex:
         if sparse:
             # drastically cuts memory when events are rare
             for c in df.columns:
-                df[c] = pd.arrays.SparseArray(df[c], dtype=dtype)  # pyright: ignore[reportArgumentType]
+                df[c] = pd.arrays.SparseArray(df[c], dtype=np.dtype(dtype))
         return df
 
 REJECTION_STRATEGIES = {"none", "patient", "global", "patient_then_global"}
@@ -517,7 +520,7 @@ class WindowedDataset(Dataset):
             offset = int(file.start_offsets[offset])
         return file, file.start_date + self.stride * offset
 
-    def candidate_indices(self, original_index: int):  # noqa: ANN201
+    def candidate_indices(self, original_index: int) -> Iterator[int]:
         """Yield the requested candidate followed by configured rejection fallbacks."""
         patient_index = bisect.bisect_right(self.upper_bounds, original_index)
         yield original_index
@@ -556,9 +559,9 @@ class WindowedDataset(Dataset):
 
 
 class BaseDataset(WindowedDataset, ABC):
-    """
-    Base class for EDF-backed datasets that turn raw patient recordings into
-    model-ready training items.
+    """Base class for EDF-backed datasets.
+
+    It turns raw patient recordings into model-ready training items.
 
     In practice, a `BaseDataset` does three jobs for you:
 
@@ -571,8 +574,8 @@ class BaseDataset(WindowedDataset, ABC):
     need slightly different filtering or target-building logic without having to
     reimplement EDF loading every time.
 
-    Typical usage
-    -------------
+    Typical usage:
+
     1. Configure a dataset object with channels, label mapping, and optional
        preparation callbacks.
     2. Optionally inspect patients with `get_patient_stats(...)` if you want to
@@ -586,8 +589,8 @@ class BaseDataset(WindowedDataset, ABC):
     - inspect/filter patients before the expensive sliding-window index is built
     - reuse one configured dataset object for both patient statistics and final training
 
-    Loading model and performance
-    -----------------------------
+    Loading model and performance:
+
     `BaseDataset` is designed for large EDF collections. It does **not** keep
     full patient signals in memory after initialization.
 
@@ -616,8 +619,8 @@ class BaseDataset(WindowedDataset, ABC):
     - `prepare_annotations` sees no signal; use
       `get_patient_stats(...)` for explicit full-signal cohort analysis
 
-    Sparse window indexing
-    ----------------------
+    Sparse window indexing:
+
     After `prepare_annotations` returns its possibly filtered `label_df`,
     `BaseDataset` no longer assumes that valid windows form one continuous
     `[start, end]` region. Instead, it scans the remaining label intervals for
@@ -628,8 +631,8 @@ class BaseDataset(WindowedDataset, ABC):
     regions and the dataset will sample only windows overlapping those
     connected components, instead of densely sampling the gaps in between.
 
-    Preparation hooks
-    -----------------
+    Preparation hooks:
+
     Annotation preparation, target preparation, channel mapping, and sample
     assembly have separate hooks. Place each operation at its required stage.
 
@@ -677,7 +680,7 @@ class BaseDataset(WindowedDataset, ABC):
         has already been loaded.
 
     Which hook should I use?
-    ------------------------
+
     Use `prepare_annotations` when the decision depends on the full annotation set.
 
     Example:
@@ -701,91 +704,75 @@ class BaseDataset(WindowedDataset, ABC):
     shortest sleepers” or “keep only the top-K by REM time”, use
     `get_patient_stats(...)` before calling `initialize(...)`.
 
-    Parameters
-    ----------
-    channels
-        Sequence of `ChannelConfig` objects describing logical model inputs and
-        their accepted physical EDF alternatives. One available alternative is
-        sampled per logical input when `group_sampling_strategy == 'random'`;
-        all available alternatives are returned when it is `'none'`.
+    Args:
+        channels:
+            Sequence of `ChannelConfig` objects describing logical model inputs and
+            their accepted physical EDF alternatives. One available alternative is
+            sampled per logical input when `group_sampling_strategy == 'random'`;
+            all available alternatives are returned when it is `'none'`.
+        sample_frequency:
+            Target sampling frequency in Hz used when loading signal windows and
+            querying label timelines.
+        resample_type:
+            Resampling mode passed to `edf_to_df(...)`. This controls how signals
+            are aligned to `sample_frequency`. `"nearest"` is the default;
+            `"polyphase"` applies an antialiasing filter for model inputs.
+        stride:
+            Spacing of anchors on the recording timeline, default 30 seconds.
+        offset_left:
+            Nonnegative signal extent before each anchor. The requested interval
+            is [anchor - offset_left, anchor + offset_right). Their sum determines
+            the tensor length; neither setting describes target labels.
+        offset_right:
+            Nonnegative signal extent after each anchor.
+        allow_partial_window:
+            Defaults to False. When True, index boundary requests with incomplete
+            context. The sample callback must fill the available signal or reject.
+        annotation_labels:
+            Ordered, unique allowed labels after event preparation, including masks.
+            Required and non-empty for labelled loading; absent labels keep their columns.
+        load_annotations:
+            Whether to read and prepare annotations. False requires empty annotation
+            labels and no annotation callbacks; signal/sample processing still runs.
+        prepare_annotations:
+            Optional callback applied once per recording, before any signal is
+            loaded. It receives copies of both complete reader tables as `label_df`
+            and `label_extra_df`, plus `patient`. Map, merge, trim or filter events
+            here. Return `(label_df, label_extra_df)`, or `None` to reject the
+            recording. `chain_annotations` combines several callbacks.
+        prepare_target:
+            Optional callback for per-item target preparation. It receives
+            `target`, `target_extra`, `patient`, and `time`. It should return a
+            dictionary or `None`.
+        prepare_sample:
+            Optional callback for final sample preparation. It receives the loaded
+            signal window as `data` plus the current item fields. It should return
+            the final item dictionary or `None`.
+        online_max_tries:
+            Retry budget used by the configured rejection strategy. The
+            ``patient_then_global`` strategy gives this many attempts in each
+            phase, counting the requested window as the first patient attempt.
+        rejection_strategy:
+            ``none`` tries only the requested candidate. ``patient`` and ``global``
+            sample fallbacks from the corresponding range. ``patient_then_global``
+            preserves the stochastic training behavior of trying both phases.
+        n_views:
+            Number of independently prepared views returned for one accepted
+            candidate. Only the ``data`` field is stacked; targets and metadata
+            must agree across views.
+        force_one_day:
+            If `True`, reject patients whose mapped labels appear to span more than
+            one day. This catches some common loading/pathology issues.
+        prepare_channels:
+            Optional final channel callback. Receive {logical_name: (values, unit)}
+            after source processors; return {channel_name: (values, unit)} or None.
+            It can combine, add or drop sources. All sources use ChannelConfig.
+            Values have shape (samples, 1). Final padding follows this callback.
+        input_channels:
+            Ordered model input names. Required with prepare_channels. Otherwise
+            defaults to the logical names in channels.
 
-    sample_frequency
-        Target sampling frequency in Hz used when loading signal windows and
-        querying label timelines.
-
-    resample_type
-        Resampling mode passed to `edf_to_df(...)`. This controls how signals
-        are aligned to `sample_frequency`. `"nearest"` is the default;
-        `"polyphase"` applies an antialiasing filter for model inputs.
-
-    stride
-        Spacing of anchors on the recording timeline, default 30 seconds.
-
-    offset_left, offset_right
-        Nonnegative signal extents around each anchor. The requested interval
-        is [anchor - offset_left, anchor + offset_right). Their sum determines
-        the tensor length; neither setting describes target labels.
-
-    allow_partial_window
-        Defaults to False. When True, index boundary requests with incomplete
-        context. The sample callback must fill the available signal or reject.
-
-    annotation_labels
-        Ordered, unique allowed labels after event preparation, including masks.
-        Required and non-empty for labelled loading; absent labels keep their columns.
-
-    load_annotations
-        Whether to read and prepare annotations. False requires empty annotation
-        labels and no annotation callbacks; signal/sample processing still runs.
-
-    prepare_annotations
-        Optional callback applied once per recording, before any signal is
-        loaded. It receives copies of both complete reader tables as `label_df`
-        and `label_extra_df`, plus `patient`. Map, merge, trim or filter events
-        here. Return `(label_df, label_extra_df)`, or `None` to reject the
-        recording. `chain_annotations` combines several callbacks.
-
-    prepare_target
-        Optional callback for per-item target preparation. It receives
-        `target`, `target_extra`, `patient`, and `time`. It should return a
-        dictionary or `None`.
-
-    prepare_sample
-        Optional callback for final sample preparation. It receives the loaded
-        signal window as `data` plus the current item fields. It should return
-        the final item dictionary or `None`.
-
-    online_max_tries
-        Retry budget used by the configured rejection strategy. The
-        ``patient_then_global`` strategy gives this many attempts in each
-        phase, counting the requested window as the first patient attempt.
-
-    rejection_strategy
-        ``none`` tries only the requested candidate. ``patient`` and ``global``
-        sample fallbacks from the corresponding range. ``patient_then_global``
-        preserves the stochastic training behavior of trying both phases.
-
-    n_views
-        Number of independently prepared views returned for one accepted
-        candidate. Only the ``data`` field is stacked; targets and metadata
-        must agree across views.
-
-    force_one_day
-        If `True`, reject patients whose mapped labels appear to span more than
-        one day. This catches some common loading/pathology issues.
-
-    prepare_channels
-        Optional final channel callback. Receive {logical_name: (values, unit)}
-        after source processors; return {channel_name: (values, unit)} or None.
-        It can combine, add or drop sources. All sources use ChannelConfig.
-        Values have shape (samples, 1). Final padding follows this callback.
-
-    input_channels
-        Ordered model input names. Required with prepare_channels. Otherwise
-        defaults to the logical names in channels.
-
-    Examples
-    --------
+    Examples:
     Trim wake once per patient:
 
     ```python
@@ -841,14 +828,14 @@ class BaseDataset(WindowedDataset, ABC):
         allow_partial_window: bool = False,
         annotation_labels: Sequence[str] | None = None,
         load_annotations: bool = True,
-        prepare_annotations: Callable | None = None,
-        prepare_target: Callable | None = None,
-        prepare_sample: Callable = prepare_tensor_sample,
+        prepare_annotations: Callable[..., Any] | None = None,
+        prepare_target: Callable[..., dict[str, Any] | None] | None = None,
+        prepare_sample: Callable[..., dict[str, Any] | None] = prepare_tensor_sample,
         online_max_tries:int = 16,
         rejection_strategy: str = "patient_then_global",
         n_views: int = 1,
         force_one_day: bool = True,
-        prepare_channels: Callable | None = None,
+        prepare_channels: Callable[..., Any] | None = None,
         input_channels: Sequence[str] | None = None,
         group_sampling_strategy: str | None = 'random', # [random, None]
     ) -> None:
@@ -963,7 +950,7 @@ class BaseDataset(WindowedDataset, ABC):
         return list(self.input_channels)
 
     def __len__(self) -> int:
-        return sum([f.length for f in self.edf_files])
+        return sum(f.length for f in self.edf_files)
 
     def build_connected_segments(self, label_df: pd.DataFrame) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
         """Collapse filtered labels into connected timestamp segments.
@@ -1033,17 +1020,17 @@ class BaseDataset(WindowedDataset, ABC):
             return np.empty(0, dtype=np.int64)
         return np.concatenate(offsets)
 
-    def prepare_recording_labels(self, edf_path: Path | str, start: pd.Timestamp, end: pd.Timestamp) -> dict[str, Any] | None:
+    def prepare_recording_labels(self, edf_path: str | os.PathLike, start: pd.Timestamp, end: pd.Timestamp) -> dict[str, Any] | None:
         """Read, transform, validate and trim both annotators before indexing."""
         if not self.load_annotations:
             return {"start": start, "end": end, "label_df": None, "label_extra_df": None, "classes": set(), "extra_classes": set()}
         supported = validate_event_labels(self.supported_events(), context=f"{type(self).__name__}.supported_events()", allow_empty=True)
         try:
-            primary = self.get_event_df(edf_path, start)  # pyright: ignore[reportArgumentType]
+            primary = self.get_event_df(os.fspath(edf_path), start)
         except Exception as error:
             raise ValueError(f"{edf_path} primary annotation reader failed: {error}") from error
         try:
-            alternate = self.get_extra_event_df(edf_path, start) if self.has_extra_target() else None  # pyright: ignore[reportArgumentType]
+            alternate = self.get_extra_event_df(os.fspath(edf_path), start) if self.has_extra_target() else None
         except Exception as error:
             raise ValueError(f"{edf_path} alternate annotation reader failed: {error}") from error
         has_alternate = alternate is not None
@@ -1083,7 +1070,7 @@ class BaseDataset(WindowedDataset, ABC):
         return {"start": start, "end": end, "label_df": primary, "label_extra_df": alternate,
                 "classes": set(primary["Label"]), "extra_classes": set(alternate["Label"]) if alternate is not None else set()}
 
-    def read_channels(self, file: EDFFile, start: pd.Timestamp, end: pd.Timestamp, selected_channels: list, index=None, origin: pd.Timestamp | None = None) -> dict[str, Any]:  # noqa: ANN001
+    def read_channels(self, file: EDFFile, start: pd.Timestamp, end: pd.Timestamp, selected_channels: list[tuple[ChannelConfig, str]], *, index: pd.Index | None = None, origin: pd.Timestamp | None = None) -> dict[str, tuple[pd.DataFrame, dict[str, str | None]]]:
         """Read all source modes onto one shared grid before channel processing."""
         names = {"physical": [], "digital": []}
         for cfg, name in selected_channels:
@@ -1101,7 +1088,7 @@ class BaseDataset(WindowedDataset, ABC):
         # Keep mode in the column key: one EDF source can be used in both forms.
         # Resample together so the existing boundary fill also spans read modes.
         native = {frequency: pd.concat(frames, axis=1) for frequency, frames in native.items()}
-        aligned = resample_native_signals(native, requested, start, end, self.sample_frequency, self.resample_type, index=index, origin=origin)
+        aligned = resample_native_signals(native, requested, start, end, frequency=self.sample_frequency, how=self.resample_type, index=index, origin=origin)
         result = {}
         for mode, channels in names.items():
             if channels:
@@ -1115,7 +1102,7 @@ class BaseDataset(WindowedDataset, ABC):
         if not to_fit:
             return True
         selected = [(self.channel_configs_by_logical_name[logical], name) for logical, name in to_fit]
-        raw = self.read_channels(file, file.start_date, file.end_date, selected)  # pyright: ignore[reportArgumentType]
+        raw = self.read_channels(file, file.start_date, file.end_date, selected)
         for cfg, name in selected:
             mode = cfg.read_mode_for(name)
             data, units = raw[mode]
@@ -1124,7 +1111,7 @@ class BaseDataset(WindowedDataset, ABC):
                 del file.preprocessors[key]
         return set(self.channel_configs_by_logical_name) <= {logical for logical, name in file.preprocessors}
 
-    def transform_channel(self, file: EDFFile, cfg, selected_name: str, start_date: pd.Timestamp, raw: dict[str, Any]):  # noqa: ANN001, ANN201
+    def transform_channel(self, file: EDFFile, cfg: ChannelConfig, selected_name: str, start_date: pd.Timestamp, raw: dict[str, tuple[pd.DataFrame, dict[str, str | None]]]) -> tuple[pd.Series, str | None, pd.Series | None] | None:
         """Process one window source, trying eligible aliases on explicit rejection.
 
         Return its series, unit and optional quality series. The initial
@@ -1140,7 +1127,7 @@ class BaseDataset(WindowedDataset, ABC):
         selected_frame, _ = raw[selected_mode]
         window_index = selected_frame.index
 
-        def sources():  # noqa: ANN202
+        def sources() -> Iterator[tuple[str, dict[str, tuple[pd.DataFrame, dict[str, str | None]]]]]:
             yield selected_name, raw
             for name in alternatives:
                 source = self.read_channels(
@@ -1164,7 +1151,7 @@ class BaseDataset(WindowedDataset, ABC):
             return pd.Series(values[:, 0], index=data.index, name=cfg.logical_name), unit, quality
         return None
 
-    def transform_window(self, file: EDFFile, start_date: pd.Timestamp, selected_channels: list) -> tuple | None:
+    def transform_window(self, file: EDFFile, start_date: pd.Timestamp, selected_channels: list[tuple[ChannelConfig, str]]) -> tuple[pd.DataFrame, pd.DataFrame | None] | None:
         """Read sources, process each channel, then map the declared model inputs."""
         end_date = start_date + self.window_size
         read_start = max(start_date, file.start_date)
@@ -1208,12 +1195,12 @@ class BaseDataset(WindowedDataset, ABC):
         file.channels = [name for name in file.channels if name in required]
         file.units = {name: file.units[name] for name in file.channels}
 
-    def window_available(self, start, end, file_start: pd.Timestamp, file_end: pd.Timestamp) -> bool | np.ndarray:  # noqa: ANN001
+    def window_available(self, start: pd.Timestamp | pd.DatetimeIndex, end: pd.Timestamp | pd.DatetimeIndex, file_start: pd.Timestamp, file_end: pd.Timestamp) -> bool | Bool[np.ndarray, " windows"]:
         if self.allow_partial_window:
             return (end > file_start) & (start < file_end)
         return (start >= file_start) & (end <= file_end)
 
-    def build_window_index(self, labels: dict[str, Any]) -> tuple:
+    def build_window_index(self, labels: dict[str, Any]) -> tuple[Int[np.ndarray, " windows"], int]:
         """Keep stride anchors whose inputs fit, preserving annotation-gap filtering."""
         start, end = labels["start"], labels["end"]
         anchors = pd.date_range(start, end, freq=self.stride, inclusive="left")
@@ -1225,11 +1212,12 @@ class BaseDataset(WindowedDataset, ABC):
             raise ValueError(f"EDF has no eligible windows between {start} and {end}.")
         return offsets, len(offsets)
 
-    def prepare_patient(self, edf_path: Path | str, *, raise_errors: bool = False) -> EDFFile | None:
+    def prepare_patient(self, edf_path: str | os.PathLike, *, raise_errors: bool = False) -> EDFFile | None:
         """Prepare one patient recording for lazy window sampling.
 
         Args:
             edf_path: Path to an EDF file.
+            raise_errors: Raise the errors below instead of logging them and returning ``None``.
 
         Returns:
             An :class:`EDFFile` descriptor with independent processors, event
@@ -1249,7 +1237,7 @@ class BaseDataset(WindowedDataset, ABC):
                 raise ValueError(f"Cannot read EDF file {edf_path}: {error}") from error
             logger.warning(f"Cannot read EDF file {edf_path}: {error}")
             return None
-        labels = self.prepare_recording_labels(edf_path, file.start_date, file.end_date)  # pyright: ignore[reportArgumentType]
+        labels = self.prepare_recording_labels(edf_path, file.start_date, file.end_date)
         if labels is None:
             return None
         try:
@@ -1280,7 +1268,7 @@ class BaseDataset(WindowedDataset, ABC):
             logger.warning(f"Slow patient preparation: {edf_path} took {elapsed:.1f}s and produced {file.length} windows.")
         return file
 
-    def get_patient_stats(self, patients: Sequence[str | os.PathLike], summarize_patient: Callable, num_workers: int = 4) -> pd.DataFrame:
+    def get_patient_stats(self, patients: Sequence[str | os.PathLike], summarize_patient: Callable[..., Any], num_workers: int = 4) -> pd.DataFrame:
         """Compute per-patient summary rows before dataset initialization.
 
         Args:
@@ -1304,7 +1292,7 @@ class BaseDataset(WindowedDataset, ABC):
         logger.progress_start(len(patient_list), desc="Collecting patient stats", leave=True)
         if worker_count > 1:
             with multiprocessing.Pool(worker_count) as pool:
-                iter_objects = pool.imap_unordered(partial(self.summarize_patient, summarize_patient=summarize_patient), patient_list)  # pyright: ignore[reportArgumentType]
+                iter_objects = pool.imap_unordered(partial(self.summarize_patient, summarize_patient=summarize_patient), patient_list)
                 for result in iter_objects:
                     try:
                         if result is not None:
@@ -1314,7 +1302,7 @@ class BaseDataset(WindowedDataset, ABC):
         else:
             for patient in patient_list:
                 try:
-                    result = self.summarize_patient(patient, summarize_patient)  # pyright: ignore[reportArgumentType]
+                    result = self.summarize_patient(patient, summarize_patient)
                     if result is not None:
                         rows.append(result)
                 finally:
@@ -1324,20 +1312,20 @@ class BaseDataset(WindowedDataset, ABC):
         logger.info(f"Collected patient stats for {len(rows)}/{len(patient_list)} patients.")
         return pd.DataFrame(rows)
 
-    def summarize_patient(self, edf_path: str, summarize_patient: Callable):  # noqa: ANN201
+    def summarize_patient(self, edf_path: str | os.PathLike, summarize_patient: Callable[..., Any]) -> Any:
         """Inspect read/resampled physical columns before fitting or transforms."""
         try:
             file = EDFFile.from_edf(edf_path)
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"Failed to read patient {edf_path} for summary: {exc}")
             return None
-        labels = self.prepare_recording_labels(edf_path, file.start_date, file.end_date)  # pyright: ignore[reportArgumentType]
+        labels = self.prepare_recording_labels(edf_path, file.start_date, file.end_date)
         if labels is None:
             return None
         try:
             selected = {name for cfg in self.channels for name in cfg.physical_names}
             file.channels = [name for name in file.channels if name in selected]
-            data_df = file.get_x(file.start_date, file.end_date, self.sample_frequency, self.resample_type)  # pyright: ignore[reportArgumentType]
+            data_df = file.get_x(file.start_date, file.end_date, sample_frequency=self.sample_frequency, resample_type=self.resample_type)
             row = summarize_patient(patient=edf_path, data_df=data_df, label_df=labels["label_df"], label_extra_df=labels["label_extra_df"])
             if row is None:
                 return None
@@ -1365,6 +1353,7 @@ class BaseDataset(WindowedDataset, ABC):
             multiprocessing_start_method: Optional multiprocessing start
                 method. ``PairedDataset`` uses ``forkserver`` so workers do
                 not inherit previously initialized datasets from the parent.
+            strict: Raise when a recording cannot be prepared instead of skipping it.
 
         Notes:
             Initialization is intentionally explicit because it can be
@@ -1385,7 +1374,7 @@ class BaseDataset(WindowedDataset, ABC):
 
         logger.progress_start(len(patients), desc="Preparing labels and sliding windows", leave=True)
 
-        def collect(iter_objects, prepare_inline: bool) -> None:  # noqa: ANN001
+        def collect(iter_objects: Iterable[Any], prepare_inline: bool) -> None:
             nonlocal lower, n_windows, all_classes
             for edf in iter_objects:
                 if prepare_inline:
@@ -1408,7 +1397,7 @@ class BaseDataset(WindowedDataset, ABC):
             context = multiprocessing if multiprocessing_start_method is None else multiprocessing.get_context(multiprocessing_start_method)
             with context.Pool(num_workers) as pool:
                 prepare = cloudpickle.dumps(partial(self.prepare_patient, raise_errors=strict))
-                results = pool.imap_unordered(partial(prepare_patient_worker, prepare), patients)  # pyright: ignore[reportArgumentType]
+                results = pool.imap_unordered(partial(prepare_patient_worker, prepare), patients)
                 collect(map(cloudpickle.loads, results), prepare_inline=False)
         else:
             collect(patients, prepare_inline=True)
@@ -1486,6 +1475,6 @@ class BaseDataset(WindowedDataset, ABC):
         item.update(prepared)
         return item
 
-    def get_items(self, file: EDFFile, start_dates: Sequence[pd.Timestamp]) -> list:
+    def get_items(self, file: EDFFile, start_dates: Sequence[pd.Timestamp] | pd.DatetimeIndex) -> list[dict[str, Any] | None]:
         """Load explicit stride anchors through the same single-item path."""
         return [self.get_item(file, time) for time in start_dates]

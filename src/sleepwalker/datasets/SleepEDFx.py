@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import os
 import re
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -428,7 +429,7 @@ ST_FILES = {
     "ST7242JO-Hypnogram.edf": "575198bc383377cc1d190d48744dfde43802892c903f7ff498e56d5fa0c99442"
 }
 
-def validate_sha256(local_path, sha256: str):  # noqa: ANN001, ANN201
+def validate_sha256(local_path: str | Path, sha256: str) -> bool:
     """Return whether a local file matches its expected SHA256 checksum."""
     file_hash = hashlib.sha256()
     with open(local_path, "rb") as in_f:
@@ -444,7 +445,7 @@ def download_and_validate(download_url: str, sha256: str, out_path: str, prefix:
             return
         logger.info("... File exists, but invalid SHA256, re-downloading")
 
-    response = requests.get(download_url, allow_redirects=True, stream=True)
+    response = requests.get(download_url, allow_redirects=True, stream=True, timeout=60)
 
     total_size = int(response.headers.get("content-length", 0))
     block_size = 1024
@@ -455,7 +456,6 @@ def download_and_validate(download_url: str, sha256: str, out_path: str, prefix:
                 for data in response.iter_content(block_size):
                     progress_bar.update(len(data))
                     out_f.write(data)
-                # out_f.write(response.content)
         else:
             raise ValueError(f"Could not download file from URL {download_url}. " f"Received HTTP response with status code {response.status_code}")
 
@@ -483,10 +483,10 @@ IN_BED_WAKE = pd.Timedelta(minutes=15)
 NIGHT_END_WAKE = pd.Timedelta(hours=3)
 
 
-def read_lights_off_times(path: str):  # noqa: ANN201
+def read_lights_off_times(path: str) -> dict[tuple[int, int], pd.Timedelta]:
     """Read the lights-off clock time per (subject, night) from PhysioNet's SC-subjects.xls."""
     table = pd.read_excel(path)
-    return {(int(row.subject), int(row.night)): pd.to_timedelta(str(row.LightsOff)) for row in table.itertuples()}  # pyright: ignore[reportArgumentType]
+    return {(int(subject), int(night)): pd.to_timedelta(str(lights_off)) for subject, night, lights_off in zip(table["subject"], table["night"], table["LightsOff"])}
 
 
 def final_awakening(events: pd.DataFrame, sleep_onset: pd.Timestamp) -> pd.Timestamp:
@@ -508,7 +508,7 @@ def final_awakening(events: pd.DataFrame, sleep_onset: pd.Timestamp) -> pd.Times
     return run_start if run_start is not None else events["Endtime"].max()
 
 
-def in_bed_window(events: pd.DataFrame, start_date: pd.Timestamp, lights_off: pd.Timedelta, margin: pd.Timedelta) -> tuple:
+def in_bed_window(events: pd.DataFrame, start_date: pd.Timestamp, lights_off: pd.Timedelta, margin: pd.Timedelta) -> tuple[pd.Timestamp, pd.Timestamp]:
     """Return the in-bed part of one night plus margin on both sides.
 
     In-bed runs from lights-off to IN_BED_WAKE after the night's last sleep
@@ -651,8 +651,8 @@ class SleepEDFx(BaseDataset):
             return df
         begin, end = in_bed_window(df, start_datetime, self.lights_off(edf_path), self.in_bed_margin)
         df = df[(df["Endtime"] > begin) & (df["Starttime"] < end)].copy()
-        df["Starttime"] = df["Starttime"].clip(lower=begin)
-        df["Endtime"] = df["Endtime"].clip(upper=end)
+        df["Starttime"] = df["Starttime"].where(df["Starttime"] > begin, begin)
+        df["Endtime"] = df["Endtime"].where(df["Endtime"] < end, end)
         return df.reset_index(drop=True)
 
 if __name__ == '__main__':

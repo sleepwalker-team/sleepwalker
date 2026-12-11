@@ -67,7 +67,7 @@ class MultiDataset(Dataset):
             lower += len(d)
 
         self.datasets = datasets
-        self.len = sum([len(d) for d in datasets])
+        self.len = sum(len(d) for d in datasets)
         self.extra_target = all(d.has_extra_target() for d in datasets)
         self.sample_frequency = datasets[0].sample_frequency
         self.offset_left = datasets[0].offset_left
@@ -87,7 +87,7 @@ class MultiDataset(Dataset):
         """Return the number of component datasets."""
         return len(self.datasets)
 
-    def get_classes(self):  # noqa: ANN201
+    def get_classes(self) -> list[str]:
         """Return the shared class list."""
         # We enforced in the c'tor that all datasets have the same classes, so pick one here
         return self.datasets[0].get_classes()
@@ -97,7 +97,7 @@ class MultiDataset(Dataset):
         # We enforced in the c'tor that all datasets have the same classes, so pick one here
         return self.datasets[0].get_timeseries_len()
 
-    def get_input_channels(self):  # noqa: ANN201
+    def get_input_channels(self) -> list[str]:
         """Return the first dataset's reference input-channel order."""
         return list(self.input_channels)
 
@@ -107,7 +107,7 @@ class MultiDataset(Dataset):
 
     def get_n_patients(self) -> int:
         """Return the total number of patients across all component datasets."""
-        return sum([d.get_n_patients() for d in self.datasets])
+        return sum(d.get_n_patients() for d in self.datasets)
 
     def set_rejection_strategy(self, strategy: str) -> None:
         for dataset in self.datasets:
@@ -139,7 +139,7 @@ class MultiDataset(Dataset):
         return {"dataset": d_idx, **item}
 
 
-def combine_datasets(parts: Sequence[object]):  # noqa: ANN201
+def combine_datasets(parts: Sequence[BaseDataset]) -> BaseDataset | MultiDataset:
     """Return one dataset-like object from one or more parts.
 
     Args:
@@ -153,4 +153,4 @@ def combine_datasets(parts: Sequence[object]):  # noqa: ANN201
         raise ValueError("Cannot combine an empty dataset list.")
     if len(parts) == 1:
         return parts[0]
-    return MultiDataset(list(parts))  # pyright: ignore[reportArgumentType]
+    return MultiDataset(list(parts))

@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from einops import rearrange
+from jaxtyping import Float
 from torch import nn
 
 from sleepwalker.models.BaseModel import BaseModel, EmbeddingModel
@@ -36,11 +38,10 @@ class OSFAttention(nn.Module):
         self.to_qkv = nn.Linear(768, 2304)
         self.to_out = nn.Sequential(nn.Linear(768, 768), nn.Dropout(0.0))
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        batch, tokens, width = x.shape
-        q, k, v = [part.reshape(batch, tokens, self.heads, 64).transpose(1, 2) for part in self.to_qkv(x).chunk(3, dim=-1)]
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
+        q, k, v = [rearrange(part, "batch tokens (heads width) -> batch heads tokens width", heads=self.heads) for part in self.to_qkv(x).chunk(3, dim=-1)]
         attention = ((q @ k.transpose(-1, -2)) * self.scale).softmax(dim=-1)
-        return self.to_out((attention @ v).transpose(1, 2).reshape(batch, tokens, width))
+        return self.to_out(rearrange(attention @ v, "batch heads tokens width -> batch tokens (heads width)"))
 
 
 class OSFPreNorm(nn.Module):
@@ -49,7 +50,7 @@ class OSFPreNorm(nn.Module):
         self.norm = nn.LayerNorm(768)
         self.fn = fn
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
         return self.fn(self.norm(x))
 
 
@@ -58,7 +59,7 @@ class OSFFeedForward(nn.Module):
         super().__init__()
         self.net = nn.Sequential(nn.Linear(768, 3072), nn.GELU(), nn.Dropout(0.0), nn.Linear(3072, 768), nn.Dropout(0.0))
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
         return self.net(x)
 
 
@@ -68,7 +69,7 @@ class OSFBlock(nn.Module):
         self.attn = OSFPreNorm(OSFAttention())
         self.ff = OSFPreNorm(OSFFeedForward())
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
         x = x + self.attn(x)
         return x + self.ff(x)
 
@@ -86,7 +87,7 @@ class OSFBackbone(nn.Module):
         self.blocks = nn.ModuleList([OSFBlock() for index in range(12)])
         self.norm = nn.LayerNorm(768)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch channels time"]) -> Float[torch.Tensor, "batch features"]:
         patches = self.to_patch_embedding(x.unsqueeze(1)).flatten(start_dim=2).transpose(1, 2)
         features = torch.cat([self.cls_token.expand(x.shape[0], -1, -1), patches], dim=1) + self.pos_embedding
         for block in self.blocks:
@@ -141,17 +142,13 @@ class OSF(BaseModel, EmbeddingModel):
             self.backbone.load_state_dict(state, strict=True)
             self.eval()
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
         """Return CLS embeddings for prepared BTC input (already clipped)."""
         if x.ndim != 3 or tuple(x.shape[1:]) != (self.ts_len, self.n_channels):
             raise ValueError(f"Expected input shaped [B, {self.ts_len}, {self.n_channels}], got {tuple(x.shape)}.")
         if not x.is_floating_point():
             raise TypeError("OSF requires floating point signals.")
         return self.backbone(x.transpose(1, 2).contiguous())
-
-    def compute(self, x: torch.Tensor) -> torch.Tensor:
-        """Return embeddings without a classification head."""
-        return self.encode(x)
 
     def feature_dim(self) -> int:
         """Return the CLS embedding width."""
@@ -160,3 +157,7 @@ class OSF(BaseModel, EmbeddingModel):
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
         """Return BTC shape, channel order, and sample frequency."""
         return (1, self.ts_len, self.n_channels), {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels, "input_channels": list(self.input_channels), "sampling_frequency": self.sampling_frequency}
+
+    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
+        """Return embeddings without a classification head."""
+        return self.encode(x)

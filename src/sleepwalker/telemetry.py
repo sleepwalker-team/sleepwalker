@@ -4,6 +4,7 @@ Disk counters describe individual devices, not job-specific I/O.
 """
 
 import json
+import logging
 import os
 import platform
 import shutil
@@ -11,15 +12,16 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from sleepwalker.utils import NullProgress, Sink, logger
+from sleepwalker.utils import NullProgress, Progress, Sink, logger
 
 
 @contextmanager
-def telemetry_run(options: dict[str, Any] | None, *, output: Path, run_name: str, tags: dict[str, str] | None = None, overwrite: bool = False):  # noqa: ANN201
+def telemetry_run(options: dict[str, Any] | None, *, output: Path, run_name: str, tags: dict[str, str] | None = None, overwrite: bool = False) -> Iterator[None]:
     """Record an evaluation lifecycle with optional telemetry sink settings.
 
     An overwrite of evaluation results records telemetry in a fresh ``rerun-*``
@@ -49,7 +51,7 @@ def telemetry_run(options: dict[str, Any] | None, *, output: Path, run_name: str
             logger.remove_sink(sink)
 
 
-def process_stats():  # noqa: ANN201
+def process_stats() -> dict[int, Any]:
     records = {}
     for path in Path('/proc').glob('[0-9]*/stat'):
         try:
@@ -61,7 +63,7 @@ def process_stats():  # noqa: ANN201
     return records
 
 
-def tree_stats(root_pid):  # noqa: ANN001, ANN201
+def tree_stats(root_pid: int) -> dict[str, Any]:
     records = process_stats()
     selected = {root_pid}
     while True:
@@ -83,7 +85,7 @@ def tree_stats(root_pid):  # noqa: ANN001, ANN201
     return result
 
 
-def disk_stats(devices):  # noqa: ANN001, ANN201
+def disk_stats(devices: Iterable[str]) -> dict[str, Any]:
     result = {}
     for line in Path('/proc/diskstats').read_text().splitlines():
         fields = line.split()
@@ -99,7 +101,7 @@ def disk_stats(devices):  # noqa: ANN001, ANN201
     return result
 
 
-def gpu_stats(gpu):  # noqa: ANN001, ANN201
+def gpu_stats(gpu: str | int | None) -> dict[str, Any] | None:
     if gpu is None or shutil.which('nvidia-smi') is None:
         return None
     command = ['nvidia-smi', '-i', str(gpu), '--query-gpu=uuid,name,utilization.gpu,utilization.memory,memory.used,memory.total', '--format=csv,noheader,nounits']
@@ -112,7 +114,7 @@ def gpu_stats(gpu):  # noqa: ANN001, ANN201
         return None
 
 
-def inventory():  # noqa: ANN201
+def inventory() -> dict[str, Any]:
     commands = {
         'cpu': ['lscpu'],
         'storage': ['lsblk', '-o', 'NAME,TYPE,SIZE,ROTA,MODEL,FSTYPE,MOUNTPOINTS'],
@@ -150,7 +152,7 @@ class TelemetrySink(Sink):
     it alongside other sinks before ``start_run`` and always call ``end_run``.
     """
 
-    def __init__(self, output: Path | str, *, interval: float = 1.0, resources: bool = True, gpu=None, io_devices: tuple = ()) -> None:  # noqa: ANN001
+    def __init__(self, output: Path | str, *, interval: float = 1.0, resources: bool = True, gpu: str | int | None = None, io_devices: Sequence[str] = ()) -> None:
         if interval <= 0:
             raise ValueError("Telemetry interval must be positive.")
         self.output = Path(output)
@@ -193,7 +195,7 @@ class TelemetrySink(Sink):
         if self.error is not None:
             raise RuntimeError("Telemetry recording failed.") from self.error
 
-    def write(self, name, record) -> None:  # noqa: ANN001
+    def write(self, name: str, record: Mapping[str, Any]) -> None:
         try:
             self.handles[name].write(json.dumps(record) + "\n")
             self.handles[name].flush()
@@ -214,10 +216,10 @@ class TelemetrySink(Sink):
                 handle.close()
         self.check_error()
 
-    def progress(self, total, desc, leave, formatter):  # noqa: ANN001, ANN201
+    def progress(self, total: int, desc: str, leave: bool, formatter: logging.Formatter) -> Progress:
         return NullProgress()
 
-    def snapshot(self):  # noqa: ANN201
+    def snapshot(self) -> dict[str, Any]:
         cpu = list(map(int, Path("/proc/stat").read_text().splitlines()[0].split()[1:9]))
         memory = {}
         for line in Path("/proc/meminfo").read_text().splitlines():

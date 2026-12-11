@@ -12,7 +12,8 @@ NCHSDB_EVENT_LABELS = {'sleep stage w': 'wake', 'sleep stage 1': 'n1', 'sleep st
 
 
 class NCHSDB(BaseDataset):
-    """Dataset Summary
+    """NCHSDB dataset.
+
         Summary of core statistics for this dataset.
 
         n_patients: 3960
@@ -198,8 +199,7 @@ class NCHSDB(BaseDataset):
         return list(dict.fromkeys([*NCHSDB_EVENT_LABELS.values(), "other"]))
 
     def get_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
-        """
-        Load TSV annotations for the NCHSDB dataset.
+        """Load TSV annotations for the NCHSDB dataset.
 
         Args:
             edf_path: Path to the EDF file (used to locate .tsv annotation file)

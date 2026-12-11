@@ -56,7 +56,7 @@ A normalizer receives an `[N, 1]` channel array, its current unit, and the `is_r
 
 ## Augmentation
 
-Random transforms applied to a sample during training and never at inference. Each is a plain callable that takes a `pandas.DataFrame` of window samples (rows are time steps, columns are channels) and returns a transformed frame. Wire one into a dataset through its augmentation callback; see [Load and prepare data](../how-to/data.md).
+Random transforms applied to each training batch and never at inference. Each is a plain callable that takes a tensor shaped `[batch, time, channels]`, already on the GPU, and returns a new one. List them under `train_transform` of `MulticlassTrainer`.
 
 ### `AmplitudeScale` {#amplitude-scale}
 

@@ -7,7 +7,8 @@ TinySleepNet while optionally omitting the recurrent stage.
 
 
 import torch
-import torch.nn as nn
+from jaxtyping import Float
+from torch import nn
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 
@@ -104,8 +105,6 @@ class TinySleepNet(BaseModel, EmbeddingModel, ClassifierModel):
             x = x.permute(0, 1, 3, 2)                        # (B, self.seq_len, D, chunk_len)
             x = x.reshape(B * self.seq_len, D, chunk_len)    # (B * self.seq_len, D, chunk_len)
 
-            #x = x.view(B, chunk_len, self.seq_len, D).permute(0,2,1,3).reshape(-1, chunk_len, D) # (B*S, chunk_len, D)
-            #x = x.permute(0,2,1) # (B*S, D, chunk_len)
             self.cnn_output_size = self.cnn(x).shape[1]
 
         output_feature_size = self.n_rnn_units if self.use_lstm else self.cnn_output_size
@@ -120,7 +119,7 @@ class TinySleepNet(BaseModel, EmbeddingModel, ClassifierModel):
             )
         self.fc = nn.Linear(output_feature_size, len(self.classes)) if self.classes is not None else None
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
         """Extract CNN or CNN-plus-RNN features from input windows.
 
         Args:
@@ -129,7 +128,6 @@ class TinySleepNet(BaseModel, EmbeddingModel, ClassifierModel):
         Returns:
             Center-aligned sequence features flattened to ``[B, S*E]``.
         """
-        # x: (B, T, D)
         B, T, D = x.shape
         chunk_len = T // self.seq_len
 
@@ -158,7 +156,7 @@ class TinySleepNet(BaseModel, EmbeddingModel, ClassifierModel):
             {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels},
         )
 
-    def compute(self, x: torch.Tensor) -> torch.Tensor:
+    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps classes"]:
         """Encode preprocessed inputs and project them into class logits.
 
         Args:

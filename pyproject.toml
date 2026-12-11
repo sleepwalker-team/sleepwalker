@@ -7,7 +7,7 @@ name = "sleepwalker"
 version = "0.1.0"
 description = "Research-first building blocks for training and deploying sleep models on EDF recordings"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 # Distribution includes the CC-BY-NC-4.0 SleepFM module; Sleepwalker's own code is MIT.
 license = "MIT AND CC-BY-NC-4.0"
 license-files = ["LICENSE", "LICENSES/*.txt"]
@@ -18,6 +18,7 @@ authors = [
 dependencies = [
   "cloudpickle",
   "einops",
+  "jaxtyping>=0.3.11,<0.4",
   "pyarrow",
   "lightgbm>=4,<5",
   "matplotlib",
@@ -42,7 +43,7 @@ dependencies = [
 [project.optional-dependencies]
 tracking = ["mlflow", "wandb"]
 docs = ["zensical==0.0.60", "mkdocstrings-python==2.0.8"]
-dev = ["pytest", "python-dotenv", "ruff==0.17.7", "pyright==1.1.414", "pandas-stubs<3", "types-PyYAML", "types-requests", "types-tqdm"]
+dev = ["pytest", "beartype>=0.23,<0.24", "python-dotenv", "ruff==0.17.7", "pyright==1.1.414", "pandas-stubs<3", "types-PyYAML", "types-requests", "types-tqdm"]
 
 [project.urls]
 Repository = "https://github.com/sleepwalker-team/sleepwalker"
@@ -57,21 +58,35 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+filterwarnings = ["error:Creating a tensor from a list of numpy.ndarrays"]  # 1000 times slower than np.stack
 
 [tool.ruff]
 include = ["src/**/*.py", "tests/**/*.py"]
 
 [tool.ruff.lint]
-# Bugs, house rules, style and annotations. Line length and formatting are deliberately not checked.
+# The style guide: the Google Python style guide, minus the rules that do not suit research
+# code. docs/about/style-guide.md explains it. There is no formatter and no line length.
+preview = true
+explicit-preview-rules = true         # preview rules only when named in full
 select = [
-  "F", "E", "W", "B",           # bugs and whitespace
-  "I",                          # import order
-  "UP", "C4", "PIE", "RET5",    # one modern way to write things
-  "ANN",                        # annotate every function
-  "PLC0415",                    # imports at the top
-  "BLE", "S110", "S112",        # no swallowed exceptions
-  "T20",                        # use the logger, not print
-  "C901",                       # functions that branch too much
+  "F", "E", "W", "B", "PLE",          # bugs and whitespace
+  "I", "TID252", "ICN", "PLR0402",    # imports: sorted, absolute, usual names
+  "UP", "C4", "PIE", "RET5", "SIM",   # one modern way to write things
+  "ANN",                              # annotate every function
+  "D",                                # Google docstrings, where there are any
+  "DOC102", "DOC202", "DOC502",       # docstrings describe only what exists
+  "N801", "N802", "N804", "N805",     # names of classes and functions
+  "A",                                # do not hide built-ins such as `min`
+  "ERA",                              # no commented-out code
+  "PLC0415",                          # imports at the top
+  "BLE", "S110", "S112",              # no swallowed exceptions
+  "S101",                             # raise an error, do not assert
+  "S113",                             # downloads need a timeout
+  "T20",                              # use the logger, not print
+  "PLR0917", "FBT003",                # name arguments in calls: at most 5 positional, never a bare True
+  "PERF101", "PERF102", "PERF401", "PERF402", "PERF403",  # no needless loops
+  "C901",                             # functions that branch too much
+  "RUF100", "PGH",                    # no needless or blanket suppressions
 ]
 ignore = [
   "E501",                             # line length
@@ -79,19 +94,26 @@ ignore = [
   "ANN002", "ANN003", "ANN401",       # *args, **kwargs, Any
   "B905", "B028",                     # zip() without strict=, warnings without stacklevel
   "RET503", "RET504",
+  "D1",                               # docstrings are optional: none is better than a wrong one
+  "D208",                             # indentation inside docstrings
+  "SIM105", "SIM108", "SIM117", "SIM300",  # matters of taste; SIM300 misreads tensor sizes such as `D`
+  "F722",                             # misreads jaxtyping shapes as Python
 ]
 isort = { known-first-party = ["sleepwalker"], force-sort-within-sections = false }
+pylint = { max-positional-args = 5 }
 mccabe = { max-complexity = 15 }
+pydocstyle = { convention = "google" }
+pep8-naming = { ignore-names = ["SVUH_UCD", "gMLPBlock"] }  # saved models refer to them
 flake8-annotations = { mypy-init-return = true }
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401", "I001"]
 "src/sleepwalker/cli/*" = ["T20"]
-"tests/*" = ["ANN", "C901", "BLE", "S110"]
+"tests/*" = ["S101", "PLR0917", "D", "N802", "ICN", "ANN", "C901", "BLE", "S110"]
 
 [tool.pyright]
 include = ["src"]
-pythonVersion = "3.10"
+pythonVersion = "3.11"
 typeCheckingMode = "basic"
 # Optional tracking packages and the dynamic typing of pandas and torch produce
 # false alarms under these rules. Everything that catches an invented name,
@@ -99,6 +121,7 @@ typeCheckingMode = "basic"
 reportIncompatibleMethodOverride = "error"
 reportMissingImports = "warning"
 reportArgumentType = "error"
+reportUnnecessaryTypeIgnoreComment = "error"   # a suppression must hide something
 reportIndexIssue = false
 reportOperatorIssue = false
 reportOptionalIterable = false

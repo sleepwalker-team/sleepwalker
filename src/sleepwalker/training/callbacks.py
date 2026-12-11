@@ -13,7 +13,7 @@ from sleepwalker.datasets.events import (
     validate_event_table,
 )
 from sleepwalker.models.preprocessors.RobustScaler import RobustScaler
-from sleepwalker.trainer.utils.filtering import trim_event
+from sleepwalker.training.filtering import trim_event
 
 
 def map_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, patient: Path | str | None = None, *, mapping: Mapping[str, str], remove_unmapped: bool = True) -> tuple[pd.DataFrame, pd.DataFrame | None]:
@@ -30,9 +30,7 @@ def map_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, pati
     if not isinstance(remove_unmapped, bool):
         raise TypeError("remove_unmapped must be a boolean.")
 
-    def transform(events: pd.DataFrame | None, annotator: str) -> pd.DataFrame | None:
-        if events is None:
-            return None
+    def transform(events: pd.DataFrame, annotator: str) -> pd.DataFrame:
         validate_event_table(events, context=annotator)
         result = events.loc[events["Label"].isin(mapping)].copy() if remove_unmapped else events.copy()
         result["Label"] = result["Label"].map(lambda label: mapping.get(label, label))
@@ -40,33 +38,31 @@ def map_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, pati
 
     if label_df is None:
         raise TypeError("primary annotations must be a pandas DataFrame.")
-    return transform(label_df, "primary annotations"), transform(label_extra_df, "alternate annotations")  # pyright: ignore[reportReturnType]
+    return transform(label_df, "primary annotations"), None if label_extra_df is None else transform(label_extra_df, "alternate annotations")
 
 
-def prepare_sleep_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, patient: str | None = None, *, mapping: dict[str, str], merge_labels: list[str] | tuple = (), exclude_on_wake: list[str] | tuple = (), touching_counts_as_overlap: bool = False, remove_unmapped: bool = True) -> tuple:
+def prepare_sleep_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, patient: str | None = None, *, mapping: dict[str, str], merge_labels: Sequence[str] = (), exclude_on_wake: Sequence[str] = (), touching_counts_as_overlap: bool = False, remove_unmapped: bool = True) -> tuple[pd.DataFrame, pd.DataFrame | None]:
     """Merge, exclude on wake, then map each annotator's own physiological events.
 
     The same configured policy applies to both sources; evidence is never
     shared between annotators. The input tables are left unchanged.
     """
-    def transform(events: pd.DataFrame | None) -> pd.DataFrame | None:
-        if events is None:
-            return None
+    def transform(events: pd.DataFrame) -> pd.DataFrame:
         events = merge_event_intervals(events, labels=merge_labels, touching_counts_as_overlap=touching_counts_as_overlap)
         return exclude_events_on_wake(events, labels=exclude_on_wake, touching_counts_as_overlap=touching_counts_as_overlap)
 
-    return map_events(transform(label_df), transform(label_extra_df), mapping=mapping, remove_unmapped=remove_unmapped)  # pyright: ignore[reportArgumentType]
+    return map_events(transform(label_df), None if label_extra_df is None else transform(label_extra_df), mapping=mapping, remove_unmapped=remove_unmapped)
 
 
 def filter_and_trim_events(
-    label_df: pd.DataFrame,
+    label_df: pd.DataFrame | None,
     label_extra_df: pd.DataFrame | None,
     patient: str | None = None,
     *,
     min_seconds: float = 0,
     labels: Sequence[str] = (),
     keep_events: Sequence[str] | None = None,
-) -> tuple | None:
+) -> tuple[pd.DataFrame | None, pd.DataFrame | None] | None:
     """Remove short selected events and optionally trim to retained events."""
     minimum_duration = float(min_seconds)
     if minimum_duration < 0:
@@ -84,7 +80,7 @@ def filter_and_trim_events(
         short_event_mask = event_df["Label"].isin(duration_filtered_labels) & ~durations.ge(minimum_duration)
         return event_df.loc[~short_event_mask].copy()
 
-    label_df = filter_events(label_df)  # pyright: ignore[reportAssignmentType]
+    label_df = filter_events(label_df)
     label_extra_df = filter_events(label_extra_df)
     if keep_events is not None:
         return trim_event(label_df, label_extra_df, keep_events)

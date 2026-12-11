@@ -1,8 +1,9 @@
 """Quantile-based clipping and min-max scaling preprocessor."""
 
-from typing import Any
+from collections.abc import Sequence
 
 import torch
+from jaxtyping import Float
 
 from sleepwalker.models.preprocessors.Preprocessor import Preprocessor
 from sleepwalker.utils import logger
@@ -18,7 +19,7 @@ class EmpiricalClipScaler(Preprocessor):
             bounds.
     """
 
-    def __init__(self, q: float = 0.9, scale: int = 1, channels=None, **kwargs: Any) -> None:  # noqa: ANN001
+    def __init__(self, q: float = 0.9, scale: int = 1, channels: Sequence[int] | None = None) -> None:
         super().__init__(channels=channels)
         self.register_buffer("mins", None)
         self.register_buffer("maxs", None)
@@ -36,16 +37,16 @@ class EmpiricalClipScaler(Preprocessor):
         _x = x.reshape(-1, n_features)
 
         if self.mins is None:
-            self.mins = (torch.ones(n_features)*1e10).to(x.device)
+            self.mins = torch.full((n_features,), 1e10, device=x.device)
         if self.maxs is None:
-            self.maxs = (torch.ones(n_features)*1e-10).to(x.device)
+            self.maxs = torch.full((n_features,), 1e-10, device=x.device)
 
         emp_mins = torch.quantile(_x, dim=0, q=1-self.q) * 1/self.scale
         emp_maxs = torch.quantile(_x, dim=0, q=self.q) * self.scale
         self.mins = torch.minimum(emp_mins, self.mins)
         self.maxs = torch.maximum(emp_maxs, self.maxs)
 
-    def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
+    def transform_selected(self, data: Float[torch.Tensor, " *shape"]) -> Float[torch.Tensor, " *shape"]:
         """Clamp and rescale a tensor using the learned bounds."""
         if self.mins is None or self.maxs is None:
             logger.warning('EmpiricalClipScaler is not fitted; Return data as-is')

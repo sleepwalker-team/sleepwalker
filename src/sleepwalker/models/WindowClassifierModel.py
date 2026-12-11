@@ -3,6 +3,7 @@
 from typing import Any
 
 import torch
+from jaxtyping import Float
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 
@@ -49,17 +50,17 @@ class WindowClassifierModel(BaseModel, EmbeddingModel, ClassifierModel):
             raise ValueError("head must be 'linear' or 'mlp'.")
 
         if self.freeze_encoder:
-            self.encoder.requires_grad_(False)
+            self.encoder.requires_grad_(requires_grad=False)
             self.encoder.eval()
 
-    def train(self, mode: bool = True):  # noqa: ANN201
+    def train(self, mode: bool = True) -> "WindowClassifierModel":
         """Keep a frozen encoder deterministic while training its task head."""
         super().train(mode)
         if self.freeze_encoder:
             self.encoder.eval()
         return self
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
         if tuple(x.shape[1:]) != (self.ts_len, self.n_channels):
             raise ValueError(f"Expected input shaped [B, {self.ts_len}, {self.n_channels}], got {tuple(x.shape)}.")
         windows = x.unfold(1, self.native_window_samples, self.embedding_stride_samples)
@@ -78,9 +79,9 @@ class WindowClassifierModel(BaseModel, EmbeddingModel, ClassifierModel):
     def feature_dim(self) -> int:
         return self.stacked_feature_dim
 
-    def compute(self, x: torch.Tensor) -> torch.Tensor:
-        features = self.encode(x)
-        return self.head(features).view(features.shape[0], self.sequence_len, len(self.classes))
-
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
         return (1, self.ts_len, self.n_channels), {**self.input_meta, "ts_len": self.ts_len}
+
+    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps classes"]:
+        features = self.encode(x)
+        return self.head(features).view(features.shape[0], self.sequence_len, len(self.classes))

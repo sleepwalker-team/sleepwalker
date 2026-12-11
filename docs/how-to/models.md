@@ -74,7 +74,7 @@ The available preprocessors (`Spectrogram`, `WindowedSpectrogram`, `Normalize`, 
 | Self-supervised pretraining | `MaskedAutoencoder`, `CLSMaskedAutoencoder` | Reconstruction objectives; modality-keyed inputs (not `BaseModel`). |
 | Reuse a pretrained package as a backbone | `WindowClassifierModel`; `SleepFMClassifier` for SleepFM | Frozen encoder + trainable head; see below. |
 | Released foundation embeddings | `SleepFM`, `OSF` | Native model classes with verified weights; see [Use foundation models](foundation-models.md). |
-| Fixed features with a trained head | `EncoderClassifier` with `MiniRocket`, `Rocket`, `MultiRocket`, `Hydra` or `YasaFeatures` | Only the head is trained; `context: k` adds the features of k epochs on each side. |
+| Fixed features with a trained head | `EncoderClassifier` with `MiniRocket`, `Rocket`, `MultiRocket`, `Hydra` or `YasaFeatures` | Only the head is trained; see [Classify fixed features](#classify-fixed-features). |
 | One encoder, several task heads | `MultiTaskClassifierModel` | Shared features with a separate output contract per task; pairs with `MultiLabelTrainer`. |
 | Several packaged experts | `ProbabilityCompositionModel` | Aligns native expert predictions and learns task corrections; pairs with `PairedDataset`. |
 
@@ -89,6 +89,30 @@ model:
     - name: sleepwalker.models.preprocessors.RobustScaler.RobustScaler
       lower_quantile: 0.1
       upper_quantile: 0.9
+```
+
+## Classify fixed features
+
+[`EncoderClassifier`](../reference/models.md#encoder-classifier) concatenates the features of one or more encoders and trains only a head on them. `configs/examples/encoder_classifier_sleep_edfx.yml` is a complete example. `YasaFeatures` needs `pip install -e ".[yasa]"`, 30 s epochs at 100 Hz, and band-passed signals in microvolts.
+
+The head can also see the epochs around the predicted one. Make the window longer in the data section, and tell each encoder how long one epoch is. With two epochs on each side, at 100 Hz:
+
+```yaml
+data:
+  offset_left: 60s      # the two epochs before
+  offset_right: 90s     # the predicted epoch and the two after it
+  # ...
+model:
+  name: sleepwalker.models.EncoderClassifier.EncoderClassifier
+  layers:
+    - name: torch.nn.LazyBatchNorm1d
+  encoders:
+    - name: sleepwalker.models.rockets.MiniRocket
+      ts_len: 3000      # one 30 s epoch; without it, the encoder sees the whole window as one
+output_contract:
+  offset: 0s            # the prediction starts at the anchor
+  step: 30s
+  # ...
 ```
 
 ## Reusing pretrained packages as backbones

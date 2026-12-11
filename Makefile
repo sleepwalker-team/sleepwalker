@@ -1,6 +1,6 @@
 # `make check` is the bar for every change. CI runs the same command.
 PYTHON ?= python
-CONFIGS = configs/examples/sleep_edfx_multiclass.yml configs/examples/sleep_edfx_tutorial.yml
+CONFIGS = configs/examples/sleep_edfx_multiclass.yml configs/examples/sleep_edfx_tutorial.yml configs/examples/encoder_classifier_sleep_edfx.yml
 
 .PHONY: check lint types configs test docs
 

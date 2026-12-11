@@ -1,6 +1,6 @@
 """YASA's sleep-staging features as an encoder: [B, T, C] windows in, [B, n_features] features out."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 import antropy
@@ -127,7 +127,7 @@ class YasaFeatures(BaseModel, EmbeddingModel):
     fill_values: torch.Tensor
     fitted: torch.Tensor
 
-    def __init__(self, *, ts_len: int, n_channels: int, input_channels: list[str], sampling_frequency: float, eeg: list[str] | None = None, eog: list[str] | None = None, emg: list[str] | None = None, groups: tuple[str, ...] = ("staging",), fit_windows: int | None = 1024):
+    def __init__(self, *, ts_len: int, n_channels: int, input_channels: list[str], sampling_frequency: float, eeg: list[str] | None = None, eog: list[str] | None = None, emg: list[str] | None = None, groups: Sequence[str] = ("staging",), fit_windows: int | None = 1024):
         super().__init__()
         self.ts_len = int(ts_len)
         self.n_channels = int(n_channels)

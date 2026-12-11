@@ -114,7 +114,7 @@ We follow the [Google Python style guide](https://google.github.io/styleguide/py
 | Every function has type annotations | Ruff `ANN`, Pyright |
 | `forward`, `encode` and `compute` of a model, and the losses, name their tensor shapes | `house_rules.py` |
 | Docstrings are optional. If there is one, it has a one-line summary and Google sections (`Args:`, `Returns:`, `Raises:`) | Ruff `D`, `house_rules.py` |
-| A docstring lists all arguments or none, and describes nothing that does not exist | Ruff `D417`, `DOC` |
+| A docstring lists all arguments or none, and describes nothing that does not exist (not checked for functions with `**kwargs`) | Ruff `D417`, `DOC` |
 | Classes are `CapWords`, functions are `lower_case` without a leading underscore | Ruff `N`, `house_rules.py` |
 | No names that hide Python built-ins, such as `min` or `input` | Ruff `A` |
 | Class members always exist, in the worst case as `None`; no `getattr(self, ...)` | `house_rules.py` |

@@ -128,8 +128,6 @@ class ABC(BaseDataset):
         Args:
             annotator: Which XML annotation variant to expose as the primary
                 target.
-            ignore_patients_with_partial_events: Whether to reject patients that
-                do not cover every mapped label at least once.
             **kwargs: Forwarded to :class:`BaseDataset`.
         """
         if annotator not in ["nsrr", "profusion"]:

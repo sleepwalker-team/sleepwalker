@@ -718,10 +718,12 @@ class BaseDataset(WindowedDataset, ABC):
             `"polyphase"` applies an antialiasing filter for model inputs.
         stride:
             Spacing of anchors on the recording timeline, default 30 seconds.
-        offset_left, offset_right:
-            Nonnegative signal extents around each anchor. The requested interval
+        offset_left:
+            Nonnegative signal extent before each anchor. The requested interval
             is [anchor - offset_left, anchor + offset_right). Their sum determines
             the tensor length; neither setting describes target labels.
+        offset_right:
+            Nonnegative signal extent after each anchor.
         allow_partial_window:
             Defaults to False. When True, index boundary requests with incomplete
             context. The sample callback must fill the available signal or reject.

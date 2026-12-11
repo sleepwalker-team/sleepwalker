@@ -135,6 +135,48 @@ A SleepFM-specific head that pools adjacent temporal tokens and uses the same cl
     options:
       show_root_heading: false
 
+## Feature encoders
+
+These classes implement `BaseModel` and `EmbeddingModel` and compute fixed features from `[B, T, C]` windows; nothing in them is trained. `EncoderClassifier` concatenates the features of one or more encoders and trains a head on them.
+
+### `MiniRocket` {#minirocket}
+
+::: sleepwalker.models.rockets.MiniRocket
+    options:
+      show_root_heading: false
+
+### `Rocket` {#rocket}
+
+::: sleepwalker.models.rockets.Rocket
+    options:
+      show_root_heading: false
+
+### `MultiRocket` {#multirocket}
+
+::: sleepwalker.models.rockets.MultiRocket
+    options:
+      show_root_heading: false
+
+### `Hydra` {#hydra}
+
+::: sleepwalker.models.rockets.Hydra
+    options:
+      show_root_heading: false
+
+### `YasaFeatures` {#yasa-features}
+
+Needs the optional `yasa` dependencies: `pip install -e ".[yasa]"`.
+
+::: sleepwalker.models.YasaFeatures.YasaFeatures
+    options:
+      show_root_heading: false
+
+### `EncoderClassifier` {#encoder-classifier}
+
+::: sleepwalker.models.EncoderClassifier.EncoderClassifier
+    options:
+      show_root_heading: false
+
 ## Encoder classifiers
 
 These accept encoder modules directly. Load a saved encoder with `sleepwalker.deployment.load_embedding_model()` before constructing a classifier. `WindowClassifierModel` defaults to non-overlapping native windows; set `embedding_stride_samples` explicitly for overlap.

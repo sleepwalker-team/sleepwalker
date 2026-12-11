@@ -1,0 +1,86 @@
+seed: 17
+data:
+  name: sleepwalker.datasets.SleepEDFx.SleepEDFx
+  channels:
+  - logical_name: eeg
+    physical_names:
+    - EEG Fpz-Cz
+    preprocessors:
+    - name: sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit
+      target: uV
+    - name: sleepwalker.datasets.normalizer.EEGFilterNormalizer.EEGFilterNormalizer
+      fs: 100
+  sample_frequency: 100
+  annotation_labels:
+  - wake
+  - n1
+  - n2
+  - n3
+  - rem
+  prepare_annotations:
+  - name: sleepwalker.training.callbacks.map_events
+    mapping:
+      wake: wake
+      n1: n1
+      n2: n2
+      n3: n3
+      rem: rem
+    remove_unmapped: true
+  - name: sleepwalker.training.callbacks.filter_and_trim_events
+    keep_events:
+    - n1
+    - n2
+    - n3
+    - rem
+  offset_left: 0s
+  offset_right: 30s
+  stride: 30s
+  prepare_target:
+    name: sleepwalker.trainer.utils.targets.prepare_target
+  patient_filter:
+    name: sleepwalker.training.files.filter_edf_files
+  files: splits/sleep-edfx.yml
+  label: sleep-edfx
+  num_workers: 2
+model:
+  name: sleepwalker.models.EncoderClassifier.EncoderClassifier
+  # Before the output layer. The BatchNorm evens out the encoders' different feature scales.
+  # For a hidden layer, add torch.nn.LazyLinear with out_features, then torch.nn.ReLU.
+  layers:
+  - name: torch.nn.LazyBatchNorm1d
+  # Their features are concatenated. Rocket, MultiRocket and YasaFeatures work the same way.
+  encoders:
+  - name: sleepwalker.models.rockets.MiniRocket
+  - name: sleepwalker.models.rockets.Hydra
+trainer:
+  name: sleepwalker.trainer.MulticlassTrainer.MulticlassTrainer
+  epochs: 5
+  optimizer:
+    name: torch.optim.Adam
+    lr: 0.001
+  loss_function: torch.nn.functional.cross_entropy
+  device: cpu
+  early_stopping: 3
+run:
+  experiment_name: sleep-edfx-encoder-classifier-multiclass
+  model_name: encoder_classifier
+  batch_size: 32
+  n_samples: 4096
+  n_samples_test: 1024
+  num_workers_dataloader: 2
+  test_repeats:
+  - 1
+  use_mlflow: false
+  log_path: results/tutorial
+  expert_task: sleep
+output_contract:
+  type: single-head-multiclass
+  classes:
+  - wake
+  - n1
+  - n2
+  - n3
+  - rem
+  sequence_len: 1
+  step: 0 days 00:00:30
+  offset: 0 days 00:00:00

@@ -4,10 +4,12 @@ import torch
 from sleepwalker.models.AttnSleep import AttnSleep
 from sleepwalker.models.CLSMaskedAutoencoder import CLSMaskedAutoencoder
 from sleepwalker.models.DRIVEN import DRIVEN
+from sleepwalker.models.EncoderClassifier import EncoderClassifier
 from sleepwalker.models.MaskedAutoencoder import MaskedAutoencoder
 from sleepwalker.models.MRASleepNet import MRASleepNet
 from sleepwalker.models.MultiTaskClassifierModel import MultiTaskClassifierModel
 from sleepwalker.models.OSF import OSF
+from sleepwalker.models.rockets import Hydra, MiniRocket, MultiRocket, Rocket
 from sleepwalker.models.SeqSleepNet import SeqSleepNet
 from sleepwalker.models.SleepFM import SleepFM, SleepFMClassifier
 from sleepwalker.models.SleepTransformer import SleepTransformer
@@ -67,3 +69,34 @@ def test_encoders_keep_their_declared_shapes():
     patches, mask = bottleneck.compute(spectrogram)
     assert patches.shape == spectrogram.shape and 0 < mask.mean() < 1
     bottleneck.encode(spectrogram)
+
+
+@pytest.mark.parametrize("encoder", [
+    pytest.param(lambda: Rocket(ts_len=500, n_channels=2, num_kernels=50), id="Rocket"),
+    pytest.param(lambda: MiniRocket(ts_len=500, n_channels=2, num_features=168), id="MiniRocket"),
+    pytest.param(lambda: MultiRocket(ts_len=500, n_channels=2, num_features=1344), id="MultiRocket"),
+    pytest.param(lambda: Hydra(ts_len=500, n_channels=2, num_groups=4), id="Hydra"),
+])
+@torch.no_grad()
+def test_encoder_classifier_gives_the_head_each_epoch_in_order(encoder):
+    encoder = encoder()
+    model = EncoderClassifier(encoders=[encoder], ts_len=1500, n_channels=2, classes=CLASSES)
+    model.head = torch.nn.Identity()
+    model.classes = ["feature"] * 3 * encoder.feature_dim()  # returns the features instead of logits
+    epochs = torch.randn(2, 3, 500, 2)
+    with torch.compiler.set_stance("force_eager"):  # compiling the pooling takes seconds
+        model.warmup_preprocessor([{"data": epochs.flatten(1, 2)}, None], "cpu")
+        features = model.eval()(epochs.flatten(1, 2))
+        expected = torch.cat([encoder.features(epochs[:, i]) for i in range(3)], dim=1)
+
+    assert features.shape == (2, 1, 3 * encoder.feature_dim())
+    torch.testing.assert_close(features[:, 0], expected)
+
+
+@torch.no_grad()
+def test_yasa_features_keep_their_declared_shape():
+    yasa = pytest.importorskip("sleepwalker.models.YasaFeatures", exc_type=ImportError)
+    encoder = yasa.YasaFeatures(ts_len=3000, n_channels=3, input_channels=["eeg", "left", "right"], sampling_frequency=100, eeg=["eeg"], eog=["left", "right"], groups=["staging", "spindles", "slow_waves", "rem"])
+    x = torch.randn(4, 3000, 3) * 20
+    encoder.warmup_preprocessor([{"data": x}], "cpu")
+    assert encoder.features(x).shape == (4, encoder.feature_dim())

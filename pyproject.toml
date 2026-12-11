@@ -42,6 +42,7 @@ dependencies = [
 
 [project.optional-dependencies]
 tracking = ["mlflow", "wandb"]
+yasa = ["yasa>=0.7,<0.9", "antropy"]
 docs = ["zensical==0.0.60", "mkdocstrings-python==2.0.8"]
 dev = ["pytest", "beartype>=0.23,<0.24", "python-dotenv", "ruff==0.17.7", "pyright==1.1.414", "pandas-stubs<3", "types-PyYAML", "types-requests", "types-tqdm"]
 

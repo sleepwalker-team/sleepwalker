@@ -91,7 +91,7 @@ channels = [ChannelConfig(name, [name]) for name in model.input_channels]
 dataset = UnlabelledDataset(
     channels=channels,
     sample_frequency=model.sampling_frequency,
-    total_input="30s",
+    offset_right="30s",
     stride="30s",
     resample_type="nearest",
     z_normalize=True,
@@ -104,7 +104,7 @@ with torch.inference_mode():
 
 Replace the EDF aliases in `ChannelConfig` with the names in your recordings.
 Prepare EEG and EOG montages before this step if the required leads are absent.
-For SleepFM's default window, use `SleepFM`, `total_input="300s"`,
+For SleepFM's default window, use `SleepFM`, `offset_right="300s"`,
 `stride="300s"`, and `resample_type="polyphase"`.
 
 These examples use Sleepwalker's EDF pipeline. For comparisons with published
@@ -119,8 +119,8 @@ input settings. A package includes the encoder parameters and can load without
 the original checkpoint or cache:
 
 ```python
-from sleepwalker.deployment import load_packaged_model, save_packaged_model
-from sleepwalker.models.PackagedClassifierModel import PackagedClassifierModel
+from sleepwalker.deployment import PackagedModel, save_packaged_model
+from sleepwalker.models.WindowClassifierModel import WindowClassifierModel
 
 save_packaged_model(
     "artifacts/osf-encoder",
@@ -129,9 +129,9 @@ save_packaged_model(
     dataset=dataset,
     config={"source": model.source},
 )
-package = load_packaged_model("artifacts/osf-encoder")
-classifier = PackagedClassifierModel(
-    package=package,
+package = PackagedModel.load("artifacts/osf-encoder")
+classifier = WindowClassifierModel(
+    encoder=package.model,
     classes=["wake", "n1", "n2", "n3", "rem"],
     ts_len=package.model.ts_len,
     freeze_encoder=True,
@@ -142,8 +142,9 @@ The new classifier head needs training on labelled windows. With
 `freeze_encoder=True`, only the head learns. Set it to `False` to fine-tune the
 encoder too. Use [Train a multiclass model](train-multiclass.md) to configure the
 labelled dataset, loss, optimizer, and evaluation. SleepFM can also use
-`PackagedSequenceClassifierModel` to predict within a window; its default
-geometry is `token_count=60`, `token_dim=128`, and `modality_count=4`.
+`SleepFMClassifier(encoder=package.model, classes=classes, sequence_len=10)`
+to predict within a window. SleepFM supplies temporal features shaped `[B, 60, 512]`
+for its default input, so callers do not reconstruct modality/token dimensions.
 
 For features from a full recording, follow [Extract embeddings from one EDF](extract-embeddings.md).
 `model.source` records the source revision, checkpoint URL, checksum, and license.

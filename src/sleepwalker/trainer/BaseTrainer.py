@@ -10,20 +10,24 @@ Concrete task logic lives in subclasses such as
 
 import inspect
 import os
-from pathlib import Path
 import random
 import tempfile
 from abc import ABC, abstractmethod
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 import numpy as np
-import pandas as pd
 import torch
-from torch.optim.lr_scheduler import OneCycleLR, CyclicLR
+from jaxtyping import Float
+from torch.optim.lr_scheduler import CyclicLR, OneCycleLR
+from torch.utils.data import DataLoader
 
+from sleepwalker.models.BaseModel import BaseModel
 from sleepwalker.trainer.utils.disk import CloudpickleAdapter, load_checkpoint
 from sleepwalker.training.loader import build_warmup_loader
 from sleepwalker.utils import logger
+
 
 def capture_rng_state() -> dict[str, Any]:
     numpy_state = np.random.get_state()
@@ -53,7 +57,7 @@ def restore_rng_state(state: dict[str, Any]) -> None:
         torch.cuda.set_rng_state_all(state["cuda"])
 
 
-def build_lr_scheduler(lr_scheduler_fn, optimizer, epochs: int, steps_per_epoch: int):
+def build_lr_scheduler(lr_scheduler_fn: Callable[..., torch.optim.lr_scheduler.LRScheduler] | None, optimizer: torch.optim.Optimizer, epochs: int, steps_per_epoch: int) -> tuple[torch.optim.lr_scheduler.LRScheduler | None, bool]:
     """Build a scheduler once and supply missing training-length arguments."""
     if lr_scheduler_fn is None:
         return None, False
@@ -78,6 +82,11 @@ def build_lr_scheduler(lr_scheduler_fn, optimizer, epochs: int, steps_per_epoch:
     return scheduler, isinstance(scheduler, (OneCycleLR, CyclicLR))
 
 
+# Reading a result from the GPU makes Python wait for it, so trainers read and log
+# the results of this many batches at once.
+BATCHES_PER_READ = 50
+
+
 class BaseTrainer(ABC):
     """Abstract base class for model training and inference helpers.
 
@@ -87,17 +96,18 @@ class BaseTrainer(ABC):
 
     def __init__(
         self,
+        *,
         epochs: int,
         optimizer: Callable[[torch.nn.Module], torch.optim.Optimizer],
         device: str = "cuda:0",
         warmup_device: str = "cpu",
         save_every: int = 10,
         eval_every: int = 10,
-        lr_scheduler: Optional[Callable[[torch.optim.Optimizer], torch.optim.lr_scheduler.LRScheduler]] = None,
-        early_stopping: Optional[int] = None,
+        lr_scheduler: Callable[[torch.optim.Optimizer], torch.optim.lr_scheduler.LRScheduler] | None = None,
+        early_stopping: int | None = None,
         return_best: bool = True,
-        train_transform: Optional[list[Callable]] = None,
-    ):
+        train_transform: list[Callable] | None = None,
+    ) -> None:
         if not isinstance(return_best, bool):
             raise TypeError("return_best must be a bool.")
         self.epochs = epochs
@@ -147,47 +157,35 @@ class BaseTrainer(ABC):
         if self.completed_epochs < 0 or self.completed_epochs > self.epochs:
             raise RuntimeError(f"Trainer completed_epochs={self.completed_epochs} is invalid for epochs={self.epochs}.")
 
-    def save_checkpoint(self, path: str | os.PathLike, model: torch.nn.Module) -> Path:
-        """Serialize this trainer and its complete training state."""
+    def save_checkpoint(self, path: str | os.PathLike, model: torch.nn.Module, *, metadata: dict[str, Any] | None = None) -> Path:
+        """Serialize training state and caller-owned metadata in one payload.
+
+        Metadata is passed by the runner; it is not retained as trainer state.
+        """
         self.validate_training_state(model)
         if self.optimizer is None:
             raise RuntimeError("Cannot save a checkpoint before training has been initialized.")
         self.rng_state = capture_rng_state()
         checkpoint_path = Path(path)
-        torch.save({"trainer": self, "model": model}, checkpoint_path, pickle_module=CloudpickleAdapter)
+        torch.save({"trainer": self, "model": model, "metadata": metadata or {}}, checkpoint_path, pickle_module=CloudpickleAdapter)
         return checkpoint_path
 
     @classmethod
-    def load_checkpoint(cls, path: str | os.PathLike, map_location=None):
-        """Load and validate a serialized trainer and model."""
-        trainer, model = load_checkpoint(path, map_location)
+    def load_checkpoint(cls, path: str | os.PathLike, map_location: str | torch.device | None = None) -> tuple["BaseTrainer", torch.nn.Module]:
+        """Return the validated trainer/model pair. disk.load_checkpoint also exposes metadata."""
+        checkpoint = load_checkpoint(path, map_location)
+        trainer, model = checkpoint["trainer"], checkpoint["model"]
         if not isinstance(trainer, cls):
             raise TypeError(f"Expected a {cls.__name__} checkpoint, got {type(trainer).__name__}.")
         return trainer, model
 
-    def apply_train_transform(self, x: torch.Tensor) -> torch.Tensor:
-        """Apply per-sample augmentation transforms to a batch tensor.
+    def apply_train_transform(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch new_time channels"]:
+        """Apply the configured augmentations, one after another, to a batch."""
+        for transform in self.train_transform or []:
+            x = transform(x)
+        return x
 
-        Args:
-            x: Input tensor shaped ``[B, T, C]``.
-
-        Returns:
-            A tensor with the same shape and dtype after sequentially applying
-            the configured ``train_transform`` callables.
-        """
-        if self.train_transform is None or len(self.train_transform) == 0:
-            return x
-
-        x_device = x.device
-        out = []
-        for sample in x:
-            sample_df = pd.DataFrame(sample.detach().cpu().numpy())
-            for transform in self.train_transform:
-                sample_df = transform(sample_df)
-            out.append(torch.from_numpy(sample_df.to_numpy()).to(x_device, dtype=x.dtype))
-        return torch.stack(out, dim=0)
-
-    def warmup_preprocessor(self, model, data_loader, device: str = "cuda"):
+    def warmup_preprocessor(self, model: torch.nn.Module, data_loader: DataLoader, device: str = "cuda") -> torch.nn.Module:
         """Warm up model preprocessing steps that need streaming statistics.
 
         Args:
@@ -198,12 +196,15 @@ class BaseTrainer(ABC):
         Returns:
             The warmed model. The object is mutated in place.
         """
-        if hasattr(model, "warmup_preprocessor"):
-            return model.warmup_preprocessor(data_loader, device)
+        custom_warmup = getattr(model, "warmup_preprocessor", None)
+        if custom_warmup is not None:
+            return custom_warmup(data_loader, device)
+        if not isinstance(model, BaseModel):
+            raise TypeError(f"{type(model).__name__} must be a BaseModel or define warmup_preprocessor().")
 
         model.to(device)
         total_batches = len(data_loader)
-        steps = model.preprocessors
+        steps: list[Any] = list(model.preprocessors)
         for idx, step in enumerate(steps):
             logger.progress_start(total_batches, desc=f" {idx}/{len(steps) - 1}", leave=True)
             if hasattr(step, "requires_warmup") and step.requires_warmup():
@@ -220,7 +221,7 @@ class BaseTrainer(ABC):
 
         return model
 
-    def warmup_trainer(self, data_loader, device: str = "cuda"):
+    def warmup_trainer(self, data_loader: DataLoader, device: str = "cuda") -> None:
         """Run trainer-specific warmup before optimization starts.
 
         Notes:
@@ -229,12 +230,12 @@ class BaseTrainer(ABC):
         """
         return
 
-    def set_loader_epoch(self, loader, epoch: int):
+    def set_loader_epoch(self, loader: Any, epoch: int) -> None:
         sampler = loader.sampler
         if hasattr(sampler, "set_epoch"):
             sampler.set_epoch(epoch)
 
-    def test(self, model, test_loader):
+    def test(self, model: torch.nn.Module, test_loader: DataLoader) -> tuple[float, Any]:
         """Run evaluation on one prepared loader."""
         model.eval()
         logger.context("TEST")
@@ -244,7 +245,7 @@ class BaseTrainer(ABC):
         finally:
             logger.uncontext()
 
-    def fit(self, model, train_loader, val_loader=None):
+    def fit(self, model: torch.nn.Module, train_loader: DataLoader, val_loader: DataLoader | None = None, *, checkpoint_metadata: dict[str, Any] | None = None) -> dict[str, Any]:  # noqa: C901
         """Initialize or continue this trainer's model and optimization state."""
         if len(train_loader) < 1:
             raise ValueError("Cannot train with an empty training loader.")
@@ -252,7 +253,7 @@ class BaseTrainer(ABC):
         self.validate_training_state(model)
         initializing = self.optimizer is None
         self.set_loader_epoch(train_loader, self.completed_epochs)
-        warmup_loader = build_warmup_loader(train_loader)
+        warmup_loader: Any = build_warmup_loader(train_loader)
         logger.context("Warmup trainer")
         try:
             # On resume, owners reuse saved statistics and rebind callbacks to
@@ -330,18 +331,18 @@ class BaseTrainer(ABC):
             if self.save_every > 0 and epoch_number % self.save_every == 0:
                 logger.info(f"Logging training checkpoint after {epoch_number} epochs.")
                 with tempfile.TemporaryDirectory(prefix="sleepwalker_training_checkpoint_") as temporary_directory:
-                    checkpoint_path = self.save_checkpoint(Path(temporary_directory) / "checkpoint.pt", model)
+                    checkpoint_path = self.save_checkpoint(Path(temporary_directory) / "checkpoint.pt", model, metadata=checkpoint_metadata)
                     logger.artifact(path=checkpoint_path, dest=str(epoch_number))
 
             if stopped_early:
                 break
 
-        result = {"losses": self.losses, "outputs": self.outputs}
+        result: dict[str, Any] = {"losses": self.losses, "outputs": self.outputs}
         if self.return_best and self.best_model_state is not None:
             result["best_model"] = self.best_model_idx
             result["best_model_state"] = self.best_model_state
         return result
 
     @abstractmethod
-    def run_epoch(self, loader, opt, model, prefix="", lr_scheduler=None):
-        pass
+    def run_epoch(self, loader: DataLoader, opt: torch.optim.Optimizer | None, model: torch.nn.Module, prefix: str = "", lr_scheduler: torch.optim.lr_scheduler.LRScheduler | None = None) -> tuple[float, Any]:
+        raise NotImplementedError

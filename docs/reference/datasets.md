@@ -25,7 +25,7 @@ Each adapter has its own generated reference page below. The pages render the cl
 | `NCHSDB` | [NCHSDB](datasets/NCHSDB.md) | NCHS database adapter. |
 | `Numom2b` | [Numom2b](datasets/Numom2b.md) | Numom2b adapter. |
 
-Readers normalize recognized source concepts to the [shared event vocabulary](events.md). `supported_events()` describes reader capabilities; `annotation_labels` declares the allowed labels after `prepare_events`, independently of the model's output classes. Original source text remains diagnostic metadata. Unknown meanings are explicit `other` events rather than guessed physiology.
+Readers normalize recognized source concepts to the [shared event vocabulary](events.md). `supported_events()` describes reader capabilities; `annotation_labels` declares the allowed labels after `prepare_annotations`, independently of the model's output classes. Original source text remains diagnostic metadata. Unknown meanings are explicit `other` events rather than guessed physiology.
 
 ## Composition and utility datasets
 
@@ -42,4 +42,4 @@ Readers normalize recognized source concepts to the [shared event vocabulary](ev
 
 ## Shared building blocks
 
-The pieces every adapter shares — `ChannelConfig`, `BaseDataset.initialize`, `batch_collate`, `prepare_tensor_sample` — are documented in the [Python API](api.md#base-dataset) and rendered in full in [reference/loading.md](loading.md).
+The pieces every adapter shares — `ChannelConfig`, `BaseDataset.initialize`, `batch_collate`, `prepare_tensor_sample` — are documented in the [Python API](api.md#base-dataset).

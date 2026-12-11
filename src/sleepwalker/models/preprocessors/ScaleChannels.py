@@ -1,9 +1,10 @@
 """Fixed, explicitly selected channel scaling and optional clipping."""
 
-from collections.abc import Mapping, Sequence
 import math
+from collections.abc import Mapping, Sequence
 
 import torch
+from jaxtyping import Float
 from torch import nn
 
 
@@ -18,7 +19,7 @@ class ScaleChannels(nn.Module):
     No physiological meaning or unit conversion is inferred.
     """
 
-    def __init__(self, scales: Mapping[int, float], clip: Mapping[int, Sequence[float]] | None = None):
+    def __init__(self, scales: Mapping[int, float], clip: Mapping[int, Sequence[float]] | None = None) -> None:
         super().__init__()
         if not isinstance(scales, Mapping) or (clip is not None and not isinstance(clip, Mapping)):
             raise TypeError("scales and clip must be channel-index mappings.")
@@ -67,5 +68,5 @@ class ScaleChannels(nn.Module):
             result[..., channel] = values
         return result
 
-    def forward(self, data: torch.Tensor) -> torch.Tensor:
+    def forward(self, data: Float[torch.Tensor, " *shape"]) -> Float[torch.Tensor, " *shape"]:
         return self.transform(data)

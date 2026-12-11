@@ -1,4 +1,10 @@
-from sleepwalker.datasets.normalizer.SignalFilterNormalizer import SignalFilterNormalizer
+from typing import Any
+
+import numpy as np
+
+from sleepwalker.datasets.normalizer.SignalFilterNormalizer import (
+    SignalFilterNormalizer,
+)
 
 
 class SaturationFilterNormalizer(SignalFilterNormalizer):
@@ -19,10 +25,10 @@ class SaturationFilterNormalizer(SignalFilterNormalizer):
             `std`).
     """
 
-    def __init__(self, fs, highcut=0.4, band_order=2, clip_range=(50.0, 100.0), **kwargs):
+    def __init__(self, fs: float, highcut: float = 0.4, band_order: int = 2, clip_range: tuple[float, float] = (50.0, 100.0), **kwargs: Any) -> None:
         super().__init__(fs=fs, highcut=highcut, band_order=band_order, clip_range=clip_range, **kwargs)
 
-    def __call__(self, values, *, unit: str | None, is_recording: bool):
+    def __call__(self, values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple[np.ndarray, str | None] | None:
         # Clipping is meaningful only for physical percentage values. Counts
         # or an unknown waveform scale need an explicit correction first.
         if unit not in {"%", "percent"}:

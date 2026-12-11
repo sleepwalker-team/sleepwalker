@@ -3,7 +3,8 @@
 import torch
 from torch import nn
 
-def average_repeated_outputs(outputs, batch_size: int, n_repeat: int):
+
+def average_repeated_outputs(outputs: torch.Tensor, batch_size: int, n_repeat: int) -> torch.Tensor:
     if isinstance(outputs, torch.Tensor):
         return outputs.reshape(batch_size, n_repeat, *outputs.shape[1:]).mean(dim=1)
     if isinstance(outputs, dict):
@@ -14,11 +15,11 @@ def average_repeated_outputs(outputs, batch_size: int, n_repeat: int):
 class RepeatedViewModel(nn.Module):
     """Execute grouped views and average logits for each logical sample."""
 
-    def __init__(self, model: nn.Module):
+    def __init__(self, model: nn.Module) -> None:
         super().__init__()
         self.model = model
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         values = list(x.values()) if isinstance(x, dict) else [x]
         if not values or any(not isinstance(value, torch.Tensor) or value.ndim < 3 for value in values):
             raise ValueError("RepeatedViewModel expects tensor inputs shaped [B, R, ...].")

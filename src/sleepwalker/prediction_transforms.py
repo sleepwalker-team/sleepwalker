@@ -7,6 +7,11 @@ import numpy as np
 import pandas as pd
 
 
+def prefixed_columns(frame: pd.DataFrame, prefix: str) -> list[str]:
+    """Column names starting with a prefix, such as the class probabilities under ``prob__``."""
+    return [str(column) for column in frame.columns if str(column).startswith(prefix)]
+
+
 def apply_pipeline(frame: pd.DataFrame, pipeline: list[Any], *, patient: str, signals: Sequence[str]) -> pd.DataFrame:
     current = frame.copy()
     for transform in pipeline:
@@ -37,10 +42,10 @@ def filter_annotation(frame: pd.DataFrame, patient: str, signals: Sequence[str],
 
 def resolve_overlaps(frame: pd.DataFrame, patient: str, signals: Sequence[str], *, method: str = "mean_probability") -> pd.DataFrame:
     del patient, signals
-    if method not in {"mean_probability", "majority_vote"}:
+    if method not in {"mean_probability", "majority_vote", "mean_log_probability"}:
         raise ValueError(f"Unknown overlap method '{method}'.")
-    probability_columns = [column for column in frame if column.startswith("prob__")]
-    annotation_columns = [column for column in frame if column.startswith("annotation__")]
+    probability_columns = prefixed_columns(frame, "prob__")
+    annotation_columns = prefixed_columns(frame, "annotation__")
     if not probability_columns:
         raise ValueError("Overlap resolution requires probability columns.")
     if int(frame.groupby("time")["target"].nunique().max()) != 1:
@@ -50,7 +55,12 @@ def resolve_overlaps(frame: pd.DataFrame, patient: str, signals: Sequence[str], 
         votes = work[probability_columns].to_numpy().argmax(axis=1)
         for class_index, column in enumerate(probability_columns):
             work[column] = (votes == class_index).astype(float)
-    aggregation = {"target": "first", **{column: "mean" for column in probability_columns + annotation_columns}}
+    if method == "mean_log_probability":
+        work[probability_columns] = np.log(work[probability_columns].to_numpy(dtype=float))
+        logs = work.groupby("time")[probability_columns].transform("mean").to_numpy()
+        probabilities = np.exp(logs - logs.max(axis=1, keepdims=True))
+        work[probability_columns] = probabilities / probabilities.sum(axis=1, keepdims=True)
+    aggregation = {"target": "first", **dict.fromkeys(probability_columns + annotation_columns, "mean")}
     return work.groupby("time", sort=True, as_index=False).agg(aggregation)
 
 
@@ -61,7 +71,7 @@ def smooth_probabilities(frame: pd.DataFrame, patient: str, signals: Sequence[st
         raise ValueError("Smoothing window must be a positive odd integer.")
     if window == 1 or len(frame) < 2:
         return frame
-    probability_columns = [column for column in frame if column.startswith("prob__")]
+    probability_columns = prefixed_columns(frame, "prob__")
     if not probability_columns:
         raise ValueError("Probability smoothing requires probability columns.")
     work = frame.sort_values("time").copy()

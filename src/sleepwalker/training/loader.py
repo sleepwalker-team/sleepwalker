@@ -1,14 +1,19 @@
 """DataLoader construction with explicit candidate-index policies."""
 
 import math
+from collections.abc import Callable
 from functools import partial
+from typing import Any
 
 import torch
-from torch.utils.data import DataLoader, SequentialSampler
+from torch.utils.data import DataLoader
 
-from sleepwalker.training.samplers import PatientSampler, RandomSampler
+from sleepwalker.training.samplers import (
+    PatientSampler,
+    RandomSampler,
+    SequentialSampler,
+)
 from sleepwalker.utils import logger
-
 
 PATIENT_GROUP_DIVERSITY_FLOOR = 16
 PATIENT_GROUP_PREFETCH_WINDOWS = 1
@@ -24,14 +29,14 @@ def derive_patient_group_size(*, num_samples: int, patients_per_epoch: int, batc
     return min(patients_per_epoch, max(diversity_floor, group_size_for_prefetch))
 
 
-def collate_valid_samples(samples, *, collate_fn, drop_incomplete: bool):
+def collate_valid_samples(samples: list[dict[str, Any] | None], *, collate_fn: Callable[..., Any], drop_incomplete: bool) -> dict[str, Any] | list[str] | None:
     valid_samples = [sample for sample in samples if sample is not None]
     if len(valid_samples) == 0 or (drop_incomplete and len(valid_samples) != len(samples)):
         return None
     return collate_fn(valid_samples)
 
 
-def configure_dataset_execution(dataset, *, rejection_strategy: str | None, n_views: int) -> None:
+def configure_dataset_execution(dataset: Any, *, rejection_strategy: str | None, n_views: int) -> None:
     if rejection_strategy is not None:
         if not hasattr(dataset, "set_rejection_strategy"):
             raise TypeError(f"{dataset.__class__.__name__} does not support rejection strategies.")
@@ -42,13 +47,14 @@ def configure_dataset_execution(dataset, *, rejection_strategy: str | None, n_vi
         raise TypeError(f"{dataset.__class__.__name__} does not support repeated views.")
 
 
-def build_loader(dataset, *, batch_size: int, num_workers: int, n_samples: int | None, collate_fn, sampling: str, seed: int, patients_per_epoch: int | None = None, patient_group_size: int | None = None, rejection_strategy: str | None = None, n_views: int = 1, drop_last: bool = False, pin_memory: bool = True, persistent_workers: bool = True):
+def build_loader(dataset: Any, *, batch_size: int, num_workers: int, n_samples: int | None, collate_fn: Callable[..., Any], sampling: str, seed: int, patients_per_epoch: int | None = None, patient_group_size: int | None = None, rejection_strategy: str | None = None, n_views: int = 1, drop_last: bool = False, pin_memory: bool = True, persistent_workers: bool = True, stride: int = 1) -> DataLoader:
     """Build a loader with explicit index sampling and dataset execution policies.
 
     ``n_samples`` controls how many candidate indices are requested. Expected
     dataset rejection is handled afterwards by ``collate_valid_samples``.
     ``drop_last`` therefore drops both a short final candidate batch and any
-    batch made incomplete by rejected samples.
+    batch made incomplete by rejected samples. Sequential sampling takes
+    every ``stride``-th index.
     """
     if batch_size < 1:
         raise ValueError("batch_size must be positive.")
@@ -58,6 +64,10 @@ def build_loader(dataset, *, batch_size: int, num_workers: int, n_samples: int |
         raise ValueError("n_views must be positive.")
     if sampling not in {"sequential", "random", "patient_balanced"}:
         raise ValueError("sampling must be 'sequential', 'random', or 'patient_balanced'.")
+    if stride < 1:
+        raise ValueError("stride must be positive.")
+    if stride != 1 and sampling != "sequential":
+        raise ValueError("stride requires sequential sampling.")
     configure_dataset_execution(dataset, rejection_strategy=rejection_strategy, n_views=n_views)
 
     generator = torch.Generator()
@@ -83,8 +93,7 @@ def build_loader(dataset, *, batch_size: int, num_workers: int, n_samples: int |
     elif sampling == "random":
         sampler = RandomSampler(dataset, num_samples=n_samples, generator=generator) if n_samples is not None else RandomSampler(dataset, generator=generator)
     else:
-        sample_count = min(len(dataset), n_samples) if n_samples is not None else len(dataset)
-        sampler = SequentialSampler(range(sample_count))
+        sampler = SequentialSampler(dataset, num_samples=n_samples, stride=stride)
 
     loader_kwargs = {
         "dataset": dataset,
@@ -102,7 +111,7 @@ def build_loader(dataset, *, batch_size: int, num_workers: int, n_samples: int |
     return DataLoader(**loader_kwargs)
 
 
-def build_warmup_loader(loader):
+def build_warmup_loader(loader: DataLoader | list) -> DataLoader | list:
     """Reuse the supplied population with parallel, nonpersistent workers.
 
     Each warmup pass finishes its workers before the next pass or training.
@@ -111,10 +120,10 @@ def build_warmup_loader(loader):
     """
     if not isinstance(loader, DataLoader):
         return loader
-    options = dict(dataset=loader.dataset, batch_sampler=loader.batch_sampler,
-                   collate_fn=loader.collate_fn, num_workers=loader.num_workers,
-                   pin_memory=loader.pin_memory, generator=loader.generator,
-                   worker_init_fn=loader.worker_init_fn, timeout=loader.timeout)
+    options = {"dataset": loader.dataset, "batch_sampler": loader.batch_sampler,
+                   "collate_fn": loader.collate_fn, "num_workers": loader.num_workers,
+                   "pin_memory": loader.pin_memory, "generator": loader.generator,
+                   "worker_init_fn": loader.worker_init_fn, "timeout": loader.timeout}
     if loader.num_workers:
         options.update(prefetch_factor=loader.prefetch_factor, multiprocessing_context=loader.multiprocessing_context, persistent_workers=False)
     return DataLoader(**options)

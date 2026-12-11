@@ -3,13 +3,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+from pathlib import Path
 
 import requests
 from tqdm import tqdm
 
-from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.utils import logger
-
 
 files = {
     "tp005f7e68_a084_46bb_9f0a_b6a084155a1c/psg.h5": "00aa83ab3410940e7832c6d172a703510c03fbf99f40d54a9702f700669398ea",
@@ -526,22 +525,21 @@ files = {
 
 DCSM_URL = "https://sid.erda.dk/share_redirect/fUH3xbOXv8/"
 
-def validate_sha256(local_path, sha256):
+def validate_sha256(local_path: str | Path, sha256: str) -> bool:
     file_hash = hashlib.sha256()
     with open(local_path, "rb") as in_f:
         for chunk in iter(lambda: in_f.read(512 * file_hash.block_size), b''):
             file_hash.update(chunk)
     return file_hash.hexdigest() == sha256
 
-def download_and_validate(download_url, sha256, out_path, prefix=""):
+def download_and_validate(download_url: str, sha256: str, out_path: str, prefix: str = "") -> None:
     if os.path.exists(out_path):
         if validate_sha256(out_path, sha256):
             logger.info("... skipping (already downloaded with valid sha256)")
             return
-        else:
-            logger.info("... File exists, but invalid SHA256, re-downloading")
+        logger.info("... File exists, but invalid SHA256, re-downloading")
 
-    response = requests.get(download_url, allow_redirects=True, stream=True)
+    response = requests.get(download_url, allow_redirects=True, stream=True, timeout=60)
 
     total_size = int(response.headers.get("content-length", 0))
     block_size = 1024
@@ -552,18 +550,17 @@ def download_and_validate(download_url, sha256, out_path, prefix=""):
                 for data in response.iter_content(block_size):
                     progress_bar.update(len(data))
                     out_f.write(data)
-                # out_f.write(response.content)
         else:
-            raise ValueError("Could not download file from URL {}. " "Received HTTP response with status code {}".format(download_url,response.status_code))
+            raise ValueError(f"Could not download file from URL {download_url}. " f"Received HTTP response with status code {response.status_code}")
 
-    
+
     if not validate_sha256(out_path, sha256):
         os.remove(out_path)
         raise ValueError(f"Invalid sha256 for file at {download_url} (please restart download)")
 
-def download_dataset(out_folder, server_url, file_names):
+def download_dataset(out_folder: str, server_url: str, file_names: dict[str, str]) -> None:
     if not os.path.exists(out_folder):
-        os.mkdir(out_folder) 
+        os.mkdir(out_folder)
 
     for i, (file_name, sha256) in enumerate(file_names.items()):
         out_file_path = os.path.join(out_folder, file_name.replace("/","_"))

@@ -1,21 +1,38 @@
 """Samplers used by the shared training loader."""
 
-from collections.abc import Iterator
 import random
+from collections.abc import Iterator
+from typing import Any
 
 import torch
-from torch.utils.data import Sampler, RandomSampler as TorchRandomSampler
+from torch.utils.data import RandomSampler as TorchRandomSampler
+from torch.utils.data import Sampler
+from torch.utils.data import SequentialSampler as TorchSequentialSampler
 
 
 class RandomSampler(TorchRandomSampler):
     """Avoid a full cohort permutation when selecting a smaller random pass."""
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[int]:
         if not self.replacement and self.num_samples < len(self.data_source):
             seed = int(torch.empty((), dtype=torch.int64).random_(generator=self.generator).item())
             yield from random.Random(seed).sample(range(len(self.data_source)), self.num_samples)
         else:
             yield from super().__iter__()
+
+
+class SequentialSampler(TorchSequentialSampler):
+    """Take every ``stride``-th index in order, at most ``num_samples`` of them."""
+
+    def __init__(self, data_source: Any, *, num_samples: int | None = None, stride: int = 1) -> None:
+        super().__init__(data_source)
+        self.indices = range(0, len(data_source), stride)[:num_samples]
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(self.indices)
+
+    def __len__(self) -> int:
+        return len(self.indices)
 
 
 class PatientSampler(Sampler[int]):
@@ -27,7 +44,7 @@ class PatientSampler(Sampler[int]):
     windows are sampled a second time.
     """
 
-    def __init__(self, dataset, *, num_samples: int | None, patients_per_epoch: int, patient_group_size: int | None = None, generator: torch.Generator | None = None):
+    def __init__(self, dataset: Any, *, num_samples: int | None, patients_per_epoch: int, patient_group_size: int | None = None, generator: torch.Generator | None = None) -> None:
         if patients_per_epoch < 1:
             raise ValueError("patients_per_epoch must be positive.")
         if patient_group_size is not None and patient_group_size < 1:

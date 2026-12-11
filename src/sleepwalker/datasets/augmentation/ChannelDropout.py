@@ -1,21 +1,20 @@
-import numpy as np
-import pandas as pd
+import torch
+from jaxtyping import Float
+
 
 class ChannelDropout:
-    """Randomly drop entire channels (columns) with probability ``p``.
+    """Randomly set entire channels to zero with probability ``p``.
 
-    Each column is independently kept with probability ``1 - p``. The returned
-    frame may have fewer columns than the input; at least the surviving columns
-    are returned in their original order.
+    Each channel of each sample is drawn on its own. The number of channels
+    stays the same, because the model expects all of them.
 
     Args:
         p: Probability that a given channel is dropped.
     """
 
-    def __init__(self, p=0.5, **kwargs):
+    def __init__(self, p: float = 0.5) -> None:
         self.p = p
 
-    def __call__(self, X: pd.DataFrame) -> pd.DataFrame:
-        keep_mask = np.random.rand(len(X.columns)) >= self.p
-        kept_cols = X.columns[keep_mask]
-        return X[kept_cols]
+    def __call__(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch time channels"]:
+        keep = torch.rand(x.shape[0], 1, x.shape[2], device=x.device) >= self.p
+        return x * keep

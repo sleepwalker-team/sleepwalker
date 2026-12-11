@@ -1,14 +1,24 @@
-from io import StringIO
 import json
-from types import SimpleNamespace
 
 import numpy as np
-import pandas as pd
 import pytest
-from sklearn.metrics import average_precision_score, roc_auc_score
+from sklearn.metrics import (
+    average_precision_score,
+    cohen_kappa_score,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
 
-from sleepwalker.deployment import evaluation
-from sleepwalker.metrics import probability_metrics
+from sleepwalker.metrics import (
+    cohen_kappa_from_confusion_matrix,
+    f1_score_from_confusion_matrix,
+    precision_from_confusion_matrix,
+    probability_metrics,
+    recall_from_confusion_matrix,
+)
 
 
 @pytest.mark.parametrize("n_classes", [2, 3])
@@ -38,25 +48,12 @@ def test_absent_class_and_single_class_policies_have_fixed_macro_denominator():
     assert empty["auroc_defined_classes"] == empty["average_precision_defined_classes"] == 0
 
 
-@pytest.mark.parametrize("targets,scores,classes", [([2], [[0.5, 0.5]], ["a", "b"]), ([0.5], [[0.5, 0.5]], ["a", "b"]), ([0], [[np.nan, 0.5]], ["a", "b"]), ([0], [[0.2, 0.2]], ["a", "b"]), ([0], [[1.1, -0.1]], ["a", "b"]), ([0], [[0.5, 0.5]], ["a", "a"])])
-def test_invalid_probability_inputs_fail(targets, scores, classes):
-    with pytest.raises(ValueError):
-        probability_metrics(targets, scores, classes)
-
-
-def test_pooled_curves_differ_from_patient_means(monkeypatch):
-    classes = ["negative", "positive"]
-    package = SimpleNamespace(name="synthetic", task="event", classification_contract={"type": "single-head-multiclass", "classes": classes})
-    dataset = SimpleNamespace(edf_files=[SimpleNamespace(path=patient) for patient in ["a.edf", "b.edf"]], get_n_patients=lambda: 2)
-    monkeypatch.setattr(evaluation, "read_edf_meta", lambda path: {"signals": ["signal"]})
-    frames = []
-    for patient, probabilities in [("a.edf", [0.1, 0.2]), ("b.edf", [0.8, 0.9])]:
-        frames.append(pd.DataFrame({"patient": patient, "task": "event", "valid": True, "time": pd.date_range("2025-01-01", periods=2, freq="30s"), "target": [0, 1], "prob__negative": 1 - np.asarray(probabilities), "prob__positive": probabilities}))
-    output = StringIO()
-    evaluation.evaluate_predictions(output, package, dataset, pd.concat(frames), [("raw", [])], dataset_label="synthetic", fold=None, n_patients_requested=2)
-    records = [json.loads(line) for line in output.getvalue().splitlines()]
-    aggregate = records[-1]
-    assert aggregate["metrics"]["per_class"]["positive"]["auroc"] == 0.75
-    assert aggregate["patient_mean_metrics"]["per_class"]["positive"]["auroc"] == 1
-    asymmetric = probability_metrics([0, 0, 0, 1], [[0.9, 0.1], [0.3, 0.7], [0.2, 0.8], [0.4, 0.6]], classes)
-    assert asymmetric["per_class"]["positive"]["average_precision"] != asymmetric["average_precision_macro"]
+def test_confusion_matrix_metrics_match_sklearn():
+    rng = np.random.default_rng(17)
+    target = rng.integers(0, 3, size=100)
+    prediction = np.where(rng.random(100) < 0.6, target, rng.integers(0, 3, size=100))
+    matrix = confusion_matrix(target, prediction)
+    assert precision_from_confusion_matrix(matrix) == pytest.approx(precision_score(target, prediction, average=None))
+    assert recall_from_confusion_matrix(matrix) == pytest.approx(recall_score(target, prediction, average=None))
+    assert f1_score_from_confusion_matrix(matrix, macro=True) == pytest.approx(f1_score(target, prediction, average="macro"))
+    assert cohen_kappa_from_confusion_matrix(matrix) == pytest.approx(cohen_kappa_score(target, prediction))

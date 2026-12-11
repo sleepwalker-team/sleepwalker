@@ -1,17 +1,18 @@
-import torch
-import torch.nn as nn
+from typing import Any
 
+import torch
 from einops import rearrange
+from jaxtyping import Float, Int
+from torch import nn
 
 from sleepwalker.models.BaseModel import BaseModel, EmbeddingModel
-from sleepwalker.models.preprocessors.WindowedSpectrogram import WindowedSpectrogram
 from sleepwalker.models.preprocessors.Normalize import Normalize
+from sleepwalker.models.preprocessors.WindowedSpectrogram import WindowedSpectrogram
 from sleepwalker.models.utils import SinusoidalPositionalEncoding
 
 
 class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
-    """
-    CLS-Bottleneck Masked Autoencoder (CLS-BMAE).
+    """CLS-Bottleneck Masked Autoencoder (CLS-BMAE).
 
     Differs from MaskedAutoencoder in the forward pass:
     - The encoder sees ALL tokens (no masking before encoding).
@@ -25,21 +26,21 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
     def __init__(
         self,
         *,
-        token_size=300,
-        window_size=100,
-        window_step_size=50,
-        enc_heads=8,
-        enc_depth=8,
-        enc_dim=256,
-        enc_dropout=0.1,
-        enc_mlp_ratio=4,
-        dec_heads=8,
-        dec_depth=4,
-        dec_dropout=0.1,
-        dec_mlp_ratio=4,
-        mask_fraction=0.75,
-        use_cls=True,  # Always True in CLS-BMAE; kept for API compatibility
-    ):
+        token_size: int = 300,
+        window_size: int = 100,
+        window_step_size: int = 50,
+        enc_heads: int = 8,
+        enc_depth: int = 8,
+        enc_dim: int = 256,
+        enc_dropout: float = 0.1,
+        enc_mlp_ratio: int = 4,
+        dec_heads: int = 8,
+        dec_depth: int = 4,
+        dec_dropout: float = 0.1,
+        dec_mlp_ratio: int = 4,
+        mask_fraction: float = 0.75,
+        use_cls: bool = True,  # Always True in CLS-BMAE; kept for API compatibility
+    ) -> None:
         spec = [
             WindowedSpectrogram(hop_length=window_step_size, win_length=window_size, token_length=token_size),
             Normalize(stat_dims=(1, 3)),
@@ -95,7 +96,7 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
         self.cls_token = nn.Parameter(torch.zeros(1, 1, self.enc_dim))
         nn.init.trunc_normal_(self.cls_token, std=0.02)
 
-    def get_hyperparameters(self):
+    def get_hyperparameters(self) -> dict[str, Any]:
         return {
             'token_size': self.token_size,
             'window_size': self.window_size,
@@ -113,18 +114,15 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
             'use_cls': self.use_cls,
         }
 
-    def _random_mask(self, B, N, device):
-        rand_indices = torch.stack([torch.randperm(N) for _ in range(B)], 0).to(device)
+    def random_mask(self, B: int, N: int, device: torch.device | str) -> tuple[Int[torch.Tensor, "batch masked"], Int[torch.Tensor, "batch kept"]]:
+        rand_indices = torch.rand(B, N, device=device).argsort(dim=1)  # a random order per sample
         n_reconstruct = int((1 - self.mask_fraction) * N)
         ids_reconstruct = rand_indices[:, :n_reconstruct]
         ids_skip = rand_indices[:, n_reconstruct:]
         return ids_reconstruct, ids_skip
 
-    def feature_dim(self):
-        return self.window_size // 2 + 1
-
-    def encode(self, x):
-        """Full unmasked encoder pass. Returns (B, N+1, enc_dim, D) — same shape as MaskedAutoencoder.embed()."""
+    def encode(self, x: Float[torch.Tensor, "batch freq tokens channels"]) -> Float[torch.Tensor, "batch tokens+1 width channels"]:
+        """Full unmasked encoder pass. The first token is the CLS token."""
         B, _, N, D = x.shape
         x = rearrange(x, 'B F N D -> (B D) N F')
         x = self.input_projection(x)
@@ -136,10 +134,12 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
 
         z = self.encoder(x)
         z = self.encoder_norm(z)
-        z = rearrange(z, '(B D) N F -> B N F D', D=D, B=B)
-        return z
+        return rearrange(z, '(B D) N F -> B N F D', D=D, B=B)
 
-    def compute(self, x):
+    def feature_dim(self) -> int:
+        return self.window_size // 2 + 1
+
+    def compute(self, x: Float[torch.Tensor, "batch freq tokens channels"]) -> tuple[Float[torch.Tensor, "batch freq tokens channels"], Float[torch.Tensor, "batch 1 tokens channels"]]:
         B, _, N, D = x.shape
         x_enc = rearrange(x, 'B F N D -> (B D) N F')
         x_enc = self.input_projection(x_enc)
@@ -157,7 +157,7 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
         cls_z = z[:, 0:1]  # (B*D, 1, enc_dim)
 
         # Sample positions to reconstruct — one shared mask per batch item across all channels
-        ids_reconstruct, _ = self._random_mask(B, N, x.device)  # (B, n_reconstruct)
+        ids_reconstruct, _ = self.random_mask(B, N, x.device)  # (B, n_reconstruct)
         ids_reconstruct_bd = ids_reconstruct.repeat_interleave(D, dim=0)  # (B*D, n_reconstruct)
         n_reconstruct = ids_reconstruct.shape[1]
 

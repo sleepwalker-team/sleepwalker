@@ -2,43 +2,57 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from dataclasses import dataclass, field
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
-from typing import Any, Optional
+from collections import Counter
+from copy import deepcopy
+from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import torch
+from torch import nn
 
-from sleepwalker.datasets.Basedataset import batch_collate
+from sleepwalker.contract import (
+    assert_single_dataset_compatible,
+    validate_model_input,
+    validate_output_contract,
+)
+from sleepwalker.datasets.Basedataset import BaseDataset, batch_collate
 from sleepwalker.datasets.MultiDataset import MultiDataset
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.deployment.predictions import format_prediction_batch
 from sleepwalker.models.BaseModel import ClassifierModel, EmbeddingModel
+from sleepwalker.models.BatchClassifierModel import BatchClassifierModel
 from sleepwalker.trainer.utils.disk import CloudpickleAdapter, NumpyEncoder, json_ready
 from sleepwalker.training.execution import RepeatedViewModel
 from sleepwalker.training.loader import build_loader
 from sleepwalker.utils import logger
 
-
-FORMAT_VERSION = "sleepwalker-packaged-model-v1"
+FORMAT_VERSION = "sleepwalker-packaged-model-v4"
 
 
 def class_name(value: Any) -> str:
     return f"{value.__class__.__module__}.{value.__class__.__qualname__}"
 
 
-def git_value(*args: str) -> Optional[str]:
+def sleepwalker_commit() -> str | None:
+    """Return the commit of this Sleepwalker source, suffixed -dirty if modified.
+
+    None when Sleepwalker is not running from its own Git checkout. The working
+    directory is ignored: it usually belongs to another project.
+    """
+    source = Path(__file__).resolve()
     try:
-        result = subprocess.run(["git", *args], check=True, capture_output=True, text=True)
-        return result.stdout.strip()
+        # An installed copy can sit inside another repository, which does not track it.
+        subprocess.run(["git", "-C", str(source.parent), "ls-files", "--error-unmatch", source.name], check=True, capture_output=True)
+        result = subprocess.run(["git", "-C", str(source.parent), "describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"], check=True, capture_output=True, text=True)
     except (OSError, subprocess.CalledProcessError):
         return None
+    return result.stdout.strip()
 
 
 def sha256(path: Path) -> str:
@@ -49,80 +63,56 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def assert_single_dataset_compatible(expected_dataset: Any, actual_dataset: Any) -> None:
-    expected_inputs = list(expected_dataset.get_input_channels())
-    actual_inputs = list(actual_dataset.get_input_channels())
-    if actual_inputs != expected_inputs:
-        raise ValueError(f"Expected logical input channels {expected_inputs}, got {actual_inputs}.")
-    for attribute in ["sample_frequency", "resample_type", "total_input", "stride"]:
-        expected = str(getattr(expected_dataset, attribute))
-        actual = str(getattr(actual_dataset, attribute))
-        if actual != expected:
-            raise ValueError(f"Expected dataset {attribute}={expected}, got {actual}.")
-
-
-@dataclass
 class PackagedModel:
-    """A trained model together with executable inference contracts.
+    """A model together with executable inference contracts.
 
     ``dataset`` is an uninitialized inference template, not training data. It
     records how a raw EDF becomes model inputs: channel resolution, units,
     sampling, normalization, window geometry, and preparation callbacks.
-    ``classification_contract`` records how logits become named, timestamped
-    predictions. Construction validates both contracts against
-    ``model.input_spec()`` so an inconsistent package fails before it is saved.
+    ``output_contract`` records how logits become named, timestamped
+    predictions. Construction checks input preparation against ``model.input_spec()``
+    and validates output metadata. Actual output shapes are checked at inference.
 
     Packages use trusted Python/PyTorch serialization because dataset
     callbacks and normalizers are executable objects. Do not load a package
     from an untrusted source.
     """
 
-    name: str
-    model: torch.nn.Module
-    dataset: Any
-    classification_contract: dict[str, Any] | None = None
-    task: str | None = None
-    config: dict[str, Any] = field(default_factory=dict)
-    git_commit: Optional[str] = None
+    def __init__(self, name: str, model: nn.Module, dataset: UnlabelledDataset | PairedDataset, *, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None, sleepwalker_commit: str | None = None) -> None:
+        self.name = name
+        self.model = model
+        self.dataset = dataset
+        self.output_contract = deepcopy(output_contract)
+        self.task = task
+        self.config = deepcopy(config) if config is not None else {}
+        self.sleepwalker_commit = sleepwalker_commit
+        self.validate()
 
-    def __post_init__(self):
+    def validate(self) -> None:
+        """Check executable inputs and output metadata explicitly at package boundaries."""
         if not isinstance(self.model, torch.nn.Module) or not isinstance(self.model, (EmbeddingModel, ClassifierModel)):
             raise TypeError("Packaged models must implement EmbeddingModel, ClassifierModel, or both.")
-        if self.classification_contract is not None and not isinstance(self.model, ClassifierModel):
-            raise TypeError("classification_contract requires a ClassifierModel.")
-        if isinstance(self.model, ClassifierModel) and self.classification_contract is None:
-            raise ValueError("A packaged ClassifierModel requires classification_contract.")
-        if self.classification_contract is not None and self.classification_contract.get("type") == "single-head-multiclass" and self.task is None:
-            raise ValueError("A single-head classifier package requires task.")
-        if self.classification_contract is not None and self.classification_contract.get("type") == "single-head-multiclass":
-            if hasattr(self.model, "classes") and list(self.model.classes) != list(self.classification_contract["classes"]):
-                raise ValueError("Model classes must match the packaged classification contract in order.")
-            if "target_resolution" not in self.classification_contract:
-                raise ValueError("A single-head classification contract requires target_resolution.")
-            if pd.to_timedelta(self.classification_contract["target_resolution"]) <= pd.Timedelta(0):
-                raise ValueError("Classification target_resolution must be positive.")
+        if self.output_contract is not None and not isinstance(self.model, ClassifierModel):
+            raise TypeError("output_contract requires a ClassifierModel.")
+        if isinstance(self.model, ClassifierModel) and self.output_contract is None:
+            raise ValueError("A packaged ClassifierModel requires output_contract.")
+        if self.output_contract is not None:
+            validate_output_contract(self.output_contract)
+            contract = self.output_contract
+            if contract["type"] == "single-head-multiclass":
+                if self.task is None:
+                    raise ValueError("A single-head classifier package requires task.")
+                if list(getattr(self.model, "classes", contract["classes"])) != list(contract["classes"]):
+                    raise ValueError("Model classes must match the output contract in order.")
+            elif (outputs := getattr(self.model, "outputs", None)) is not None:
+                expected = {name: (list(spec["classes"]), spec["sequence_len"]) for name, spec in contract["tasks"].items()}
+                actual = {name: (list(spec["classes"]), spec["sequence_len"]) for name, spec in outputs.items()}
+                if actual != expected:
+                    raise ValueError("Model task outputs do not match packaged classes and sequence lengths.")
 
-        if hasattr(self.model, "validate_fitted"):
+        if isinstance(self.model, BatchClassifierModel):
             self.model.validate_fitted()
-        shape, meta = self.model.input_spec()
-        if isinstance(shape, dict):
-            if not hasattr(self.dataset, "input_spec"):
-                raise TypeError("A mapping-input model requires a paired dataset.")
-            expected_shape = self.dataset.input_spec()
-            if shape != expected_shape:
-                raise ValueError(f"Model inputs {shape} do not match packaged dataset inputs {expected_shape}.")
-            if meta.get("layout") != "mapping":
-                raise ValueError(f"Mapping-input models must declare layout='mapping', got {meta.get('layout')!r}.")
-        else:
-            expected_shape = (1, self.dataset.get_timeseries_len(), len(self.dataset.get_input_channels()))
-            if tuple(shape) != expected_shape:
-                raise ValueError(f"Model input {tuple(shape)} does not match packaged dataset input {expected_shape}.")
-            if meta.get("layout") != "BTC":
-                raise ValueError(f"Packaged models must use BTC inputs, got {meta.get('layout')!r}.")
-            if "input_channels" in meta and list(meta["input_channels"]) != list(self.dataset.get_input_channels()):
-                raise ValueError(f"Model expects input channels {list(meta['input_channels'])}, but the packaged dataset provides {list(self.dataset.get_input_channels())}.")
-            if "sampling_frequency" in meta and float(meta["sampling_frequency"]) != float(self.dataset.sample_frequency):
-                raise ValueError(f"Model expects sampling_frequency={meta['sampling_frequency']}, but the packaged dataset provides {self.dataset.sample_frequency}.")
+        validate_model_input(self.model, self.dataset)
 
     @property
     def capabilities(self) -> list[str]:
@@ -133,7 +123,7 @@ class PackagedModel:
             capabilities.append("classification")
         return capabilities
 
-    def assert_compatible(self, dataset: Any) -> None:
+    def assert_compatible(self, dataset: BaseDataset | PairedDataset) -> None:
         """Raise when ``dataset`` cannot supply this model package.
 
         Logical channel order, sampling frequency, resampling, input duration,
@@ -144,6 +134,8 @@ class PackagedModel:
         if isinstance(self.dataset, PairedDataset):
             if not isinstance(dataset, PairedDataset) or set(dataset.datasets) != set(self.dataset.datasets):
                 raise ValueError(f"Expected paired dataset inputs {sorted(self.dataset.datasets)}.")
+            if self.dataset.input_offsets != dataset.input_offsets:
+                raise ValueError("Paired datasets must use the same native input offsets.")
             if self.dataset.stride != dataset.stride:
                 raise ValueError("Paired datasets must use the same stride.")
             for name in self.dataset.datasets:
@@ -151,7 +143,7 @@ class PackagedModel:
             return
         assert_single_dataset_compatible(self.dataset, dataset)
 
-    def predict_dataset(self, dataset: Any, *, batch_size: int = 64, num_workers: int = 0, n_repeat: int = 1, device: str | torch.device = "cpu", seed: int = 0, rejection_strategy: str = "none", progress: bool = True, progress_label: str | None = None, return_received_windows: bool = False, pin_memory: bool = False) -> pd.DataFrame | tuple[pd.DataFrame, dict[str, int]]:
+    def predict_dataset(self, dataset: BaseDataset | PairedDataset, *, batch_size: int = 64, num_workers: int = 0, n_repeat: int = 1, device: str | torch.device = "cpu", seed: int = 0, rejection_strategy: str = "none", progress: bool = True, progress_label: str | None = None, pin_memory: bool = False) -> pd.DataFrame:
         """Run this classifier on an initialized compatible dataset.
 
         The dataset must already contain its patient cohort. Predictions are
@@ -160,7 +152,11 @@ class PackagedModel:
         requests repeated views of each window for stochastic preprocessing.
         Use ``predict_patient`` when starting from one raw EDF.
         """
-        if self.classification_contract is None:
+        return self.predict_with_window_counts(dataset, batch_size=batch_size, num_workers=num_workers, n_repeat=n_repeat, device=device, seed=seed, rejection_strategy=rejection_strategy, progress=progress, progress_label=progress_label, pin_memory=pin_memory)[0]
+
+    def predict_with_window_counts(self, dataset: BaseDataset | PairedDataset, *, batch_size: int = 64, num_workers: int = 0, n_repeat: int = 1, device: str | torch.device = "cpu", seed: int = 0, rejection_strategy: str = "none", progress: bool = True, progress_label: str | None = None, pin_memory: bool = False) -> tuple[pd.DataFrame, dict[str, int]]:
+        """Like ``predict_dataset``, and also count the windows delivered per patient."""
+        if self.output_contract is None:
             raise TypeError(f"Package '{self.name}' has no classification contract.")
         self.assert_compatible(dataset)
         if not hasattr(dataset, "set_rejection_strategy"):
@@ -169,7 +165,7 @@ class PackagedModel:
         loader = build_loader(dataset, batch_size=batch_size, num_workers=num_workers, n_samples=None, collate_fn=batch_collate, sampling="sequential", seed=seed, rejection_strategy=None, n_views=n_repeat, pin_memory=pin_memory, persistent_workers=False)
         execution_model = (RepeatedViewModel(self.model) if n_repeat > 1 else self.model).to(device)
         execution_model.eval()
-        contract = self.classification_contract
+        contract = self.output_contract
         if contract["type"] == "single-head-multiclass":
             contract = {**contract, "task": self.task}
         annotation_labels = list(dataset.label_classes) if hasattr(dataset, "label_classes") else None
@@ -199,9 +195,7 @@ class PackagedModel:
             if progress:
                 logger.progress_close()
         predictions = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
-        if return_received_windows:
-            return predictions, dict(received_windows)
-        return predictions
+        return predictions, dict(received_windows)
 
     def predict_patient(self, edf_path: str | os.PathLike, *, batch_size: int = 64, num_workers_dataset: int = 0, num_workers_loader: int = 0, n_repeat: int = 1, device: str | torch.device = "cpu", seed: int = 0, rejection_strategy: str = "none", progress: bool = True) -> pd.DataFrame:
         """Apply the stored input contract to one EDF and return predictions.
@@ -225,6 +219,7 @@ class PackagedModel:
 
     def save(self, path: str | os.PathLike) -> Path:
         """Write ``manifest.json`` and a checksummed ``model.pt`` payload."""
+        self.validate()
         root = Path(path)
         if root.exists() and not root.is_dir():
             raise ValueError(f"Package path must be a directory, got {root}.")
@@ -241,9 +236,9 @@ class PackagedModel:
             "dataset_class": class_name(self.dataset),
             "capabilities": self.capabilities,
             "input_channels": self.dataset.get_input_channels(),
-            "classification": self.classification_contract,
+            "output_contract": self.output_contract,
             "config": self.config,
-            "git_commit": self.git_commit,
+            "sleepwalker_commit": self.sleepwalker_commit,
         }
         with (root / "manifest.json").open("w", encoding="utf-8") as handle:
             json.dump(manifest, handle, indent=2, sort_keys=True, cls=NumpyEncoder)
@@ -251,7 +246,7 @@ class PackagedModel:
         return root
 
     @classmethod
-    def load(cls, path: str | os.PathLike, *, map_location: str | torch.device = "cpu") -> "PackagedModel":
+    def load(cls, path: str | os.PathLike, *, map_location: str | torch.device = "cpu") -> PackagedModel:
         """Verify and load a trusted package directory on ``map_location``."""
         root = Path(path)
         with (root / "manifest.json").open("r", encoding="utf-8") as handle:
@@ -265,35 +260,21 @@ class PackagedModel:
         package = torch.load(payload_path, map_location=map_location, pickle_module=CloudpickleAdapter, weights_only=False)
         if not isinstance(package, cls):
             raise TypeError(f"Expected a PackagedModel payload, got {type(package).__name__}.")
-        if package.classification_contract is not None and package.classification_contract.get("type") == "single-head-multiclass" and hasattr(package.dataset, "target_resolution"):
-            legacy_resolution = pd.to_timedelta(package.dataset.target_resolution)
-            package.classification_contract = {
-                **package.classification_contract,
-                "target_resolution": package.classification_contract.get("target_resolution", str(legacy_resolution)),
-                "target_offset": package.classification_contract.get("target_offset", str((package.dataset.total_input - legacy_resolution) / 2)),
-            }
-        if package.classification_contract is not None and package.classification_contract.get("type") == "single-head-multiclass" and "target_resolution" not in package.classification_contract:
-            raise ValueError(f"Legacy package '{package.name}' has no target_resolution in either its output contract or dataset.")
-        packaged_datasets = list(package.dataset.datasets.values()) if hasattr(package.dataset, "datasets") and isinstance(package.dataset.datasets, dict) else [package.dataset]
-        for dataset in packaged_datasets:
-            if hasattr(dataset, "target_resolution"):
-                del dataset.target_resolution
-            if isinstance(dataset, UnlabelledDataset):
-                dataset._init_kwargs.pop("target_resolution", None)
+        package.validate()
         package.model = package.model.to(map_location)
         return package
 
 
-def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.Module, dataset: Any, classification_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None, git_commit: Optional[str] = None) -> PackagedModel:
+def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.Module, dataset: BaseDataset | PairedDataset, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None) -> PackagedModel:
     """Create and save an inference package from a selected trained model.
 
     Label construction is removed from the dataset while EDF preprocessing is
-    retained. For a ``MultiDataset``, the first constituent supplies the
-    deployment contract; callers should pass an explicit representative
-    dataset when that convention is not scientifically appropriate.
+    retained. Callers must select one representative deployment dataset explicitly.
     """
-    deployment_source = dataset.datasets[0] if isinstance(dataset, MultiDataset) else dataset
-    if hasattr(deployment_source, "to_unlabelled"):
+    if isinstance(dataset, MultiDataset):
+        raise ValueError("Select an explicit representative deployment dataset before exporting a MultiDataset run.")
+    deployment_source = dataset
+    if isinstance(deployment_source, PairedDataset):
         deployment_dataset = deployment_source.to_unlabelled()
     else:
         deployment_dataset = deployment_source if isinstance(deployment_source, UnlabelledDataset) else UnlabelledDataset.from_dataset(deployment_source)
@@ -302,27 +283,21 @@ def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.M
         task=task,
         model=model,
         dataset=deployment_dataset,
-        classification_contract=json_ready(classification_contract) if classification_contract is not None else None,
+        output_contract=json_ready(output_contract) if output_contract is not None else None,
         config=json_ready(config or {}),
-        git_commit=git_value("rev-parse", "HEAD") if git_commit is None else git_commit,
+        sleepwalker_commit=sleepwalker_commit(),
     )
     package.save(path)
     return package
 
 
-def load_packaged_model(path: str | os.PathLike, *, map_location: str | torch.device = "cpu") -> PackagedModel:
-    """Load a trusted package after validating its format and payload digest."""
-    return PackagedModel.load(path, map_location=map_location)
-
-
-def load_embedding_model(package, map_location="cpu"):
-    """Load the selected encoder, including its saved preprocessing state.
+def load_embedding_model(package: Path | str, map_location: str = "cpu") -> nn.Module:
+    """Load an encoder with its saved preprocessing and trainability state.
 
     The returned module owns its weights; inference does not reopen the source
     package. The new run declares its own dataset and target preparation.
     """
-    loaded = load_packaged_model(package, map_location=map_location)
+    loaded = PackagedModel.load(package, map_location=map_location)
     if not isinstance(loaded.model, EmbeddingModel):
         raise TypeError(f"Package {loaded.name!r} does not expose embeddings.")
-    loaded.model.requires_grad_(False)
-    return loaded.model.eval()
+    return loaded.model

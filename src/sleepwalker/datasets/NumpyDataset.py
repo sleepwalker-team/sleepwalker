@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -20,8 +20,7 @@ from sleepwalker.datasets.Basedataset import ChannelConfig
 
 
 class NumpyDataset:
-    """
-    Cache-backed dataset for arrays exported from an initialized dataset.
+    """Cache-backed dataset for arrays exported from an initialized dataset.
 
     The cache format is a directory containing:
     - ``meta.json``
@@ -31,8 +30,8 @@ class NumpyDataset:
     - ``time.npy`` / ``patient.npy`` or matching shards
     - optional ``extra__{key}.npy`` arrays or shards
 
-    Notes on ``extra__{key}.npy`` fields
-    ------------------------------------
+    Notes on ``extra__{key}.npy`` fields:
+
     ``extra_keys`` are intentionally limited to values with a stable, numpy-
     serializable representation across every exported item. In practice this
     means:
@@ -89,7 +88,9 @@ class NumpyDataset:
 
         self.sample_frequency = float(meta["sample_frequency"])
         self.resample_type = str(meta["resample_type"])
-        self.total_input = pd.to_timedelta(meta["total_input"])
+        self.offset_left = pd.to_timedelta(meta["offset_left"])
+        self.offset_right = pd.to_timedelta(meta["offset_right"])
+        self.window_size = self.offset_left + self.offset_right
         self.stride = pd.to_timedelta(meta["stride"])
         self.classes = list(meta.get("classes", []))
         self.label_classes = list(self.classes)
@@ -101,7 +102,7 @@ class NumpyDataset:
         self.initialized = True
         self.all_patients = list(meta.get("all_patients", []))
 
-    def load_array_shards(self, stem: str, mmap_mode: Optional[str], *, required: bool) -> Optional[list[np.ndarray]]:
+    def load_array_shards(self, stem: str, mmap_mode: Literal["r"] | None, *, required: bool) -> list[np.ndarray] | None:
         """Load one array or a set of sharded arrays from the cache directory."""
         single_path = self.cache_path / f"{stem}.npy"
         if single_path.exists():
@@ -138,19 +139,19 @@ class NumpyDataset:
 
     def get_n_patients(self) -> int:
         """Return the number of distinct patient identifiers in the cache."""
-        return len(set(str(p) for shard in self.patient_shards for p in shard.tolist()))
+        return len({str(p) for shard in self.patient_shards for p in shard.tolist()})
 
     def get_input_channels(self) -> list[str]:
         """Return the cached input channel names."""
         return list(self.input_channels)
 
-    def _to_tensor(self, value: np.ndarray) -> torch.Tensor:
+    def to_tensor(self, value: np.ndarray) -> torch.Tensor:
         arr = np.asarray(value)
         if not arr.flags.writeable:
             arr = np.array(arr, copy=True)
         return torch.as_tensor(arr)
 
-    def _restore_extra_value(self, value: Any) -> Any:
+    def restore_extra_value(self, value: Any) -> Any:
         arr = np.asarray(value)
         if arr.ndim == 0:
             scalar = arr.item()
@@ -159,9 +160,9 @@ class NumpyDataset:
             return scalar
         if arr.dtype.kind in {"U", "S", "O"}:
             return arr.tolist()
-        return self._to_tensor(arr)
+        return self.to_tensor(arr)
 
-    def __getitem__(self, idx: int) -> Dict[str, Any]:
+    def __getitem__(self, idx: int) -> dict[str, Any]:
         """Return one cached sample.
 
         Args:
@@ -179,18 +180,18 @@ class NumpyDataset:
 
         shard_idx, local_idx = self.resolve_index(idx)
 
-        item: Dict[str, Any] = {
-            "data": self._to_tensor(self.data_shards[shard_idx][local_idx]).float(),
+        item: dict[str, Any] = {
+            "data": self.to_tensor(self.data_shards[shard_idx][local_idx]).float(),
             "patient": str(self.patient_shards[shard_idx][local_idx]),
             "time": pd.Timestamp(int(self.time_shards[shard_idx][local_idx])),
         }
 
         if self.target_shards is not None:
-            item["target"] = self._to_tensor(self.target_shards[shard_idx][local_idx])
+            item["target"] = self.to_tensor(self.target_shards[shard_idx][local_idx])
         if self.target_extra_shards is not None:
-            item["target_extra"] = self._to_tensor(self.target_extra_shards[shard_idx][local_idx])
+            item["target_extra"] = self.to_tensor(self.target_extra_shards[shard_idx][local_idx])
 
         for key, shards in self.extra_shards.items():
-            item[key] = self._restore_extra_value(shards[shard_idx][local_idx])
+            item[key] = self.restore_extra_value(shards[shard_idx][local_idx])
 
         return item

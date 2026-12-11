@@ -1,18 +1,19 @@
 """Shared YAML-to-Python construction helpers for repository command-line tools."""
 
-from functools import partial
 import importlib
 import inspect
-from pathlib import Path
 import re
-from typing import Any, Mapping
+from collections.abc import Mapping
+from functools import partial
+from pathlib import Path
+from typing import Any
 
 import yaml
 
 from sleepwalker.datasets.Basedataset import ChannelConfig
+from sleepwalker.datasets.events import chain_annotations
 
-
-CONTEXT_FIELDS = {"classes", "input_channels", "n_channels", "ts_len", "sampling_frequency", "sequence_len"}
+CONTEXT_FIELDS = {"output_contract", "outputs", "dataset", "classes", "input_channels", "n_channels", "ts_len", "sampling_frequency", "sequence_len"}
 
 
 class ScientificNotationLoader(yaml.SafeLoader):
@@ -25,6 +26,19 @@ ScientificNotationLoader.add_implicit_resolver("tag:yaml.org,2002:float", re.com
 def read_yaml(path: str | Path) -> dict[str, Any]:
     with Path(path).open("r", encoding="utf-8") as handle:
         return yaml.load(handle, Loader=ScientificNotationLoader) or {}
+
+
+
+def select_fold(manifest: Mapping[str, Any], fold: str | None = None) -> str:
+    """Select an explicit fold, or the only fold in a path manifest."""
+    folds = manifest["folds"]
+    if fold is None:
+        if len(folds) != 1:
+            raise ValueError(f"Select a fold explicitly; available folds: {list(folds)}.")
+        return next(iter(folds))
+    if fold not in folds:
+        raise ValueError(f"Unknown fold {fold!r}; available folds: {list(folds)}.")
+    return fold
 
 
 def import_name(name: str) -> Any:
@@ -74,14 +88,20 @@ def build_component(spec: Mapping[str, Any], context: Mapping[str, Any] | None =
     return symbol(**arguments)
 
 
-def build_callback(spec: str | Mapping[str, Any] | None) -> Any:
-    """Bind a configured callback without calling it."""
+def build_callback(spec: str | Mapping[str, Any] | list[Any] | None, context: Mapping[str, Any] | None = None) -> Any:
+    """Bind a configured callback without calling it. A list chains prepare_annotations steps."""
     if spec is None or callable(spec):
         return spec
+    if isinstance(spec, list):
+        return partial(chain_annotations, steps=[build_callback(step, context) for step in spec])
     if isinstance(spec, str):
         return import_name(spec)
     symbol = import_name(str(spec["name"]))
     arguments = {key: build_value(value) for key, value in spec.items() if key != "name"}
+    for key, value in (context or {}).items():
+        if key in inspect.signature(symbol).parameters and key not in arguments:
+            arguments[key] = value
+    inspect.signature(symbol).bind_partial(**arguments)  # reject misspelled arguments now, not at the first call
     return partial(symbol, **arguments) if arguments else symbol
 
 
@@ -89,6 +109,7 @@ def build_factory(spec: Mapping[str, Any], dependency: str) -> Any:
     """Delay optimizer or scheduler construction until its dependency exists."""
     symbol = import_name(str(spec["name"]))
     arguments = {key: build_value(value) for key, value in spec.items() if key != "name"}
+    inspect.signature(symbol).bind_partial(**arguments)
     if dependency == "model":
         return lambda model: symbol(model.parameters(), **arguments)
     return partial(symbol, **arguments)
@@ -101,7 +122,7 @@ def build_channel(spec: Mapping[str, Any]) -> ChannelConfig:
     return ChannelConfig(**arguments)
 
 
-def apply_patient_filter(spec: str | Mapping[str, Any] | list, patients: list[str], dataset, num_workers: int = 1) -> list[str]:
+def apply_patient_filter(spec: str | Mapping[str, Any] | list[Any], patients: list[str], dataset: Any, num_workers: int = 1) -> list[str]:
     """Apply configured filters in order to paths already assigned to a split."""
     filters = spec if isinstance(spec, list) else [spec]
     filtered = list(patients)

@@ -6,9 +6,12 @@ trainer code when needed. Current tests and model code assume tensors shaped
 """
 
 from abc import ABC, abstractmethod
-from typing import Optional, Sequence
+from collections.abc import Sequence
+
 import torch
-from torch import nn 
+from jaxtyping import Float
+from torch import nn
+
 
 class Preprocessor(nn.Module, ABC):
     """Common interface for repository preprocessors.
@@ -23,7 +26,9 @@ class Preprocessor(nn.Module, ABC):
             negative indices, or an empty list are rejected eagerly.
     """
 
-    def __init__(self, channels: Optional[Sequence[int]] = None):
+    channels: torch.Tensor
+
+    def __init__(self, channels: Sequence[int] | None = None) -> None:
         super().__init__()
         if channels is None:
             self.register_buffer("channels", torch.empty(0, dtype=torch.long), persistent=False)
@@ -44,11 +49,11 @@ class Preprocessor(nn.Module, ABC):
         self._has_channel_selection = True
 
     @torch.no_grad()
-    def update(self, data: torch.Tensor):
+    def update(self, data: torch.Tensor) -> None:
         """Update internal running statistics from a warmup batch."""
-        self._validate_channels(data)
-        self._update(self._select_channels(data))
-    
+        self.validate_channels(data)
+        self.update_selected(self.selected_channels(data))
+
     @abstractmethod
     def requires_warmup(self) -> bool:
         """Return whether this preprocessor needs warmup before use."""
@@ -63,9 +68,9 @@ class Preprocessor(nn.Module, ABC):
         only be applied selectively if they preserve every dimension except the
         last channel dimension.
         """
-        self._validate_channels(data)
-        selected = self._select_channels(data)
-        transformed = self._transform(selected)
+        self.validate_channels(data)
+        selected = self.selected_channels(data)
+        transformed = self.transform_selected(selected)
 
         if not self._has_channel_selection:
             return transformed
@@ -84,7 +89,7 @@ class Preprocessor(nn.Module, ABC):
         """Alias :meth:`transform` for ``nn.Module`` compatibility."""
         return self.transform(data)
 
-    def _validate_channels(self, data: torch.Tensor) -> None:
+    def validate_channels(self, data: torch.Tensor) -> None:
         """Validate channel selection against the current input tensor."""
         if not self._has_channel_selection:
             return
@@ -95,20 +100,20 @@ class Preprocessor(nn.Module, ABC):
                 f"Selected channel indices {invalid} are out of range for input with {n_channels} channels."
             )
 
-    def _select_channels(self, data: torch.Tensor) -> torch.Tensor:
+    def selected_channels(self, data: Float[torch.Tensor, "*shape channels"]) -> Float[torch.Tensor, "*shape selected"]:
         """Return either the full tensor or the selected channel subset."""
         if not self._has_channel_selection:
             return data
         return data.index_select(-1, self.channels)
 
     @abstractmethod
-    def _update(self, data: torch.Tensor):
+    def update_selected(self, data: torch.Tensor) -> None:
         """Update internal state from the selected tensor slice."""
         ...
 
     @abstractmethod
-    def _transform(self, data: torch.Tensor) -> torch.Tensor:
+    def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
         """Transform the selected tensor slice."""
         ...
-    
-    
+
+

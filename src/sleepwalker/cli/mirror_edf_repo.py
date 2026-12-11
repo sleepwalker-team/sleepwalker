@@ -15,20 +15,20 @@ import shutil
 import time
 import uuid
 import warnings
-from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+from collections.abc import Mapping, Sequence
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from functools import partial
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 import numpy as np
 import pyedflib
 import yaml
 
-from sleepwalker.core.signal import edf_to_df
-from sleepwalker.datasets.Basedataset import ChannelConfig
-from sleepwalker.core.signal import unit_conversion_factor
-from sleepwalker.datasets.normalizer import ConvertUnit
 from sleepwalker.config import build_channel
+from sleepwalker.core.signal import edf_to_df, unit_conversion_factor
+from sleepwalker.datasets.Basedataset import ChannelConfig
+from sleepwalker.datasets.normalizer import ConvertUnit
 from sleepwalker.datasets.utils import get_edf_files_in_repo
 from sleepwalker.utils import logger
 
@@ -46,7 +46,7 @@ def edf_physical_bound(value: float, lower: bool) -> int | float:
     raise ValueError(f"Cannot represent physical bound {value} in the eight-character EDF header field")
 
 
-def read_edf(source: Path, channels: Mapping[str, str | None], unit_overrides: Mapping[str, str], max_sample_rate: float, exact_sampling: bool, resample_method: str, convert_units: bool, assume_units_if_missing: bool) -> tuple[list[np.ndarray], list[dict[str, Any]], dict[str, Any], int]:
+def read_edf(source: Path, *, channels: Mapping[str, str | None], unit_overrides: Mapping[str, str], max_sample_rate: float, exact_sampling: bool, resample_method: str, convert_units: bool, assume_units_if_missing: bool) -> tuple[list[np.ndarray], list[dict[str, Any]], dict[str, Any], int]:
     requested = set(channels)
     with pyedflib.EdfReader(str(source)) as reader:
         labels = list(reader.getSignalLabels())
@@ -58,7 +58,7 @@ def read_edf(source: Path, channels: Mapping[str, str | None], unit_overrides: M
 
         all_headers = reader.getSignalHeaders()
         signal_headers = [dict(all_headers[index]) for index, _ in selected]
-        file_header = dict(reader.getHeader())
+        file_header: dict[str, Any] = dict(reader.getHeader())
         annotations = zip(*reader.readAnnotations())
         file_header["annotations"] = [[float(onset), float(duration), str(description)] for onset, duration, description in annotations]
         file_type = int(reader.filetype)
@@ -136,12 +136,12 @@ def process_edf(file_paths: tuple[str, str], read_selected_edf: partial, overwri
         os.replace(temporary, target)
         status = "processed"
         target_bytes = target.stat().st_size
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         error_message = f"{type(error).__name__}: {error}"
     try:
         if temporary is not None and os.path.lexists(temporary):
             temporary.unlink()
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001
         status = "failed"
         target_bytes = 0
         cleanup_error = f"temporary-file cleanup failed: {type(error).__name__}: {error}"
@@ -158,7 +158,7 @@ def format_size(value: int) -> str:
     return f"{amount:.2f} PiB"
 
 
-def mirror_repository(source: str | Path, destination: str | Path, channels: Sequence[ChannelConfig], max_sample_rate: float, *, exact_sampling: bool = False, resample_method: str = "nearest", convert_units: bool = False, unit_overrides: Mapping[str, str] | None = None, assume_units_if_missing: bool = False, overwrite: bool = False, workers: int = 4) -> dict[str, int]:
+def mirror_repository(source: str | Path, destination: str | Path, channels: Sequence[ChannelConfig], max_sample_rate: float, *, exact_sampling: bool = False, resample_method: str = "nearest", convert_units: bool = False, unit_overrides: Mapping[str, str] | None = None, assume_units_if_missing: bool = False, overwrite: bool = False, workers: int = 4) -> dict[str, int]:  # noqa: C901
     """Mirror a repository with Pool.imap_unordered and progress logging."""
     if workers < 1:
         raise ValueError("workers must be positive")
@@ -284,7 +284,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ValueError("Every channel needs logical_name and physical_names")
             configured_steps = spec.get("preprocessors", [])
             if not isinstance(configured_steps, Mapping):
-                configured_steps = {name: configured_steps for name in spec["physical_names"]}
+                configured_steps = dict.fromkeys(spec["physical_names"], configured_steps)
             conversion_steps = {}
             for name, steps in configured_steps.items():
                 first = steps[0] if steps else None

@@ -18,7 +18,7 @@ from sleepwalker.datasets.normalizer.SignalFilterNormalizer import SignalFilterN
 from sleepwalker.trainer.utils.filtering import trim_event
 from sleepwalker.trainer.MaskedAutoencoderTrainer import MaskedAutoencoderTrainer
 from sleepwalker.trainer.MultiLabelTrainer import MultiLabelTrainer
-from sleepwalker.trainer.utils.targets import build_multitask_target, normalize_multitask_config
+from sleepwalker.trainer.utils.targets import build_multitask_target
 from sleepwalker.utils import logger, WandbSink, count_parameters
 from os import makedirs
 from sleepwalker.training.callbacks import map_events
@@ -66,18 +66,7 @@ EVENT_MAPPING = {
 }
 
 task_config = {
-    'breathing': {
-        'labels': ['apnea', 'hypopnea', 'regular'],
-        'default': 'regular',
-        'percentage': 0.5,
-        'target_resolution': '10s',
-        'sequence_len': 3,
-        'embeddings': ['RIP', 'SPO2'],
-        'n_slices': 50,
-        'class_weights': {0: 4, 1: 4, 2: 1},
-        'loss_function': torch.nn.functional.cross_entropy,
-        'loss_mode': 'inverse',
-    },
+    'breathing': {'classes': ['apnea', 'hypopnea', 'regular'], 'default': 'regular', 'percentage': 0.5, 'step': '10s', 'sequence_len': 3, 'embeddings': ['RIP', 'SPO2'], 'n_slices': 50, 'class_weights': {0: 4, 1: 4, 2: 1}, 'loss_function': torch.nn.functional.cross_entropy, 'loss_mode': 'inverse', 'offset': '0 days 00:00:00'},
     # 'legmovement': {
     #     'labels': ['lm', 'no lm'],
     #     'default': 'no lm',
@@ -108,19 +97,9 @@ task_config = {
     #     'loss_function': torch.nn.functional.cross_entropy,
     #     'loss_mode': 'inverse',
     # },
-    'sleep': {
-        'labels': ['n1', 'n2', 'n3', 'rem', 'wake'],
-        'default': 'wake',
-        'percentage': 0.5,
-        'target_resolution': '30s',
-        'sequence_len': 1,
-        'embeddings': ['EEG', 'EOG'],
-        'n_slices': 50,
-        'loss_function': torch.nn.functional.cross_entropy,
-        'loss_mode': 'inverse',
-    },
+    'sleep': {'classes': ['n1', 'n2', 'n3', 'rem', 'wake'], 'default': 'wake', 'percentage': 0.5, 'step': '30s', 'sequence_len': 1, 'embeddings': ['EEG', 'EOG'], 'n_slices': 50, 'loss_function': torch.nn.functional.cross_entropy, 'loss_mode': 'inverse', 'offset': '0 days 00:00:00'},
 }
-normalized_task_config = normalize_multitask_config(task_config)
+normalized_task_config = {name: {"class_weights": {}, **spec} for name, spec in task_config.items()}
 
 def assure_all_groups_present(data_df):
     groups = {group_name: [cc.name for cc in CHANNELS if cc.group == group_name] for group_name in set([c.group for c in CHANNELS])}
@@ -188,7 +167,7 @@ def prepare_multiclass_sample(data, target, task_config, **item):
     # Build all different target annotations
     targets, _ = build_multitask_target(target, task_config)
     for task_idx, (task_name, cfg) in enumerate(task_config.items()):
-        task_targets = targets[task_idx, :cfg['n_steps'], :len(cfg['labels'])]
+        task_targets = targets[task_idx, :cfg['sequence_len'], :len(cfg['classes'])]
         new_item[f'target_{task_name}'] = task_targets[len(task_targets) // 2]
 
     return new_item

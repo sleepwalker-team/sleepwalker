@@ -2,11 +2,15 @@
 
 import numpy as np
 import pandas as pd
+from jaxtyping import Int
 
-from sleepwalker.metrics import cohen_kappa_from_confusion_matrix, f1_score_from_confusion_matrix
+from sleepwalker.metrics import (
+    cohen_kappa_from_confusion_matrix,
+    f1_score_from_confusion_matrix,
+)
 
 
-def format_confusion_table(labels, confusion_matrix, title: str | None = None) -> list[str]:
+def format_confusion_table(labels: list[str], confusion_matrix: Int[np.ndarray, "classes classes"], title: str | None = None) -> list[str]:
     """Render one confusion matrix and summary metrics as aligned text lines.
 
     Args:
@@ -42,7 +46,7 @@ def format_confusion_table(labels, confusion_matrix, title: str | None = None) -
     return [line.ljust(width) for line in lines]
 
 
-def render_confusion_table_grid(blocks, header: str, n_cols: int = 3) -> str:
+def render_confusion_table_grid(blocks: list[list[str]], header: str, n_cols: int = 3) -> str:
     """Lay out several formatted confusion tables in a text grid."""
     if len(blocks) == 0:
         return ""

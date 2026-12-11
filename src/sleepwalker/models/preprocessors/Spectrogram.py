@@ -1,6 +1,7 @@
 """Short-time Fourier transform preprocessor."""
 
 import torch
+from einops import rearrange
 from jaxtyping import Float
 
 from sleepwalker.models.preprocessors.Preprocessor import Preprocessor
@@ -76,7 +77,7 @@ class Spectrogram(Preprocessor):
 
         # batch all channels: (B_eff, D, T) → (B_eff*D, T)
         B_eff = x.shape[0]
-        x_bd_t = x.permute(0, 2, 1).reshape(B_eff * D, -1)
+        x_bd_t = rearrange(x, "batch time channels -> (batch channels) time")
 
         # one batched STFT over all signals
         if self.center:

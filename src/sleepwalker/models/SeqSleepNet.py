@@ -4,7 +4,6 @@ Paper: SeqSleepNet: End-to-End Hierarchical Recurrent Neural Network for Sequenc
 
 NOTE: The original tensorflow code + the paper were used as a basis for this implementation. Also see: https://github.com/pquochuy/SeqSleepNet/tree/master/tensorflow_net/SeqSleepNet
 """
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -60,7 +59,6 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
         hidden_size: int = 64,
         nfilter: int = 32,
         sequence_len: int = 1,
-        **kwargs: Any
     ) -> None:
         """Construct the SeqSleepNet architecture.
 
@@ -77,7 +75,6 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
             hidden_size: Hidden size of the recurrent blocks.
             nfilter: Number of learned triangular filterbank channels.
             sequence_len: Number of center-aligned epochs to return.
-            **kwargs: Ignored.
         """
         self.nfilter = nfilter
         self.classes = list(classes) if classes is not None else None

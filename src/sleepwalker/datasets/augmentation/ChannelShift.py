@@ -1,4 +1,3 @@
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -21,7 +20,7 @@ class ChannelShift:
             ``(0, 1)``.
     """
 
-    def __init__(self, p_left: float = 0.5, fill: str = 'closest', p_shift_len: int = 5, p_shift: float = 0.5, **kwargs: Any) -> None:
+    def __init__(self, p_left: float = 0.5, fill: str = 'closest', p_shift_len: int = 5, p_shift: float = 0.5) -> None:
         if not 0 < p_left < 1:
             raise ValueError("p_left must be in (0,1)")
         if not 0 < p_shift < 1:

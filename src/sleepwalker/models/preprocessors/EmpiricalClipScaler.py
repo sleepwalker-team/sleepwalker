@@ -1,7 +1,6 @@
 """Quantile-based clipping and min-max scaling preprocessor."""
 
 from collections.abc import Sequence
-from typing import Any
 
 import torch
 from jaxtyping import Float
@@ -20,7 +19,7 @@ class EmpiricalClipScaler(Preprocessor):
             bounds.
     """
 
-    def __init__(self, q: float = 0.9, scale: int = 1, channels: Sequence[int] | None = None, **kwargs: Any) -> None:
+    def __init__(self, q: float = 0.9, scale: int = 1, channels: Sequence[int] | None = None) -> None:
         super().__init__(channels=channels)
         self.register_buffer("mins", None)
         self.register_buffer("maxs", None)

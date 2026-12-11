@@ -4,6 +4,7 @@ import math
 
 import torch
 import torch.nn.functional as F
+from einops import rearrange
 from jaxtyping import Float
 from torch import nn
 
@@ -113,16 +114,15 @@ class MultiHeadedAttention(nn.Module):
         self.dropout = nn.Dropout(dropout)
 
     def forward(self, query: Float[torch.Tensor, "batch tokens width"], key: Float[torch.Tensor, "batch tokens width"], value: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
-        nbatches = query.size(0)
         query, key, value = [
-            lin(x).view(nbatches, -1, self.h, self.d_k).transpose(1, 2)
+            rearrange(lin(x), "batch tokens (heads width) -> batch heads tokens width", heads=self.h)
             for lin, x in zip(self.linears, (query, key, value))
         ]
         scores = torch.matmul(query, key.transpose(-2, -1)) / math.sqrt(self.d_k)
         p_attn = F.softmax(scores, dim=-1)
         p_attn = self.dropout(p_attn)
         x = torch.matmul(p_attn, value)
-        x = x.transpose(1, 2).contiguous().view(nbatches, -1, self.h * self.d_k)
+        x = rearrange(x, "batch heads tokens width -> batch tokens (heads width)")
         return self.linears[-1](x)
 
 

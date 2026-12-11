@@ -1,4 +1,3 @@
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -17,7 +16,7 @@ class FrequencyNoise:
             component.
     """
 
-    def __init__(self, mean: float = 0.0, std: float = 0.1, **kwargs: Any) -> None:
+    def __init__(self, mean: float = 0.0, std: float = 0.1) -> None:
         self.mean = mean
         self.std = std
 

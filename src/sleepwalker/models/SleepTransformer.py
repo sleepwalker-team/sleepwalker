@@ -5,6 +5,7 @@ import math
 import pandas as pd
 import torch
 import torch.nn.functional as F
+from einops import rearrange
 from jaxtyping import Float
 from torch import nn
 
@@ -76,10 +77,9 @@ class EncoderLayer(nn.Module):
                 nn.init.zeros_(layer.bias)
 
     def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
-        batch, length, dim = x.shape
-        query, key, value = (projection(x).view(batch, length, self.num_heads, dim // self.num_heads).transpose(1, 2) for projection in (self.query, self.key, self.value))
+        query, key, value = (rearrange(projection(x), "batch tokens (heads width) -> batch heads tokens width", heads=self.num_heads) for projection in (self.query, self.key, self.value))
         attended = F.scaled_dot_product_attention(query, key, value, dropout_p=self.dropout_rate if self.training else 0.0)
-        attended = attended.transpose(1, 2).reshape(batch, length, dim)
+        attended = rearrange(attended, "batch heads tokens width -> batch tokens (heads width)")
         if self.out_proj is not None:
             attended = self.out_proj(attended)
         x = self.norm1(x + attended)
@@ -303,7 +303,7 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
         expected_shape = (self.epoch_seq_len, self.ndim, self.frame_seq_len, self.n_channels)
         if (L, F, T, D) != expected_shape:
             raise ValueError(f"Expected spectrogram dimensions {expected_shape} ([L, F, T, C]), got {(L, F, T, D)}.")
-        x_ep = x.permute(0, 1, 3, 2, 4).reshape(B * L, T, F * D)
+        x_ep = rearrange(x, "batch epochs freq frames channels -> (batch epochs) frames (freq channels)")
         x_ep, _ = self.epoch_transformer(x_ep)
         x_ep = x_ep.view(B, L, -1)
         x_seq = self.sequence_transformer(x_ep)

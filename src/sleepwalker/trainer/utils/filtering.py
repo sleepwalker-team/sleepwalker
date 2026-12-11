@@ -12,10 +12,11 @@ import pandas as pd
 
 def summarize_sleep_time(
     patient: str,
+    data_df: pd.DataFrame,
     label_df: pd.DataFrame | None,
+    label_extra_df: pd.DataFrame | None,
     *,
     sleep_labels: tuple[str, ...],
-    **_kwargs: Any,
 ) -> dict[str, float | str] | None:
     if label_df is None or len(label_df) == 0:
         return None

@@ -119,6 +119,10 @@ We follow the [Google Python style guide](https://google.github.io/styleguide/py
 | No names that hide Python built-ins, such as `min` or `input` | Ruff `A` |
 | Class members always exist, in the worst case as `None`; no `getattr(self, ...)` | `house_rules.py` |
 | No swallowed exceptions, and errors instead of `assert` outside tests | Ruff `BLE`, `S110`, `S112`, `S101` |
+| A function does not accept `**kwargs` that it ignores: a misspelled config key would go unnoticed | `house_rules.py` |
+| Reordering and reshaping a tensor in one step uses `einops.rearrange`, which names the axes | `house_rules.py` |
+| `squeeze` names its dimension; a bare `squeeze()` also drops the batch axis of a single sample | `house_rules.py` |
+| Outside `models/`, call `model(x)`; `model.compute(x)` skips the preprocessors | `house_rules.py` |
 | No commented-out code; git remembers it | Ruff `ERA` |
 | No `print` in the library; use the logger | Ruff `T20` |
 | No function that branches more than 15 times | Ruff `C901` |

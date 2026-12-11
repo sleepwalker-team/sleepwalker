@@ -43,6 +43,7 @@ This is research code, so the main goals are
 - APIs may break; there is no need for backwards compatibility unless directly specified
 - Code should fail loud and early
 - Imports are to be done at the top of the file; no in-function imports
+- Ask before adding a dependency or framework, such as Lightning or Hugging Face
 - If the user wants to plan or discuss an implementation, do not start implementing it. Give a brief summary of your plan
 
 Run `make check` before you finish; CI runs the same. It checks style, types, the example configs and the tests in under a minute, without a GPU. Setup: `pip install -e ".[dev]"`. The style guide is in `docs/about/contributing.md`, but the tool knows all of it: write the code and fix what it reports. Do not silence a real error with `# noqa` or `# pyright: ignore`.

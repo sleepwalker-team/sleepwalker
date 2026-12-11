@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from einops import rearrange
 from jaxtyping import Float
 from torch import nn
 
@@ -38,10 +39,9 @@ class OSFAttention(nn.Module):
         self.to_out = nn.Sequential(nn.Linear(768, 768), nn.Dropout(0.0))
 
     def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
-        batch, tokens, width = x.shape
-        q, k, v = [part.reshape(batch, tokens, self.heads, 64).transpose(1, 2) for part in self.to_qkv(x).chunk(3, dim=-1)]
+        q, k, v = [rearrange(part, "batch tokens (heads width) -> batch heads tokens width", heads=self.heads) for part in self.to_qkv(x).chunk(3, dim=-1)]
         attention = ((q @ k.transpose(-1, -2)) * self.scale).softmax(dim=-1)
-        return self.to_out((attention @ v).transpose(1, 2).reshape(batch, tokens, width))
+        return self.to_out(rearrange(attention @ v, "batch heads tokens width -> batch tokens (heads width)"))
 
 
 class OSFPreNorm(nn.Module):

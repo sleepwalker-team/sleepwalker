@@ -1,4 +1,3 @@
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -17,7 +16,7 @@ class GaussianNoise:
             deviation is ``sqrt(sigma)``.
     """
 
-    def __init__(self, mu: int = 0, sigma: float = 0.1, **kwargs: Any) -> None:
+    def __init__(self, mu: int = 0, sigma: float = 0.1) -> None:
         self.mu = mu
         self.sigma = sigma
 

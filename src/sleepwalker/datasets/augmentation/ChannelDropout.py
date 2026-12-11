@@ -1,4 +1,3 @@
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -15,7 +14,7 @@ class ChannelDropout:
         p: Probability that a given channel is dropped.
     """
 
-    def __init__(self, p: float = 0.5, **kwargs: Any) -> None:
+    def __init__(self, p: float = 0.5) -> None:
         self.p = p
 
     def __call__(self, X: pd.DataFrame) -> pd.DataFrame:

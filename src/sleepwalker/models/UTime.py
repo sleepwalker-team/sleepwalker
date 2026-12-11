@@ -5,6 +5,7 @@ import math
 import pandas as pd
 import torch
 import torch.nn.functional as F
+from einops import rearrange
 from jaxtyping import Float
 from torch import nn
 
@@ -338,7 +339,7 @@ class UTime(BaseModel, EmbeddingModel, ClassifierModel):
             start = (x.shape[-1] - output_samples) // 2
             x = x[..., start:start + output_samples]
             x = self.avg_pool(x)
-            x = x.transpose(1, 2).reshape(B, -1)
+            x = rearrange(x, "batch features steps -> batch (steps features)")
         else:
             x = x.mean(dim=2)
         return x

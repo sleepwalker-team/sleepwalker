@@ -1,7 +1,6 @@
 """Online robust scaling preprocessor based on running quantile estimates."""
 
 from collections.abc import Sequence
-from typing import Any
 
 import torch
 from jaxtyping import Float
@@ -17,7 +16,7 @@ class RobustScaler(Preprocessor):
         upper_quantile: Upper quantile used for the IQR estimate.
     """
 
-    def __init__(self, lower_quantile: float = 0.25, upper_quantile: float = 0.75, channels: Sequence[int] | None = None, **kwargs: Any) -> None:
+    def __init__(self, lower_quantile: float = 0.25, upper_quantile: float = 0.75, channels: Sequence[int] | None = None) -> None:
         super().__init__(channels=channels)
 
         self.lower_quantile = lower_quantile

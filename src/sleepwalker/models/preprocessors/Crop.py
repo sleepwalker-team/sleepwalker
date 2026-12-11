@@ -1,7 +1,7 @@
 """Window-cropping preprocessor for `[B, T, C]` tensors."""
 
 from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Literal
 
 import pandas as pd
 import torch
@@ -18,7 +18,7 @@ class Crop(Preprocessor):
         sampling_rate: Sampling interval as a pandas-compatible timedelta.
         where: Crop anchor, one of `"left"`, `"middle"`, or `"right"`.
     """
-    def __init__(self, total_input: str, sampling_rate: str, where: Literal["left", "middle", "right"] = "middle", channels: Sequence[int] | None = None, **kwargs: Any) -> None:
+    def __init__(self, total_input: str, sampling_rate: str, where: Literal["left", "middle", "right"] = "middle", channels: Sequence[int] | None = None) -> None:
         super().__init__(channels=channels)
         self.total_input = pd.to_timedelta(total_input)
         self.sampling_rate = pd.to_timedelta(sampling_rate)

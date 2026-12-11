@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from einops import rearrange
 from jaxtyping import Bool, Float
 from torch import nn
 
@@ -92,7 +93,7 @@ class SleepFMBackbone(nn.Module):
     def forward(self, x: Float[torch.Tensor, "batch channels time"]) -> Float[torch.Tensor, "batch tokens width"]:
         patches = self.patch_embedding(x)
         batch, channels, tokens, width = patches.shape
-        spatial = patches.permute(0, 2, 1, 3).reshape(batch * tokens, channels, width)
+        spatial = rearrange(patches, "batch channels tokens width -> (batch tokens) channels width")
         mask = torch.zeros(spatial.shape[:2], dtype=torch.bool, device=x.device)
         features = self.spatial_pooling(spatial, mask).reshape(batch, tokens, width)
         return self.transformer_encoder(self.layer_norm(self.positional_encoding(features)))
@@ -166,7 +167,7 @@ class SleepFM(BaseModel, EmbeddingModel):
     def temporal_features(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch tokens features"]:
         """Apply preprocessing and return [batch, time, modality * feature]."""
         tokens = self.encode_tokens(self.apply_preprocessors(x))
-        return tokens.permute(0, 2, 1, 3).flatten(start_dim=2)
+        return rearrange(tokens, "batch modalities tokens width -> batch tokens (modalities width)")
 
     def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
         """Return embeddings without a classification head."""

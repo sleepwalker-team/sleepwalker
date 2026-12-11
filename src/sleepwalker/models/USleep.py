@@ -5,6 +5,7 @@ import math
 import pandas as pd
 import torch
 import torch.nn.functional as F
+from einops import rearrange
 from jaxtyping import Float
 from torch import nn
 
@@ -159,7 +160,7 @@ class USleep(BaseModel, EmbeddingModel, ClassifierModel):
         start = (x.shape[-1] - output_samples) // 2
         x = x[..., start:start + output_samples]
         x = F.avg_pool1d(x, self.samples_per_epoch, self.samples_per_epoch)
-        return x.transpose(1, 2).reshape(x.shape[0], -1)
+        return rearrange(x, "batch features steps -> batch (steps features)")
 
     def feature_dim(self) -> int:
         return self._feature_dim

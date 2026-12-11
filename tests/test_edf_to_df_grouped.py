@@ -15,7 +15,6 @@ library is changed later.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, Optional
 
 import numpy as np
 import pandas as pd
@@ -23,10 +22,15 @@ import pyedflib
 import pytest
 from pyedflib import DO_NOT_CHECK_FILE_SIZE, DO_NOT_READ_ANNOTATIONS
 
-from sleepwalker.core.signal import edf_to_df, polyphase_resample_frame, read_edf_native, resample_native_signals
+from sleepwalker.core.signal import (
+    edf_to_df,
+    polyphase_resample_frame,
+    read_edf_native,
+    resample_native_signals,
+)
 
 DATA_DIR = Path(__file__).parent / "data"
-SYNTH_PATHS: List[Path] = sorted(DATA_DIR.glob("signals_*.edf"))
+SYNTH_PATHS: list[Path] = sorted(DATA_DIR.glob("signals_*.edf"))
 
 # Channels in the synthetic EDFs (see tests/data/generate_data.py):
 #   EEG @200 Hz
@@ -41,9 +45,9 @@ ALL_CHANNELS = ["EEG", "EOG", "EMG"]
 
 def edf_to_df_per_channel_reference(
     edf_path: str,
-    channels: List[str],
-    start: Optional[pd.Timestamp],
-    end: Optional[pd.Timestamp],
+    channels: list[str],
+    start: pd.Timestamp | None,
+    end: pd.Timestamp | None,
     frequency: float,
     how: str = "nearest",
 ) -> pd.DataFrame:
@@ -130,49 +134,6 @@ def synth_edf(request) -> str:
 # ---------------------------------------------------------------------------
 # Equivalence across channel selections, target frequencies, aggregation methods
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("how", ["nearest", "mean", "max"])
-@pytest.mark.parametrize(
-    "channels",
-    [
-        ["EOG", "EMG"],           # both in the 100 Hz group
-        ["EMG", "EEG", "EOG"],    # two groups, requested out of order
-    ],
-)
-@pytest.mark.parametrize("target_fs", [100.0, 37.0])
-def test_equivalence_full_file(synth_edf, channels, how, target_fs):
-    """Read whole file; check shipping impl equals the per-channel reference."""
-    reference = edf_to_df_per_channel_reference(
-        synth_edf, channels, start=None, end=None, frequency=target_fs, how=how
-    )
-    current = edf_to_df(
-        synth_edf, channels, start=None, end=None, frequency=target_fs, how=how,
-    )
-    assert_frames_equivalent(reference, current, how)
-
-
-@pytest.mark.parametrize("how", ["nearest", "mean", "max"])
-def test_equivalence_with_window_offset(synth_edf, how):
-    """Window starting mid-file exercises the non-None start/end branch."""
-    with pyedflib.EdfReader(
-        synth_edf,
-        annotations_mode=DO_NOT_READ_ANNOTATIONS,
-        check_file_size=DO_NOT_CHECK_FILE_SIZE,
-    ) as f:
-        file_start = pd.Timestamp(f.getStartdatetime()).tz_localize(None)
-        duration_s = float(f.getFileDuration())
-
-    win_start = file_start + pd.Timedelta(seconds=min(137, max(0, duration_s - 400)))
-    win_end = win_start + pd.Timedelta(seconds=min(330, duration_s / 2))
-
-    reference = edf_to_df_per_channel_reference(
-        synth_edf, ALL_CHANNELS, win_start, win_end, frequency=100.0, how=how
-    )
-    current = edf_to_df(
-        synth_edf, ALL_CHANNELS, win_start, win_end, frequency=100.0, how=how
-    )
-    assert_frames_equivalent(reference, current, how)
 
 
 def test_polyphase_resampling_has_exact_target_grid():

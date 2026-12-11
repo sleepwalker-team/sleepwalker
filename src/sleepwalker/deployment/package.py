@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from copy import deepcopy
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
+from collections import Counter
+from copy import deepcopy
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -18,14 +18,17 @@ from sleepwalker.datasets.Basedataset import batch_collate
 from sleepwalker.datasets.MultiDataset import MultiDataset
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
-from sleepwalker.deployment.contract import assert_single_dataset_compatible, validate_model_input, validate_output_contract
+from sleepwalker.deployment.contract import (
+    assert_single_dataset_compatible,
+    validate_model_input,
+    validate_output_contract,
+)
 from sleepwalker.deployment.predictions import format_prediction_batch
 from sleepwalker.models.BaseModel import ClassifierModel, EmbeddingModel
 from sleepwalker.trainer.utils.disk import CloudpickleAdapter, NumpyEncoder, json_ready
 from sleepwalker.training.execution import RepeatedViewModel
 from sleepwalker.training.loader import build_loader
 from sleepwalker.utils import logger
-
 
 FORMAT_VERSION = "sleepwalker-packaged-model-v4"
 
@@ -73,7 +76,7 @@ class PackagedModel:
     from an untrusted source.
     """
 
-    def __init__(self, name, model, dataset, output_contract=None, task=None, config=None, sleepwalker_commit=None):
+    def __init__(self, name: str, model: Any, dataset: Any, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None, sleepwalker_commit: str | None = None) -> None:
         self.name = name
         self.model = model
         self.dataset = dataset
@@ -83,7 +86,7 @@ class PackagedModel:
         self.sleepwalker_commit = sleepwalker_commit
         self.validate()
 
-    def validate(self):
+    def validate(self) -> None:
         """Check executable inputs and output metadata explicitly at package boundaries."""
         if not isinstance(self.model, torch.nn.Module) or not isinstance(self.model, (EmbeddingModel, ClassifierModel)):
             raise TypeError("Packaged models must implement EmbeddingModel, ClassifierModel, or both.")
@@ -97,7 +100,7 @@ class PackagedModel:
             if contract["type"] == "single-head-multiclass":
                 if self.task is None:
                     raise ValueError("A single-head classifier package requires task.")
-                if hasattr(self.model, "classes") and list(self.model.classes) != list(contract["classes"]):
+                if hasattr(self.model, "classes") and list(self.model.classes) != list(contract["classes"]):  # pyright: ignore[reportArgumentType]
                     raise ValueError("Model classes must match the output contract in order.")
             elif hasattr(self.model, "outputs"):
                 expected = {name: (list(spec["classes"]), spec["sequence_len"]) for name, spec in contract["tasks"].items()}
@@ -239,7 +242,7 @@ class PackagedModel:
         return root
 
     @classmethod
-    def load(cls, path: str | os.PathLike, *, map_location: str | torch.device = "cpu") -> "PackagedModel":
+    def load(cls, path: str | os.PathLike, *, map_location: str | torch.device = "cpu") -> PackagedModel:
         """Verify and load a trusted package directory on ``map_location``."""
         root = Path(path)
         with (root / "manifest.json").open("r", encoding="utf-8") as handle:
@@ -284,7 +287,7 @@ def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.M
     return package
 
 
-def load_embedding_model(package, map_location="cpu"):
+def load_embedding_model(package: Path | str, map_location: str = "cpu"):  # noqa: ANN201
     """Load an encoder with its saved preprocessing and trainability state.
 
     The returned module owns its weights; inference does not reopen the source

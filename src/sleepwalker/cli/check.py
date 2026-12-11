@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 check_config(config)
             print(f"OK    {path}")
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             failed = True
             print(f"ERROR {path}: {type(error).__name__}: {error}")
     return int(failed)

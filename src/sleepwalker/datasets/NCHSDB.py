@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from typing import Any
+
 import pandas as pd
-from .Basedataset import BaseDataset  
+
 from sleepwalker.datasets.events import decode_event_labels
 
+from .Basedataset import BaseDataset
 
 NCHSDB_EVENT_LABELS = {'sleep stage w': 'wake', 'sleep stage 1': 'n1', 'sleep stage n1': 'n1', 'sleep stage 2': 'n2', 'sleep stage n2': 'n2', 'sleep stage 3': 'n3', 'sleep stage n3': 'n3', 'sleep stage r': 'rem', 'sleep stage rem': 'rem', 'sleep stage ?': 'unscored'}
 
@@ -12,7 +15,7 @@ class NCHSDB(BaseDataset):
     """Dataset Summary
         Summary of core statistics for this dataset.
 
-        n_patients: 3960 
+        n_patients: 3960
         Durations:
             min     : 0 days 00:03:00
             max     : 0 days 16:32:52
@@ -187,7 +190,7 @@ class NCHSDB(BaseDataset):
     """
 
 
-    def __init__(self, label_should_contain = "Sleep stage", **kwargs):
+    def __init__(self, label_should_contain: str = "Sleep stage", **kwargs: Any) -> None:
         self.label_should_contain = label_should_contain
         super().__init__(**kwargs)
 
@@ -223,7 +226,7 @@ class NCHSDB(BaseDataset):
 
             start_times.append(start_ts)
             end_times.append(end_ts)
-        
+
         df["Label"] = df["description"].astype(str).str.strip()
         df["Starttime"] = start_times
         df["Endtime"] = end_times

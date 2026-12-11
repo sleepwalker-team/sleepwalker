@@ -8,11 +8,11 @@ from sleepwalker.datasets.normalizer.base import Normalizer
 class RecordingZScore(Normalizer):
     """Fit one EDF/logical-channel/alias mean and population standard deviation."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.mean = None
         self.std = None
 
-    def fit(self, values: np.ndarray, *, unit: str | None, is_recording: bool):
+    def fit(self, values: np.ndarray, *, unit: str | None, is_recording: bool):  # noqa: ANN201
         """Learn recording statistics; return None for unusable input."""
         if not is_recording:
             raise ValueError("Recording scalers must fit on a complete recording.")
@@ -34,14 +34,14 @@ class RecordingZScore(Normalizer):
 class RecordingRobustScale(Normalizer):
     """Fit one recording median and configured quantile span (default IQR)."""
 
-    def __init__(self, quantiles=(0.25, 0.75)):
+    def __init__(self, quantiles: tuple = (0.25, 0.75)) -> None:
         self.quantiles = tuple(float(value) for value in quantiles)
         if len(self.quantiles) != 2 or not 0 <= self.quantiles[0] < self.quantiles[1] <= 1:
             raise ValueError("quantiles must be two increasing probabilities in [0, 1].")
         self.median = None
         self.scale = None
 
-    def fit(self, values: np.ndarray, *, unit: str | None, is_recording: bool):
+    def fit(self, values: np.ndarray, *, unit: str | None, is_recording: bool):  # noqa: ANN201
         """Learn recording statistics; return None for unusable input."""
         if not is_recording:
             raise ValueError("Recording scalers must fit on a complete recording.")
@@ -71,14 +71,14 @@ class RecordingMeanTrimmedZScore(Normalizer):
     recording by returning None, as for the other recording scalers.
     """
 
-    def __init__(self, retained_fraction: float = 0.95):
+    def __init__(self, retained_fraction: float = 0.95) -> None:
         self.retained_fraction = float(retained_fraction)
         if not np.isfinite(self.retained_fraction) or not 0 < self.retained_fraction <= 1:
             raise ValueError("retained_fraction must be finite and in (0, 1].")
         self.mean = None
         self.std = None
 
-    def fit(self, values: np.ndarray, *, unit: str | None, is_recording: bool):
+    def fit(self, values: np.ndarray, *, unit: str | None, is_recording: bool):  # noqa: ANN201
         """Fit one complete logical source/physical alias; clear stale state."""
         if not is_recording:
             raise ValueError("Recording scalers must fit on a complete recording.")

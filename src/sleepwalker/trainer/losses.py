@@ -6,14 +6,16 @@ Tests in `tests/test_multilabel_trainer.py` cover the current conditioning and
 class-count behavior.
 """
 
-from typing import Literal, Optional
+from typing import Any, Literal
+
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
+
 from sleepwalker.utils import logger
 
 
-def dice_loss(pred, target, weight = None, epsilon=1e-3):
+def dice_loss(pred, target, weight = None, epsilon: float = 1e-3):  # noqa: ANN001, ANN201
     """Compute a Dice-style loss for one-hot multiclass targets.
 
     Args:
@@ -59,11 +61,11 @@ def class_weights_for_loss(user_weights: dict[str, float], class_distribution: d
         for c in class_distribution.keys():
             new_weights[c] = user_weights.get(c, 1.0) * np.clip(1.0 / class_distribution[c], min = 1e-4)
             total_sum += new_weights[c]
-        
+
         new_weights = {k:v/total_sum for k,v in new_weights.items()}
     else:
         """
-        See 
+        See
             - MRASleepNet: a multi-resolution attention network for sleep stage classification using single-channel EEG by Rui Yu, Zhuhuang Zhou, Shuicai Wu, Xiaorong Gao and Guangyu Bin in Journal of Neural Engineering 2022, https://github.com/YuRui8879/MRASleepNet/blob/781aee2d2ff1422c598b099081a4c1d7d4bd05d7/DataAdapter/DataAdapter.py#L110
             - An Attention-Based Deep Learning Approach for Sleep Stage Classification With Single-Channel EEG by Eldele et al. in IEEE TRANSACTIONS ON NEURAL SYSTEMS AND REHABILITATION ENGINEERING 2021, https://github.com/emadeldeen24/AttnSleep/blob/6b4d2665884628c8a7bb09f36589a8ec0992f8e2/utils/util.py#L62
         """
@@ -73,7 +75,7 @@ def class_weights_for_loss(user_weights: dict[str, float], class_distribution: d
         for c in class_distribution.keys():
             mu = factor * user_weights.get(c,1.0)
             new_weights[c] = mu * np.clip(np.log( (total * mu) / class_distribution[c]), min=1.0)
-        
+
     return new_weights
 
 
@@ -81,10 +83,10 @@ def build_multilabel_task_masks(
     y: torch.Tensor,
     target_mask: torch.Tensor,
     task_config: dict[str, dict],
-    condition_task: Optional[str] = None,
-    condition_labels: Optional[list[str]] = None,
-    conditioned_tasks: Optional[list[str]] = None,
-):
+    condition_task: str | None = None,
+    condition_labels: list[str] | None = None,
+    conditioned_tasks: list[str] | None = None,
+) -> dict[str, Any]:
     """Build per-task step masks for multitask training.
 
     Args:
@@ -152,10 +154,10 @@ def build_multilabel_task_masks(
 def estimate_multilabel_class_cnts(
     loader: DataLoader,
     task_config: dict[str, dict],
-    condition_task: Optional[str] = None,
-    condition_labels: Optional[list[str]] = None,
-    conditioned_tasks: Optional[list[str]] = None,
-):
+    condition_task: str | None = None,
+    condition_labels: list[str] | None = None,
+    conditioned_tasks: list[str] | None = None,
+) -> dict[str, Any]:
     """Estimate per-task class counts from a multitask dataloader.
 
     Args:

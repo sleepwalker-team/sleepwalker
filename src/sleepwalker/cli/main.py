@@ -5,9 +5,15 @@ from __future__ import annotations
 import argparse
 import sys
 
-from sleepwalker.cli import check, evaluate, evaluate_system, mirror_edf_repo, split, train
+from sleepwalker.cli import (
+    check,
+    evaluate,
+    evaluate_system,
+    mirror_edf_repo,
+    split,
+    train,
+)
 from sleepwalker.utils import logger
-
 
 COMMANDS = {
     "check": check.main,

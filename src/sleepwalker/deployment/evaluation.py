@@ -1,26 +1,43 @@
 """Shared dataset, metric, coverage, and dependency evaluation helpers."""
 
 import copy
-from functools import partial
 import json
+from collections.abc import Callable, Mapping
+from functools import partial
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import confusion_matrix
 import torch
+from sklearn.metrics import confusion_matrix
 
-from sleepwalker.config import apply_patient_filter, build_callback, build_channel, build_value, import_name, read_yaml, select_fold
+from sleepwalker.config import (
+    apply_patient_filter,
+    build_callback,
+    build_channel,
+    build_value,
+    import_name,
+    read_yaml,
+    select_fold,
+)
+from sleepwalker.core.signal import read_edf_meta
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
-from sleepwalker.core.signal import read_edf_meta
+from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.deployment.package import PackagedModel
+from sleepwalker.metrics import (
+    accuracy_from_confusion_matrix,
+    cohen_kappa_from_confusion_matrix,
+    f1_per_class_from_confusion_matrix,
+    precision_from_confusion_matrix,
+    probability_metrics,
+    recall_from_confusion_matrix,
+    support_from_confusion_matrix,
+)
 from sleepwalker.prediction_transforms import apply_pipeline
-from sleepwalker.metrics import accuracy_from_confusion_matrix, cohen_kappa_from_confusion_matrix, f1_per_class_from_confusion_matrix, precision_from_confusion_matrix, recall_from_confusion_matrix, support_from_confusion_matrix, probability_metrics
 from sleepwalker.trainer.utils.disk import NumpyEncoder
 from sleepwalker.trainer.utils.targets import prepare_target
-from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.utils import logger
 
 
@@ -81,7 +98,7 @@ def build_dataset_arguments(spec: Mapping[str, Any]) -> tuple[str, dict[str, Any
     return name, arguments
 
 
-def build_evaluation_target(package: PackagedModel, entry: Mapping[str, Any], annotation_labels: list[str]):
+def build_evaluation_target(package: PackagedModel, entry: Mapping[str, Any], annotation_labels: list[str]) -> Callable:
     contract = copy.deepcopy(package.output_contract)
     if contract is None:
         raise TypeError(f"Package '{package.name}' does not contain a classifier.")
@@ -110,7 +127,7 @@ def validate_dataset_entry(entry: Mapping[str, Any]) -> None:
         raise ValueError("data.datasets must be a non-empty mapping of tasks to complete specifications.")
 
 
-def build_explicit_dataset(spec: Mapping[str, Any]):
+def build_explicit_dataset(spec: Mapping[str, Any]):  # noqa: ANN201
     """Construct YAML preprocessing directly; never inherit package settings."""
     required = {"name", "channels", "sample_frequency", "offset_left", "offset_right", "stride", "resample_type"}
     missing = sorted(required - set(spec))
@@ -128,7 +145,7 @@ def build_explicit_dataset(spec: Mapping[str, Any]):
     return import_name(dataset_name)(**arguments)
 
 
-def prepare_dataset(package: PackagedModel, entry: Mapping[str, Any]):
+def prepare_dataset(package: PackagedModel, entry: Mapping[str, Any]) -> tuple:
     validate_dataset_entry(entry)
     if isinstance(package.dataset, PairedDataset):
         if "datasets" not in entry or set(entry["datasets"]) != set(package.dataset.datasets):
@@ -160,7 +177,7 @@ def prepare_dataset(package: PackagedModel, entry: Mapping[str, Any]):
     return dataset, patients, selected_fold
 
 
-def write_record(handle, record: Mapping[str, Any]) -> None:
+def write_record(handle, record: Mapping[str, Any]) -> None:  # noqa: ANN001
     handle.write(json.dumps(record, ensure_ascii=False, cls=NumpyEncoder) + "\n")
 
 
@@ -207,8 +224,8 @@ def mean_patient_metrics(values: list[dict[str, Any]], classes: list[str]) -> di
     fields = ["accuracy", "f1_micro", "f1_macro", "cohen_kappa", "precision_macro", "recall_macro", "sensitivity_macro", "auroc_macro", "average_precision_macro"]
     result = {field: float(np.mean([value[field] for value in values])) if values and all(value.get(field) is not None for value in values) else None for field in fields}
     result["n_patients"] = len(values)
-    result["probability_mean_policy"] = "all_evaluated_patients; undefined constituent yields null"
-    result["per_class"] = {
+    result["probability_mean_policy"] = "all_evaluated_patients; undefined constituent yields null"  # pyright: ignore[reportArgumentType]
+    result["per_class"] = {  # pyright: ignore[reportArgumentType]
         name: {
             field: float(np.mean([value["per_class"][name][field] for value in values])) if values and all(value["per_class"][name].get(field) is not None for value in values) else None
             for field in ["precision", "recall", "sensitivity", "f1", "auroc", "average_precision"]
@@ -238,7 +255,7 @@ def task_resolutions(package: PackagedModel) -> dict[str, pd.Timedelta]:
     return {task: pd.to_timedelta(spec["step"]) for task, spec in contract["tasks"].items()}
 
 
-def expected_windows_by_patient(dataset) -> dict[str, int]:
+def expected_windows_by_patient(dataset: Any) -> dict[str, int]:
     return {str(file.path): int(upper - lower) for file, lower, upper in zip(dataset.edf_files, dataset.lower_bounds, dataset.upper_bounds)}
 
 
@@ -250,7 +267,7 @@ def predict_package(package: PackagedModel, data: Mapping[str, Any], test: Mappi
     expected = expected_windows_by_patient(dataset)
     predictions, received = package.predict_dataset(dataset, batch_size=int(test.get("batch_size", 64)), num_workers=int(test.get("num_workers_dataloader", 0)), n_repeat=1, device=device, seed=seed, rejection_strategy="none", progress=True, progress_label=progress_label, return_received_windows=True)
     if prediction_output is not None:
-        write_prediction_feather(prediction_output, predictions)
+        write_prediction_feather(prediction_output, predictions)  # pyright: ignore[reportArgumentType]
     coverage = {}
     for patient in patients:
         patient = str(patient)
@@ -350,7 +367,7 @@ def validate_dependencies(specs: list[Mapping[str, Any]], classes_by_task: Mappi
         raise ValueError("Dependency graph contains duplicate edges.")
 
     children = {task: [] for task in tasks}
-    indegree = {task: 0 for task in tasks}
+    indegree = dict.fromkeys(tasks, 0)
     for source, target in edges:
         children[source].append(target)
         indegree[target] += 1
@@ -377,7 +394,7 @@ def apply_dependency_graph(frames: Mapping[str, pd.DataFrame], resolutions: Mapp
     return result
 
 
-def evaluate_predictions(handle, package, dataset, predictions, analyses, *, dataset_label, fold, n_patients_requested):
+def evaluate_predictions(handle, package: Any, dataset: Any, predictions: pd.DataFrame, analyses: list, *, dataset_label: str, fold, n_patients_requested: int) -> None:  # noqa: ANN001
     """Analyze complete patient timelines and write patient/pooled JSONL metrics.
 
     Prediction, target preparation and cohort selection happen before this call.
@@ -424,7 +441,7 @@ def evaluate_predictions(handle, package, dataset, predictions, analyses, *, dat
         logger.progress_close()
 
 
-def analyze_patient(predictions, resolutions, classes_by_task, pipeline, dependencies, patient=""):
+def analyze_patient(predictions: pd.DataFrame, resolutions: dict[str, Any], classes_by_task: dict[str, Any], pipeline: list, dependencies: list, patient: str = "") -> dict[str, Any]:
     """Analyze one system timeline, then apply cross-task dependencies."""
     frames = {}
     for task, classes in classes_by_task.items():

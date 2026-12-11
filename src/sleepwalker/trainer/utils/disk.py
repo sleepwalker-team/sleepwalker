@@ -15,7 +15,7 @@ import torch
 class NumpyEncoder(json.JSONEncoder):
     """Encode the scalar/container types commonly written by experiments."""
 
-    def default(self, o):
+    def default(self, o: Any) -> Any:
         if isinstance(o, np.integer):
             return int(o)
         if isinstance(o, np.floating):
@@ -42,12 +42,12 @@ def json_ready(value: Any) -> Any:
 
 def read_jsonl(filename: str) -> pd.DataFrame:
     """Read newline-delimited JSON records into a DataFrame."""
-    with open(filename, "r", encoding="utf-8") as f:
+    with open(filename, encoding="utf-8") as f:
         data = [json.loads(line) for line in f if line.strip()]
     return pd.DataFrame(data)
 
 
-def append_to_jsonl(filename: str, record: dict):
+def append_to_jsonl(filename: str, record: dict) -> None:
     """Append one JSON record to a `.jsonl` artifact file.
 
     Args:
@@ -87,7 +87,7 @@ class CloudpickleAdapter:
     loads = staticmethod(pickle.loads)
 
 
-def load_checkpoint(path, map_location=None):
+def load_checkpoint(path: str | Path, map_location=None) -> dict[str, Any]:  # noqa: ANN001
     """Load model, trainer state, and explicit run metadata from one payload."""
     checkpoint = torch.load(path, map_location=map_location, pickle_module=CloudpickleAdapter, weights_only=False)
     if not isinstance(checkpoint, dict) or set(checkpoint) != {"trainer", "model", "metadata"}:

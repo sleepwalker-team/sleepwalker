@@ -6,16 +6,29 @@ different temporal resolutions.
 """
 
 import copy
+from collections.abc import Callable
 from functools import partial
-from typing import Callable, Optional
+from typing import Any
 
 import numpy as np
 import torch
-from sleepwalker.trainer.BaseTrainer import BaseTrainer
-from sleepwalker.trainer.losses import build_multilabel_task_masks, class_weights_for_loss, estimate_multilabel_class_cnts
-from sleepwalker.trainer.utils.display import format_confusion_table, render_confusion_table_grid
-from sleepwalker.metrics import accuracy_from_confusion_matrix, cohen_kappa_from_confusion_matrix, f1_score_from_confusion_matrix
+
 from sleepwalker.deployment.contract import validate_output_contract
+from sleepwalker.metrics import (
+    accuracy_from_confusion_matrix,
+    cohen_kappa_from_confusion_matrix,
+    f1_score_from_confusion_matrix,
+)
+from sleepwalker.trainer.BaseTrainer import BaseTrainer
+from sleepwalker.trainer.losses import (
+    build_multilabel_task_masks,
+    class_weights_for_loss,
+    estimate_multilabel_class_cnts,
+)
+from sleepwalker.trainer.utils.display import (
+    format_confusion_table,
+    render_confusion_table_grid,
+)
 from sleepwalker.utils import logger
 
 
@@ -60,19 +73,19 @@ class MultiLabelTrainer(BaseTrainer):
         optimizer: Callable[[torch.nn.Module], torch.optim.Optimizer],
         output_contract: dict,
         task_losses: dict[str, dict],
-        condition_task: Optional[str] = None,
-        condition_labels: Optional[list[str]] = None,
-        conditioned_tasks: Optional[list[str]] = None,
+        condition_task: str | None = None,
+        condition_labels: list[str] | None = None,
+        conditioned_tasks: list[str] | None = None,
         device: str = "cuda:0",
         warmup_device: str = "cpu",
         save_every: int = 10,
         eval_every: int = 10,
-        lr_scheduler: Optional[Callable[[torch.optim.Optimizer], torch.optim.lr_scheduler.LRScheduler]] = None,
-        early_stopping: Optional[int] = None,
+        lr_scheduler: Callable[[torch.optim.Optimizer], torch.optim.lr_scheduler.LRScheduler] | None = None,
+        early_stopping: int | None = None,
         return_best: bool = True,
         log_batches: bool = True,
         balance_batches: bool = False,
-    ):
+    ) -> None:
         super().__init__(
             epochs=epochs,
             optimizer=optimizer,
@@ -140,7 +153,7 @@ class MultiLabelTrainer(BaseTrainer):
             self.task_loss_functions[task] = self.task_losses[task]["loss_function"]
             self.task_loss_weights[task] = float(self.task_losses[task].get("task_weight", 1))
 
-    def warmup_trainer(self, data_loader, device: str = "cuda"):
+    def warmup_trainer(self, data_loader: Any, device: str = "cuda") -> None:
         """Reuse/estimate training counts, configure losses and bind balancing."""
         tasks_needing_counts = [
             task
@@ -148,7 +161,7 @@ class MultiLabelTrainer(BaseTrainer):
             if self.balance_batches or (self.task_losses[task].get("loss_mode", "none") or "none") != "none"
         ]
         class_cnts = {
-            task: dict(self.task_losses[task].get("class_counts"))  # pyright: ignore[reportCallIssue]
+            task: dict(self.task_losses[task].get("class_counts"))  # pyright: ignore[reportArgumentType, reportCallIssue]
             for task in tasks_needing_counts
             if self.task_losses[task].get("class_counts") is not None
         }
@@ -209,7 +222,7 @@ class MultiLabelTrainer(BaseTrainer):
             else:
                 self.task_loss_functions[task] = loss_function
 
-    def log_from_cms(self, cms: dict[str, np.ndarray], loss_value: float, mode: str, scope: str = "batch", step: int = 0):
+    def log_from_cms(self, cms: dict[str, np.ndarray], loss_value: float, mode: str, scope: str = "batch", step: int = 0) -> None:
         metrics = []
         for cm in cms.values():
             total = cm.sum()
@@ -236,12 +249,12 @@ class MultiLabelTrainer(BaseTrainer):
     def format_confusion_table(self, task: str, cm: np.ndarray) -> list[str]:
         return format_confusion_table(list(self.task_config[task]["classes"]), cm, title=task)
 
-    def log_confusion_tables(self, mode: str, cm_sum: dict[str, np.ndarray]):
+    def log_confusion_tables(self, mode: str, cm_sum: dict[str, np.ndarray]) -> None:
         blocks = [self.format_confusion_table(task, cm) for task, cm in cm_sum.items()]
         if len(blocks) > 0:
             logger.info(render_confusion_table_grid(blocks, header=f"{mode.upper()} confusion matrices"))
 
-    def run_epoch(self, loader, opt, model, prefix="", lr_scheduler=None):
+    def run_epoch(self, loader: Any, opt: torch.optim.Optimizer | None, model: Any, prefix: str = "", lr_scheduler: torch.optim.lr_scheduler.LRScheduler | None = None) -> tuple:  # noqa: C901
         """Run one train, validation, or test epoch for a multitask model.
 
         Args:

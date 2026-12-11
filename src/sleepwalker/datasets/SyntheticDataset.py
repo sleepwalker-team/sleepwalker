@@ -1,11 +1,15 @@
 """Small synthetic dataset adapter used in tests and local experiments."""
 
 from __future__ import annotations
-from pathlib import Path
+
 import re
+from pathlib import Path
+from typing import Any
 
 import pandas as pd
-from .Basedataset import BaseDataset  
+
+from .Basedataset import BaseDataset
+
 
 def load_stages(edf_path: str, start_datetime: pd.Timestamp, basename:str = "stages") -> pd.DataFrame:
     """
@@ -33,7 +37,7 @@ def load_stages(edf_path: str, start_datetime: pd.Timestamp, basename:str = "sta
 
     # read stage file: each line "start_offset,end_offset,label"
     rows = []
-    with open(stage_path, "r") as f:
+    with open(stage_path) as f:
         for line in f:
             line = line.strip()
             if not line:
@@ -65,7 +69,7 @@ class SyntheticDataset(BaseDataset):
     and optional extra events can be generated.
     """
 
-    def __init__(self, has_extra: bool = False, **kwargs):
+    def __init__(self, has_extra: bool = False, **kwargs: Any) -> None:
         """Construct a test-oriented dataset backed by local stage text files.
 
         Args:

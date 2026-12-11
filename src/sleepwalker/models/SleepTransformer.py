@@ -11,9 +11,10 @@ from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingMo
 from sleepwalker.models.preprocessors.Normalize import Normalize
 from sleepwalker.models.preprocessors.Spectrogram import Spectrogram
 
+
 class SinusoidalPositionalEncoding(nn.Module):
     """Add sinusoidal positional encodings to a sequence tensor (paper eq. 9)."""
-    def __init__(self, dim, max_len=5000):
+    def __init__(self, dim: int, max_len: int = 5000) -> None:
         super().__init__()
         pe = torch.zeros(max_len, dim)
         position = torch.arange(0, max_len).unsqueeze(1).float()
@@ -27,12 +28,12 @@ class SinusoidalPositionalEncoding(nn.Module):
 
         self.register_buffer("pe", pe)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         return x + self.pe[: x.size(1)].unsqueeze(0)
 
 class AttentionPooling(nn.Module):
     """Attention-weighted pooling over the sequence dimension, initialised N(0, 0.1) as in the original code."""
-    def __init__(self, dim, attn_size):
+    def __init__(self, dim: int, attn_size: int) -> None:
         super().__init__()
         self.Wa = nn.Parameter(torch.empty(dim, attn_size))
         self.ba = nn.Parameter(torch.empty(attn_size))
@@ -40,7 +41,7 @@ class AttentionPooling(nn.Module):
         for parameter in (self.Wa, self.ba, self.ae):
             nn.init.normal_(parameter, std=0.1)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> tuple:
         a_t = torch.tanh(x @ self.Wa + self.ba)
         e_t = a_t @ self.ae
         alpha = torch.softmax(e_t, dim=1)
@@ -55,7 +56,7 @@ class EncoderLayer(nn.Module):
     weights with zero biases. ``attention_out_proj`` adds the output
     projection W_Z of the paper's eq. 3, which the original code lacks.
     """
-    def __init__(self, dim, num_heads, d_ff, dropout, attention_out_proj):
+    def __init__(self, dim: int, num_heads: int, d_ff: int, dropout: float, attention_out_proj: bool) -> None:
         super().__init__()
         self.num_heads = num_heads
         self.dropout_rate = dropout
@@ -73,7 +74,7 @@ class EncoderLayer(nn.Module):
                 nn.init.xavier_uniform_(layer.weight)
                 nn.init.zeros_(layer.bias)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         batch, length, dim = x.shape
         query, key, value = (projection(x).view(batch, length, self.num_heads, dim // self.num_heads).transpose(1, 2) for projection in (self.query, self.key, self.value))
         attended = F.scaled_dot_product_attention(query, key, value, dropout_p=self.dropout_rate if self.training else 0.0)
@@ -92,17 +93,17 @@ class TransformerBlock(nn.Module):
     """
     def __init__(
         self,
-        input_dim,
-        max_len,
-        num_layers,
-        num_heads,
-        d_ff,
-        dropout,
-        use_attention_pooling=False,
-        attn_size=None,
-        attention_out_proj=True,
-        input_scaling=False,
-    ):
+        input_dim: int,
+        max_len: int,
+        num_layers: int,
+        num_heads: int,
+        d_ff: int,
+        dropout: float,
+        use_attention_pooling: bool = False,
+        attn_size: int | None = None,
+        attention_out_proj: bool = True,
+        input_scaling: bool = False,
+    ) -> None:
         super().__init__()
 
         self.use_attention_pooling = use_attention_pooling
@@ -112,9 +113,9 @@ class TransformerBlock(nn.Module):
 
         if self.use_attention_pooling and attn_size is None:
             raise ValueError("attn_size must be set when use_attention_pooling=True")
-        self.attn_pool = AttentionPooling(input_dim, attn_size) if self.use_attention_pooling else None
+        self.attn_pool = AttentionPooling(input_dim, attn_size) if self.use_attention_pooling else None  # pyright: ignore[reportArgumentType]
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor | tuple:
         if self.input_scaling:
             x = x * math.sqrt(x.shape[-1])
         x = self.pos_enc(x)
@@ -122,8 +123,7 @@ class TransformerBlock(nn.Module):
         if self.use_attention_pooling:
             x, alpha = self.attn_pool(x)  # pyright: ignore[reportOptionalCall]
             return x, alpha
-        else:
-            return x
+        return x
 
 class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
     """
@@ -140,31 +140,31 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
     def __init__(
         self,
         *,
-        ts_len=None,
-        sampling_frequency=100,
-        classes=None,         # class names (C)
-        n_channels,           # input channels (from dataset)
-        ndim=128,             # spectral bins (F)
-        frame_seq_len=29,     # T (frames per epoch)
-        epoch_seq_len=21,     # L (epochs per input)
-        epoch_len="30s",
-        frame_window="2s",
-        frame_hop="1s",
-        frm_d_ff=1024,
-        frm_num_blocks=4,
-        frm_num_heads=8,
-        frm_attention_dropout=0.1,
-        frm_attention_size=64,
-        seq_d_ff=1024,
-        seq_num_blocks=4,
-        seq_num_heads=8,
-        seq_attention_dropout=0.1,
-        fc_hidden_size=1024,
-        fc_dropout=0.1,
-        sequence_len=1,
-        attention_out_proj=True,
-        input_scaling=False,
-    ):
+        ts_len: int | None = None,
+        sampling_frequency: int = 100,
+        classes: list[str] | None = None,         # class names (C)
+        n_channels: int,           # input channels (from dataset)
+        ndim: int = 128,             # spectral bins (F)
+        frame_seq_len: int = 29,     # T (frames per epoch)
+        epoch_seq_len: int = 21,     # L (epochs per input)
+        epoch_len: str = "30s",
+        frame_window: str = "2s",
+        frame_hop: str = "1s",
+        frm_d_ff: int = 1024,
+        frm_num_blocks: int = 4,
+        frm_num_heads: int = 8,
+        frm_attention_dropout: float = 0.1,
+        frm_attention_size: int = 64,
+        seq_d_ff: int = 1024,
+        seq_num_blocks: int = 4,
+        seq_num_heads: int = 8,
+        seq_attention_dropout: float = 0.1,
+        fc_hidden_size: int = 1024,
+        fc_dropout: float = 0.1,
+        sequence_len: int = 1,
+        attention_out_proj: bool = True,
+        input_scaling: bool = False,
+    ) -> None:
         """Construct the SleepTransformer architecture.
 
         Args:
@@ -325,4 +325,4 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
         if features.ndim != 2 or features.shape[-1] != expected:
             raise ValueError(f"Expected SleepTransformer embeddings shaped [B, {expected}], got {tuple(features.shape)}.")
         return self.fc(features.view(features.shape[0], self.sequence_len, self.frm_input_dim))
-        
+

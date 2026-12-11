@@ -2,7 +2,8 @@ Sleepwalker trains, packages and runs sleep models on EDF recordings.
 
 # Before you finish
 
-Run `make check` (Ruff, Pyright, example configs, tests; about a minute). CI runs the same command. Setup: `pip install -e ".[dev]"`.
+Run `make check` (style, types, example configs, tests; under a minute, no GPU). CI runs the same command. Setup: `pip install -e ".[dev]"`.
+The machines are shared. Do not start training, benchmarks or GPU jobs unless asked, and then only on the GPU you were given.
 Check your own YAML with `sleepwalker check config.yml`. It opens no recordings.
 If you change behavior, update the page in `docs/` that describes it in the same change.
 
@@ -30,9 +31,11 @@ The output contract (`deployment/contract.py`) defines classes and timing once, 
 
 # Tests
 
-Add a test when a mistake would change results without crashing: labels, timing, units, splits, metrics, saved models. Fixing a bug: add the test that would have caught it. Do not test constructors, error wording, or what Pyright already checks. Never weaken or delete a test to make it pass.
+The suite is small on purpose. Add a test only when a mistake would change results without crashing: labels, timing, units, splits, metrics, saved models. Do not test constructors, error wording, or what Pyright already checks. Never weaken or delete a test to make it pass.
 
 # Style
+
+Annotate every function. Do not add `# noqa` or `# pyright: ignore` to silence a real error; the existing ones mark old code.
 
 This is a repository for research code. As such, the main goals are
 - Flexible and easy-to-understand code

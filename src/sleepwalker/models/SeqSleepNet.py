@@ -1,15 +1,17 @@
 """
-Implementation of 
+Implementation of
 
     SeqSleepNet: End-to-End Hierarchical Recurrent Neural Network for Sequence-to-Sequence Automatic Sleep Staging from Huy Phan, Fernando Andreotti, Navin Cooray, Oliver Y. Chén, and Maarten De Vos in IEEE Transactions on Neural Systems and Rehabilitation Engineering (TNSRE), vol. 27, no. 3, pp. 400-410, 2019
 
 NOTE: The original tensorflow code + the paper were used as a basis for this implementation. Also see: https://github.com/pquochuy/SeqSleepNet/tree/master/tensorflow_net/SeqSleepNet
 """
+from typing import Any
+
+import numpy as np
+import pandas as pd
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import pandas as pd
-import numpy as np
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 from sleepwalker.models.preprocessors.Normalize import Normalize
@@ -18,22 +20,21 @@ from sleepwalker.models.preprocessors.Spectrogram import Spectrogram
 
 class Attention(nn.Module):
     """Simple attention pooling over frame-level GRU outputs."""
-    def __init__(self, input_size):
+    def __init__(self, input_size: int) -> None:
         super().__init__()
         self.att_weight = nn.Parameter(torch.randn(input_size))
 
-    def forward(self, x):  # x: (N, T, D)
+    def forward(self, x: torch.Tensor) -> torch.Tensor:  # x: (N, T, D)
         scores = torch.tanh(x) @ self.att_weight  # (N, T)
         alpha = F.softmax(scores, dim=1)          # (N, T)
-        out = torch.sum(x * alpha.unsqueeze(-1), dim=1)  # (N, D)
-        return out
+        return torch.sum(x * alpha.unsqueeze(-1), dim=1)  # (N, D)
 
 class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
     """
     Paper: SeqSleepNet: End-to-End Hierarchical Recurrent Neural Network for Sequence-to-Sequence Automatic Sleep Staging by Phan et al. in IEEE TRANSACTIONS ON NEURAL SYSTEMS AND REHABILITATION ENGINEERING, 2019
     Code: https://github.com/pquochuy/SeqSleepNet
 
-    Model size: ~0.1 Mio parameters. Original model size is unclear. 
+    Model size: ~0.1 Mio parameters. Original model size is unclear.
 
     Expected performance (MASS dataset(!!)) in the paper:
     - Accuracy:     87
@@ -46,20 +47,20 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
     def __init__(
         self,
         *,
-        n_channels=None,
-        n_features=None,
-        ts_len,
-        classes=None,
+        n_channels=None,  # noqa: ANN001
+        n_features: int | None = None,
+        ts_len: int,
+        classes: list[str] | None = None,
         sampling_frequency:float | None = None,
         sampling_rate: float | None = None,
-        n_fft=256,
-        hop_length=100,
-        epoch_len="30s",
-        hidden_size = 64,
-        nfilter=32,
-        sequence_len=1,
-        **kwargs
-    ):
+        n_fft: int = 256,
+        hop_length: int = 100,
+        epoch_len: str = "30s",
+        hidden_size: int = 64,
+        nfilter: int = 32,
+        sequence_len: int = 1,
+        **kwargs: Any
+    ) -> None:
         """Construct the SeqSleepNet architecture.
 
         Args:
@@ -85,7 +86,7 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
         if n_channels is None:
             raise ValueError("SeqSleepNet requires n_channels or n_features.")
         self.epoch_len_samples = int(pd.Timedelta(epoch_len).total_seconds() * self.sampling_frequency)
-        spec = [Spectrogram(n_fft=n_fft, hop_length=hop_length, win_length=int(2*self.sampling_frequency), epoch_len_samples=self.epoch_len_samples), Normalize()] 
+        spec = [Spectrogram(n_fft=n_fft, hop_length=hop_length, win_length=int(2*self.sampling_frequency), epoch_len_samples=self.epoch_len_samples), Normalize()]
         super().__init__(preprocessors=spec)
 
         self.ts_len = ts_len
@@ -93,14 +94,14 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
         T = self.ts_len
         if T % self.epoch_len_samples != 0:
             raise ValueError(f"Input length T={T} is not divisible by epoch_len={self.epoch_len_samples} samples → expected multiple of {self.epoch_len_samples} samples per epoch.")
-        
+
         self.L = T // self.epoch_len_samples
         self.D = n_channels
         self.F = n_fft // 2 + 1
         self.n_fft = n_fft
 
         # Triangular filterbank matrix T
-        W_bl_np = self.lin_tri_filter_shape(self.nfilter, n_fft, self.sampling_frequency)
+        W_bl_np = self.lin_tri_filter_shape(self.nfilter, n_fft, self.sampling_frequency)  # pyright: ignore[reportArgumentType]
         self.register_buffer("W_bl", torch.tensor(W_bl_np, dtype=torch.float32))  # (F, nfilter)
 
         # One learnable filterbank weight matrix per channel
@@ -134,12 +135,12 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
         else:
             self.classifier_layer = None
 
-    def lin_tri_filter_shape(self, nfilt, nfft, samplerate, lowfreq=0, highfreq=None):
+    def lin_tri_filter_shape(self, nfilt: int, nfft: int, samplerate: int, lowfreq: int = 0, highfreq=None) -> np.ndarray:  # noqa: ANN001
         """
         Generates a triangular filter bank matrix for feature extraction in the frequency domain.
 
         NOTE: Initial version is adopted from here from here https://github.com/pquochuy/SeqSleepNet/blob/master/tensorflow_net/SeqSleepNet/filterbank_shape.py
-        
+
         Args:
             nfilt (int): Number of filters in the filter bank.
             nfft (int): Number of FFT points.
@@ -151,7 +152,7 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
             np.ndarray: A 2D array of shape (nfft//2 + 1, nfilt) representing the filter bank matrix.
                         Each column corresponds to a filter, and each row corresponds to a frequency bin.
         """
-        # 
+        #
         highfreq = min(highfreq or samplerate / 2, samplerate / 2)
         lowfreq = max(lowfreq, 0)
         hzpoints = np.linspace(lowfreq, highfreq, nfilt + 2)
@@ -166,13 +167,13 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
     # def forward(self, x, **kwargs):
     #     # Implement a custom forward method here, because we need to reshape the spectograms
     #     B, T, D = x.shape
-        
+
     #     x = x.view(B * self.L, self.epoch_len_samples, D)  # reshape to (B*L, epoch_len_samples, D)
     #     super()._forward(x)
     #     if self.is_warmup():
     #         if self.preprocessors:
     #             self.preprocessors.update(x)
-    #         return torch.zeros( (B, self.n_classes()), device=x.device) 
+    #         return torch.zeros( (B, self.n_classes()), device=x.device)
     #     else:
     #         if self.preprocessors is not None:
     #             x = self.preprocessors(x)
@@ -207,7 +208,7 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
 
         # --- Epoch-level GRU ---
         epoch_out, _ = self.epoch_gru(epoch_reps)  # (B, L, 2*H)
-        
+
         sequence_start = (L - self.sequence_len) // 2
         return epoch_out[:, sequence_start:sequence_start + self.sequence_len].reshape(B, -1)
 

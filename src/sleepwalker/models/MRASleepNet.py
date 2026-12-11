@@ -1,21 +1,22 @@
 """
-Implementation of 
+Implementation of
 
     MRASleepNet: A multi-resolution attention network for sleep stage classification using single-channel EEG by Yu, Rui and Zhou, Zhuhuang and Wu, Shuicai and Gao, Xiaorong and Bin, Guangyu in Journal of Neural Engineering 2022, http://iopscience.iop.org/article/10.1088/1741-2552/aca2de
 
 NOTE: The original pytorch code + the paper were used as a basis for this implementation. Also see: https://github.com/YuRui8879/MRASleepNet/tree/master
 """
-import torch.nn as nn
 import torch
+import torch.nn as nn
 from torch.nn import functional as F
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 from sleepwalker.models.preprocessors.NormalizeAlongDim import NormalizeAlongDim
 
+
 class CNNBlock(nn.Module):
     """Residual convolutional block used in the MRASleepNet front-end."""
-    def __init__(self,in_ch,out_ch,filter_size,stride = 2):
-        super(CNNBlock,self).__init__()
+    def __init__(self,in_ch: int,out_ch: int,filter_size: int,stride: int = 2) -> None:
+        super().__init__()
         self.conv1 = nn.Conv1d(in_ch,out_ch,filter_size,stride,filter_size//2,bias=False)
         self.conv2 = nn.Conv1d(out_ch,out_ch * 2,1,bias = False)
         self.conv3 = nn.Conv1d(out_ch * 2,out_ch,1,bias = False)
@@ -26,20 +27,19 @@ class CNNBlock(nn.Module):
         self.bn2 = nn.BatchNorm1d(out_ch * 2)
         self.bn3 = nn.BatchNorm1d(out_ch)
         self.bnt = nn.BatchNorm1d(out_ch)
-        
-    def forward(self,x):
+
+    def forward(self,x: torch.Tensor) -> torch.Tensor:
         shortcut = self.bnt(self.convt(x))
         x = self.relu(self.bn1(self.conv1(x)))
         x = self.relu(self.bn2(self.conv2(x)))
         x = self.bn3(self.conv3(x))
         x += shortcut
-        x = self.relu(x)
-        return x
+        return self.relu(x)
 
 class FE(nn.Module):
     """Feature extractor stack used before the multi-resolution attention block."""
-    def __init__(self, in_channel):
-        super(FE,self).__init__()
+    def __init__(self, in_channel: int) -> None:
+        super().__init__()
         self.conv1 = CNNBlock(in_channel,64,49,2)
         self.conv2 = CNNBlock(64,128,7,2)
         self.conv3 = CNNBlock(128,128,7,2)
@@ -47,7 +47,7 @@ class FE(nn.Module):
         self.maxpool2 = nn.MaxPool1d(4,4)
         self.dropout = nn.Dropout(0.3)
 
-    def forward(self,x):
+    def forward(self,x: torch.Tensor) -> torch.Tensor:
         x = self.conv1(x)
         x = self.maxpool1(x)
         x = self.dropout(x)
@@ -55,13 +55,12 @@ class FE(nn.Module):
         x = self.maxpool2(x)
         x = self.dropout(x)
         x = self.conv3(x)
-        x = self.dropout(x)
-        return x
+        return self.dropout(x)
 
 class MRA(nn.Module):
     """Multi-resolution attention block."""
-    def __init__(self):
-        super(MRA,self).__init__()
+    def __init__(self) -> None:
+        super().__init__()
         self.conv1 = nn.Conv1d(128,128,7,1,3)
         self.conv2 = nn.Conv1d(128,128,25,1,12)
         self.bn1 = nn.BatchNorm1d(128)
@@ -73,7 +72,7 @@ class MRA(nn.Module):
         self.relu = nn.ReLU(True)
         self.softmax = nn.Softmax(-1)
 
-    def forward(self,x):
+    def forward(self,x: torch.Tensor) -> torch.Tensor:
         ch1 = self.bn1(self.conv1(x))
         ch2 = self.bn2(self.conv2(x))
         x = ch1 + ch2
@@ -84,41 +83,38 @@ class MRA(nn.Module):
         attn = self.softmax(torch.cat((wch1,wch2),-1))
         x1 = ch1 * attn[:,:,0].unsqueeze(-1)
         x2 = ch2  * attn[:,:,1].unsqueeze(-1)
-        x = x1 + x2
-        return x
+        return x1 + x2
 
 class SpatialGatingUnit(nn.Module):
     """Spatial gating unit used by the gMLP block."""
-    def __init__(self, d_ffn, seq_len):
+    def __init__(self, d_ffn: int, seq_len: int) -> None:
         super().__init__()
         self.norm = nn.LayerNorm(d_ffn)
         self.spatial_proj = nn.Conv1d(seq_len, seq_len, kernel_size=1)
-        nn.init.constant_(self.spatial_proj.bias, 1.0)
- 
-    def forward(self, x):
+        nn.init.constant_(self.spatial_proj.bias, 1.0)  # pyright: ignore[reportArgumentType]
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         u, v = x.chunk(2, dim=-1)
         v = self.norm(v)
         v = self.spatial_proj(v)
-        out = u * v
-        return out
+        return u * v
 
 class gMLPBlock(nn.Module):
     """gMLP-style block used after the attention stage."""
-    def __init__(self, d_model, d_ffn, seq_len):
+    def __init__(self, d_model: int, d_ffn: int, seq_len: int) -> None:
         super().__init__()
         self.norm = nn.LayerNorm(d_model)
         self.channel_proj1 = nn.Linear(d_model, d_ffn * 2)
         self.sgu = SpatialGatingUnit(d_ffn, seq_len)
         self.channel_proj2 = nn.Linear(d_ffn, d_model)
- 
-    def forward(self, x):
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         residual = x
         x = self.norm(x)
         x = F.gelu(self.channel_proj1(x))
         x = self.sgu(x)
         x = self.channel_proj2(x)
-        out = x + residual
-        return out
+        return x + residual
 
 class MRASleepNet(BaseModel, EmbeddingModel, ClassifierModel):
     """
@@ -132,7 +128,7 @@ class MRASleepNet(BaseModel, EmbeddingModel, ClassifierModel):
     - Macro F1:     0.789 / 0.754
     - Cohens Kappa: 0.786 / 0.743
     """
-    def __init__(self, *, ts_len, n_channels=None, n_features=None, classes=None, sequence_len=1):
+    def __init__(self, *, ts_len: int, n_channels=None, n_features: int | None = None, classes: list[str] | None = None, sequence_len: int = 1) -> None:  # noqa: ANN001
         """Construct the MRASleepNet architecture.
 
         Args:
@@ -157,7 +153,7 @@ class MRASleepNet(BaseModel, EmbeddingModel, ClassifierModel):
         self.convt = nn.Conv1d(self.n_channels,64,self.ts_len,bias=False)
         self.bnt = nn.BatchNorm1d(64)
 
-        with torch.no_grad():            
+        with torch.no_grad():
             x = torch.zeros( (1, self.n_channels, self.ts_len ) )  # (B, D, T)
             x = self.fe(x)
             x = self.mra(x)
@@ -178,7 +174,7 @@ class MRASleepNet(BaseModel, EmbeddingModel, ClassifierModel):
 
     def encode(self, x: torch.Tensor) -> torch.Tensor:
         """Compute MRASleepNet features from one input batch."""
-        batch_size, T, D = x.shape 
+        batch_size, T, D = x.shape
         x = x.swapaxes(1,2) # (B, D, T)
         xt = self.bnt(self.convt(x)).view(batch_size,-1)
         x = self.fe(x)

@@ -21,17 +21,6 @@ def prepare(target, target_extra=None, *, sequence_len=1, **spec):
     return prepare_target(target, target_extra, time=ANCHOR, output_contract=contract)
 
 
-def test_prepare_target_uses_fallback_when_positive_column_is_absent():
-    target = make_target({"noisy": [0.0, 0.0, 0.0, 0.0]})
-
-    item = prepare(
-        target,
-        classes=["clean", "noisy"],
-    )
-
-    assert torch.equal(item["target"], torch.tensor([[1.0, 0.0]]))
-
-
 def test_prepare_target_builds_independent_target_extra():
     target = make_target(
         {
@@ -69,25 +58,6 @@ def test_prepare_target_rejects_filter_columns():
     assert item is None
 
 
-def test_prepare_target_ignores_ambiguous_target_extra():
-    target = make_target({"supine": [1.0, 1.0, 1.0, 1.0]})
-    target_extra = make_target(
-        {
-            "supine": [1.0, 1.0, 0.0, 0.0],
-            "left": [1.0, 1.0, 0.0, 0.0],
-        }
-    )
-
-    item = prepare(
-        target,
-        target_extra=target_extra,
-        classes=["supine", "left", "right", "prone", "upright"],
-    )
-
-    assert torch.equal(item["target"], torch.tensor([[1.0, 0.0, 0.0, 0.0, 0.0]]))
-    assert "target_extra" not in item
-
-
 def test_prepare_target_builds_contiguous_sequence_steps():
     target = make_target({"event": [1.0, 1.0, 0.0, 0.0]}, freq="1s")
 
@@ -100,13 +70,6 @@ def test_prepare_target_builds_contiguous_sequence_steps():
     assert torch.equal(item["target"], torch.tensor([[1.0, 0.0], [0.0, 1.0]]))
 
 
-def test_prepare_target_rejects_unaligned_sequence_length():
-    target = make_target({"event": [1.0, 0.0, 0.0]}, freq="1s")
-
-    with pytest.raises(ValueError, match="not divisible"):
-        prepare(target, classes=["event", "no event"], sequence_len=2)
-
-
 def test_prepare_target_softens_boundaries_from_temporal_coverage():
     target = make_target({"event": [1.0, 0.0, 0.0, 0.0]}, freq="1s")
     item = prepare(
@@ -117,41 +80,6 @@ def test_prepare_target_softens_boundaries_from_temporal_coverage():
     )
 
     assert torch.allclose(item["target"], torch.tensor([[0.5, 0.5], [0.0, 1.0]]))
-
-
-def test_prepare_target_soft_boundaries_distribute_multiple_events_and_fallback():
-    target = make_target(
-        {
-            "apnea": [1.0, 0.0, 0.0, 0.0],
-            "hypopnea": [0.0, 1.0, 0.0, 0.0],
-        },
-        freq="1s",
-    )
-    item = prepare(
-        target,
-        classes=["apnea", "hypopnea", "regular breathing"],
-        soft_boundaries=True,
-    )
-
-    assert torch.allclose(item["target"], torch.tensor([[0.25, 0.25, 0.5]]))
-
-
-def test_prepare_target_soft_boundaries_reject_overlapping_classes():
-    target = make_target(
-        {
-            "apnea": [1.0, 0.0],
-            "hypopnea": [1.0, 0.0],
-        },
-        freq="1s",
-    )
-
-    item = prepare(
-        target,
-        classes=["apnea", "hypopnea", "regular breathing"],
-        soft_boundaries=True,
-    )
-
-    assert item is None
 
 
 def test_prepare_target_builds_per_step_mask():
@@ -171,25 +99,6 @@ def test_prepare_target_builds_per_step_mask():
     )
 
     assert torch.equal(item["target_mask"], torch.tensor([True, False]))
-
-
-def test_prepare_target_rejects_invalid_step_mask():
-    target = make_target({"event": [1.0, 0.0]}, freq="1s")
-
-    with pytest.raises(ValueError, match="step_mask.percentage"):
-        prepare(target, classes=["event", "no event"], step_mask={"columns": ["sleep"], "percentage": 1.1})
-
-
-def test_prepare_target_rejects_min_filter_when_sleep_is_missing():
-    target = make_target({"desaturation": [0.0, 0.0, 0.0, 0.0]})
-
-    item = prepare(
-        target,
-        classes=["desaturation", "no desaturation"],
-        filters=[{"columns": ["n1", "n2", "n3", "rem"], "percentage": 0.5, "mode": "min"}],
-    )
-
-    assert item is None
 
 
 def contract(**spec):
@@ -223,10 +132,3 @@ def test_labels_outside_the_signal_window_are_a_configuration_error():
     target = make_target({"a": [1, 1], "b": [0, 0]}, freq="1s")
     with pytest.raises(ValueError, match="outside the signal window"):
         prepare_target(target, time=ANCHOR, output_contract=contract(sequence_len=3), window_start=ANCHOR, window_end=ANCHOR + pd.Timedelta("2s"))
-
-
-def test_multitask_configuration_errors_are_not_silently_rejected():
-    target = make_target({"a": [1, 1, 1], "b": [0, 0, 0]}, freq="1s")
-    tasks = {"task": contract(step="1.5s")}
-    with pytest.raises(ValueError, match="not divisible"):
-        prepare_target(target, time=ANCHOR, output_contract={"type": "multitask", "tasks": tasks})

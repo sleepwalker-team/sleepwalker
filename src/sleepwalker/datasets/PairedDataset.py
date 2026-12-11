@@ -1,6 +1,7 @@
 """Timestamp-aligned native inputs for a composition of packaged experts."""
 
 import copy
+from typing import Any
 
 import cloudpickle
 import numpy as np
@@ -12,7 +13,7 @@ from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.utils import logger
 
 
-def initialization_key(dataset):
+def initialization_key(dataset: Any):  # noqa: ANN201
     """Identify datasets that prepare identical source inputs and recording fits."""
     options = dataset.dataset_kwargs()
     for name in ("stride", "prepare_channels", "input_channels", "prepare_sample", "online_max_tries", "rejection_strategy", "n_views"):
@@ -20,7 +21,7 @@ def initialization_key(dataset):
     return cloudpickle.dumps(options, protocol=5)
 
 
-def sample_key(dataset):
+def sample_key(dataset: Any):  # noqa: ANN201
     """Identify datasets that build identical input samples from one timestamp."""
     options = dataset.dataset_kwargs()
     for name in ("stride", "online_max_tries", "rejection_strategy", "n_views"):
@@ -37,7 +38,7 @@ class PairedDataset(WindowedDataset):
     and reuse the resulting prepared samples.
     """
 
-    def __init__(self, datasets, *, base, input_offsets):
+    def __init__(self, datasets: dict[str, Any], *, base, input_offsets: dict[str, Any]) -> None:  # noqa: ANN001
         self.datasets = dict(datasets)
         self.sample_keys = {name: sample_key(dataset) for name, dataset in self.datasets.items()}
         self.base = base
@@ -61,34 +62,34 @@ class PairedDataset(WindowedDataset):
         self.initialized = False
         self.all_patients = []
 
-    def dataset_kwargs(self):
+    def dataset_kwargs(self):  # noqa: ANN201
         return self.base.dataset_kwargs()
 
-    def get_input_channels(self):
+    def get_input_channels(self) -> dict[str, Any]:
         return {name: dataset.get_input_channels() for name, dataset in self.datasets.items()}
 
-    def input_spec(self):
+    def input_spec(self) -> dict[str, Any]:
         channels = self.get_input_channels()
         return {name: (1, len(self.input_offsets[name]), dataset.get_timeseries_len(), len(channels[name])) for name, dataset in self.datasets.items()}
 
-    def has_extra_target(self):
+    def has_extra_target(self) -> bool:
         return self.base.has_extra_target()
 
-    def set_rejection_strategy(self, strategy):
+    def set_rejection_strategy(self, strategy: str) -> None:
         self.base.set_rejection_strategy(strategy)
         self.rejection_strategy = self.base.rejection_strategy
 
-    def clone(self):
+    def clone(self):  # noqa: ANN201
         datasets = {name: dataset.clone() if isinstance(dataset, UnlabelledDataset) else copy.deepcopy(dataset) for name, dataset in self.datasets.items()}
         base = self.base.clone() if isinstance(self.base, UnlabelledDataset) else copy.deepcopy(self.base)
         return PairedDataset(datasets, base=base, input_offsets=self.input_offsets)
 
-    def to_unlabelled(self):
+    def to_unlabelled(self):  # noqa: ANN201
         datasets = {name: dataset.clone() if isinstance(dataset, UnlabelledDataset) else UnlabelledDataset.from_dataset(dataset) for name, dataset in self.datasets.items()}
         base = self.base.clone() if isinstance(self.base, UnlabelledDataset) else UnlabelledDataset.from_dataset(self.base)
         return PairedDataset(datasets, base=base, input_offsets=self.input_offsets)
 
-    def initialize(self, patients, num_workers=4, *, strict=False):
+    def initialize(self, patients: list[str], num_workers: int = 4, *, strict: bool = False) -> None:
         self.all_patients = list(patients)
         self.initialized = False
         start_method = "forkserver" if num_workers > 1 else None
@@ -103,7 +104,7 @@ class PairedDataset(WindowedDataset):
             else:
                 logger.info(f"Reusing prepared EDF channels for expert '{name}'.")
             self.component_files[name] = prepared_files[key]
-        common_paths = set(str(file.path) for file in self.base.edf_files)
+        common_paths = {str(file.path) for file in self.base.edf_files}
         for files in self.component_files.values():
             common_paths &= set(files)
         base_files = [file for file in self.base.edf_files if str(file.path) in common_paths]
@@ -144,10 +145,10 @@ class PairedDataset(WindowedDataset):
         self.classes = list(self.base.classes)
         self.initialized = True
 
-    def __len__(self):
+    def __len__(self) -> int:
         return self.upper_bounds[-1] if self.upper_bounds else 0
 
-    def get_items(self, locations):
+    def get_items(self, locations: list) -> list:
         """Build aligned samples while sharing native reads within each patient."""
         requests = {}
         plans = []
@@ -198,11 +199,11 @@ class PairedDataset(WindowedDataset):
             results.append(result)
         return results
 
-    def get_item(self, file, time):
+    def get_item(self, file: Any, time: pd.Timestamp) -> dict[str, Any]:
         """Build one aligned sample while leaving window loading to BaseDataset."""
         return self.get_items([(file, time)])[0]
 
-    def __getitems__(self, indices):
+    def __getitems__(self, indices: list[int]) -> list:
         """Fetch one evaluation batch, sharing requests by patient and sample contract."""
         indices = list(indices)
         if not self.initialized:

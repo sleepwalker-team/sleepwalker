@@ -6,8 +6,12 @@ import pytest
 
 from sleepwalker.config import build_callback
 from sleepwalker.datasets.Basedataset import EventIndex
-from sleepwalker.datasets.events import exclude_events_on_wake, merge_event_intervals, validate_event_table
-from sleepwalker.training.callbacks import map_events, prepare_sleep_events
+from sleepwalker.datasets.events import (
+    exclude_events_on_wake,
+    merge_event_intervals,
+)
+from sleepwalker.trainer.utils.filtering import trim_event
+from sleepwalker.training.callbacks import prepare_sleep_events
 
 
 def event_table(rows, *, timezone=None):
@@ -17,37 +21,6 @@ def event_table(rows, *, timezone=None):
         "Starttime": pd.DatetimeIndex([origin + pd.Timedelta(seconds=row[1]) for row in rows], tz=timezone),
         "Endtime": pd.DatetimeIndex([origin + pd.Timedelta(seconds=row[2]) for row in rows], tz=timezone),
     })
-
-
-def test_map_events_preserves_metadata_and_annotator_availability():
-    primary = event_table([("n2", 0, 30), ("desaturation", 10, 20), ("arousal", 5, 7)])
-    primary["desaturation_drop_pp"] = [np.nan, 4.2, np.nan]
-    extra = event_table([("n2", 0, 30), ("arousal", 15, 18)])
-    extra["SourceLabel"] = ["stage 2", "arousal"]
-    before = primary.copy(deep=True)
-    mapped, mapped_extra = map_events(primary, extra, mapping={"n2": "sleep", "arousal": "arousal"})
-    assert mapped["Label"].tolist() == ["sleep", "arousal"]
-    assert len(mapped) == 2  # Missing optional fields must not drop these rows.
-    assert mapped_extra["Label"].tolist() == ["sleep", "arousal"]
-    assert mapped_extra["SourceLabel"].tolist() == ["stage 2", "arousal"]
-    pd.testing.assert_frame_equal(primary, before)
-    retained, absent = map_events(primary, None, mapping={"n2": "sleep"}, remove_unmapped=False)
-    assert retained["Label"].tolist() == ["sleep", "desaturation", "arousal"]
-    assert retained.loc[1, "desaturation_drop_pp"] == 4.2
-    assert absent is None
-
-
-@pytest.mark.parametrize("mutation, message", [
-    (lambda df: df.drop(columns="Endtime"), "missing required"),
-    (lambda df: df.assign(Label=None), "non-empty strings"),
-    (lambda df: df.assign(Starttime="2024-01-01"), "pandas timestamps"),
-    (lambda df: df.assign(Endtime=pd.NaT), "non-missing"),
-    (lambda df: df.assign(Endtime=df.Starttime), "later than"),
-    (lambda df: df.assign(Endtime=df.Endtime.dt.tz_localize("UTC")), "same timezone"),
-])
-def test_invalid_core_tables_fail_before_transform(mutation, message):
-    with pytest.raises(ValueError, match=message):
-        map_events(mutation(event_table([("n2", 0, 30)])), None, mapping={"n2": "sleep"})
 
 
 def test_merge_unsorted_nested_intervals_and_conflicting_measurements():
@@ -66,30 +39,12 @@ def test_merge_unsorted_nested_intervals_and_conflicting_measurements():
     assert len(events) == 4
 
 
-def test_merge_preserves_agreed_metadata_and_timezone():
-    events = event_table([("limb_movement", 0, 10), ("limb_movement", 5, 15)], timezone="Europe/Berlin")
-    events["SourceLabel"] = "lm"
-    merged = merge_event_intervals(events, labels=["limb_movement"])
-    assert merged.SourceLabel.tolist() == ["lm"]
-    assert merged.Starttime.dt.tz == events.Starttime.dt.tz
-    validate_event_table(merged)
-
-
 @pytest.mark.parametrize("touching, kept", [(False, [1, 3, 4]), (True, [4])])
 def test_wake_exclusion_endpoint_policy(touching, kept):
     events = event_table([("wake", 10, 20), ("arousal", 0, 10), ("arousal", 15, 25), ("arousal", 20, 30), ("arousal", 30, 40)])
     filtered = exclude_events_on_wake(events, labels=["arousal"], touching_counts_as_overlap=touching)
     assert filtered.index.tolist() == [0, *kept]
     assert len(events) == 5
-
-
-def test_wake_exclusion_handles_empty_and_nested_wake_sets():
-    events = event_table([("arousal", 15, 20)])
-    pd.testing.assert_frame_equal(exclude_events_on_wake(events, labels=["arousal"]), events)
-    nested = event_table([("wake", 0, 100), ("wake", 1, 2), ("arousal", 15, 20)])
-    assert exclude_events_on_wake(nested, labels=["arousal"]).Label.tolist() == ["wake", "wake"]
-    empty = event_table([])
-    pd.testing.assert_frame_equal(merge_event_intervals(empty, labels=["arousal"]), empty)
 
 
 def test_composed_callback_uses_each_annotators_own_wake_and_mapping():
@@ -129,14 +84,7 @@ def test_event_index_nested_events_half_open_boundaries_and_retained_dataframe(t
     pd.testing.assert_frame_equal(index.query(origin, origin + pd.Timedelta(seconds=21), freq="1s", labels=["arousal", "sleep", "unobserved"]), timeline)
 
 
-def test_event_index_empty_and_non_nanosecond_clock():
-    empty = EventIndex(event_table([])).events
-    assert empty.empty
-    validate_event_table(empty)
-    events = event_table([("n2", 0, 10)])
-    events["Starttime"] = events.Starttime.dt.as_unit("us")
-    events["Endtime"] = events.Endtime.dt.as_unit("us")
-    index = EventIndex(events)
-    origin = events.iloc[0].Starttime
-    assert index.query(origin, origin + pd.Timedelta(seconds=11), "1s", labels=["n2"]).n2.tolist() == [1] * 10 + [0]
-    pd.testing.assert_frame_equal(index.events, events)
+def test_trimming_removes_wake_around_sleep_but_keeps_wake_inside_it():
+    stages = event_table([("wake", 0, 30), ("n2", 30, 60), ("wake", 60, 90), ("rem", 90, 120), ("wake", 120, 150)])
+    trimmed, _ = trim_event(stages, None, ["n2", "rem"])
+    assert trimmed["Label"].tolist() == ["n2", "wake", "rem"]

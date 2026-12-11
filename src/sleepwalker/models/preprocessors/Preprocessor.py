@@ -6,9 +6,11 @@ trainer code when needed. Current tests and model code assume tensors shaped
 """
 
 from abc import ABC, abstractmethod
-from typing import Optional, Sequence
+from collections.abc import Sequence
+
 import torch
-from torch import nn 
+from torch import nn
+
 
 class Preprocessor(nn.Module, ABC):
     """Common interface for repository preprocessors.
@@ -23,7 +25,7 @@ class Preprocessor(nn.Module, ABC):
             negative indices, or an empty list are rejected eagerly.
     """
 
-    def __init__(self, channels: Optional[Sequence[int]] = None):
+    def __init__(self, channels: Sequence[int] | None = None) -> None:
         super().__init__()
         if channels is None:
             self.register_buffer("channels", torch.empty(0, dtype=torch.long), persistent=False)
@@ -44,11 +46,11 @@ class Preprocessor(nn.Module, ABC):
         self._has_channel_selection = True
 
     @torch.no_grad()
-    def update(self, data: torch.Tensor):
+    def update(self, data: torch.Tensor) -> None:
         """Update internal running statistics from a warmup batch."""
         self.validate_channels(data)
         self.update_selected(self.selected_channels(data))
-    
+
     @abstractmethod
     def requires_warmup(self) -> bool:
         """Return whether this preprocessor needs warmup before use."""
@@ -70,14 +72,14 @@ class Preprocessor(nn.Module, ABC):
         if not self._has_channel_selection:
             return transformed
 
-        if transformed.shape[:-1] != data.shape[:-1] or transformed.shape[-1] != len(self.channels):
+        if transformed.shape[:-1] != data.shape[:-1] or transformed.shape[-1] != len(self.channels):  # pyright: ignore[reportArgumentType]
             raise ValueError(
                 "Selective preprocessing requires the transformed tensor to preserve all "
                 "non-channel dimensions and return exactly one output channel per selected input channel."
             )
 
         out = data.clone()
-        out.index_copy_(-1, self.channels, transformed)
+        out.index_copy_(-1, self.channels, transformed)  # pyright: ignore[reportArgumentType]
         return out
 
     def forward(self, data: torch.Tensor) -> torch.Tensor:
@@ -99,10 +101,10 @@ class Preprocessor(nn.Module, ABC):
         """Return either the full tensor or the selected channel subset."""
         if not self._has_channel_selection:
             return data
-        return data.index_select(-1, self.channels)
+        return data.index_select(-1, self.channels)  # pyright: ignore[reportArgumentType]
 
     @abstractmethod
-    def update_selected(self, data: torch.Tensor):
+    def update_selected(self, data: torch.Tensor):  # noqa: ANN201
         """Update internal state from the selected tensor slice."""
         ...
 
@@ -110,5 +112,5 @@ class Preprocessor(nn.Module, ABC):
     def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
         """Transform the selected tensor slice."""
         ...
-    
-    
+
+

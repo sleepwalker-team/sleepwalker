@@ -43,17 +43,17 @@ class SignalFilterNormalizer(Normalizer):
 
     def __init__(
         self,
-        fs,
-        lowcut=None,
-        highcut=None,
-        notch_freq=None,
-        band_order=4,
-        notch_q=30,
-        clip_range=None,
-        normalize=True,
-        mean=0.0,
-        std=1.0,
-    ):
+        fs: float,
+        lowcut: float | None = None,
+        highcut: float | None = None,
+        notch_freq: float | None = None,
+        band_order: int = 4,
+        notch_q: int = 30,
+        clip_range: tuple | None = None,
+        normalize: bool = True,
+        mean: float = 0.0,
+        std: float = 1.0,
+    ) -> None:
         self.fs = fs
         self.lowcut = lowcut
         self.highcut = highcut
@@ -86,7 +86,7 @@ class SignalFilterNormalizer(Normalizer):
         if self.notch_freq:
             self.b_notch, self.a_notch = iirnotch(self.notch_freq / self.nyq, self.notch_q)
 
-    def filter(self, signal):
+    def filter(self, signal: np.ndarray) -> np.ndarray:
         """Apply clipping, the band filter, and the notch filter to a 1D signal.
 
         Args:

@@ -7,18 +7,21 @@ the adapter's extra-target support.
 """
 
 import os
+from pathlib import Path
+from typing import Any
 
 import pandas as pd
+
 from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.utils import NSRR_EVENT_LABELS, read_nsrr, read_profusion
-from pathlib import Path
 
-def read_xml(fpath, annotator, start_date):
+
+def read_xml(fpath: str, annotator: str, start_date: pd.Timestamp) -> pd.DataFrame:
     """Load one ABC XML annotation file into the common event-table format."""
     name = Path(fpath).name.split(".edf")[0]
     subset = Path(fpath).parent.name
     repo_folder = fpath.split("edfs")[0]
-    
+
     xml_path = os.path.join(repo_folder, f"annotations-events-{annotator}", subset, f"{name}-{annotator}.xml")
     if annotator == "nsrr":
         xml_df = read_nsrr(xml_path)
@@ -29,9 +32,8 @@ def read_xml(fpath, annotator, start_date):
     xml_df["Endtime"] = xml_df["Starttime"] + pd.to_timedelta(pd.to_numeric(xml_df["Duration"], errors="raise"), unit="s")
 
     columns = ["Label", "Starttime", "Endtime", "SourceLabel"] + (["desaturation_drop_pp"] if "desaturation_drop_pp" in xml_df else [])
-    xml_df = xml_df.loc[xml_df["Endtime"] > xml_df["Starttime"], columns].copy()
-    
-    return xml_df
+    return xml_df.loc[xml_df["Endtime"] > xml_df["Starttime"], columns].copy()
+
 
 class ABC(BaseDataset):
     """
@@ -40,7 +42,7 @@ class ABC(BaseDataset):
     Dataset Summary
         Summary of core statistics for this dataset.
 
-        n_patients: 132 
+        n_patients: 132
         Durations:
             min     : 0 days 07:15:19
             max     : 0 days 09:53:13
@@ -116,10 +118,10 @@ class ABC(BaseDataset):
             - wake|0
         """
 
-    def __init__(self, 
-            annotator = "nsrr",
-            **kwargs
-        ): 
+    def __init__(self,
+            annotator: str = "nsrr",
+            **kwargs: Any
+        ) -> None:
         """Configure the ABC dataset adapter.
 
         Args:
@@ -131,16 +133,15 @@ class ABC(BaseDataset):
         """
         if annotator not in ["nsrr", "profusion"]:
             raise ValueError(f"Unknown value for annotator given. Received {annotator}, but expected {{nsrr, profusion}}")
-        else:
-            self.annotator = annotator
+        self.annotator = annotator
 
         super().__init__(**kwargs)
 
-    def has_extra_target(self):
+    def has_extra_target(self) -> bool:
         """Return whether the alternate annotator is exposed as extra target."""
         return True
 
-    def get_extra_event_df(self, edf_path, start_datetime):
+    def get_extra_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame | None:
         """Load the alternate annotation source as ``target_extra``."""
         try:
             if self.annotator == "profusion":
@@ -155,8 +156,7 @@ class ABC(BaseDataset):
     def supported_events(self) -> list[str]:
         return list(dict.fromkeys([*NSRR_EVENT_LABELS.values(), "other"]))
 
-    def get_event_df(self, edf_path, start_datetime):
+    def get_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
         """Load the primary annotation source for one ABC recording."""
-        df = read_xml(edf_path, self.annotator, start_datetime)
+        return read_xml(edf_path, self.annotator, start_datetime)
 
-        return df

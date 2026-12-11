@@ -7,17 +7,18 @@ Composition schedules native calls and aligns their probabilities in time.
 
 from copy import deepcopy
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import torch
 
 from sleepwalker.datasets.PairedDataset import PairedDataset
-from sleepwalker.deployment.package import PackagedModel
 from sleepwalker.deployment.contract import validate_output_contract
+from sleepwalker.deployment.package import PackagedModel
 from sleepwalker.models.ProbabilityCompositionModel import ProbabilityCompositionModel
 
 
-def time_delta(value):
+def time_delta(value: str) -> pd.Timedelta:
     return value if isinstance(value, pd.Timedelta) else pd.to_timedelta(value)
 
 
@@ -29,7 +30,7 @@ class TimeSeriesResampler(torch.nn.Module):
 
     indices: torch.Tensor
 
-    def __init__(self, source_start, source_step, source_count, target_start, target_step, target_count):
+    def __init__(self, source_start: int, source_step: int, source_count: int, target_start: int, target_step: int, target_count: int) -> None:
         super().__init__()
         if min(source_step, source_count, target_step, target_count) <= 0:
             raise ValueError("Prediction steps and counts must be positive.")
@@ -48,7 +49,7 @@ class TimeSeriesResampler(torch.nn.Module):
         self.register_buffer("indices", indices.long(), persistent=False)
         self.register_buffer("fractions", fractions, persistent=False)
 
-    def forward(self, values):
+    def forward(self, values: torch.Tensor) -> torch.Tensor:
         if self.nearest:
             return values.index_select(1, self.indices)
         integral = torch.cat([values.new_zeros(values.shape[0], 1, values.shape[2]), values.cumsum(dim=1, dtype=torch.float64)], dim=1)
@@ -57,7 +58,7 @@ class TimeSeriesResampler(torch.nn.Module):
         return (boundaries.diff(dim=1) / self.ratio).to(values.dtype)
 
 
-def compose_experts(*, packages, output_contract, dataset, regime, context_init_std=0.005, take_ownership=False):
+def compose_experts(*, packages: dict[str, Any], output_contract: dict[str, Any], dataset: Any, regime: str, context_init_std: float = 0.005, take_ownership: bool = False):  # noqa: ANN201
     """Compose packaged experts under their native input and output contracts.
 
     Each output uses classes, sequence_len, step, and offset. The dataset

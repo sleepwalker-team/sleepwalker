@@ -21,7 +21,6 @@ from torch import nn
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 from sleepwalker.models.utils import resolve_checkpoint
 
-
 SOURCE = {
     "repository": "https://github.com/zou-group/sleepfm-clinical",
     "revision": "2bcbae04c3592f61352addb7ac3d4193f0a3ca25",
@@ -34,7 +33,7 @@ SOURCE = {
 class SleepFMTokenizer(nn.Module):
     """Encode each five-second channel patch with the released CNN."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         layers = []
         in_channels = 1
@@ -51,7 +50,7 @@ class SleepFMTokenizer(nn.Module):
 
 
 class SleepFMAttentionPooling(nn.Module):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.transformer_layer = nn.TransformerEncoderLayer(d_model=128, nhead=8, dropout=0.0, batch_first=True)
 
@@ -63,7 +62,7 @@ class SleepFMAttentionPooling(nn.Module):
 
 
 class SleepFMPositionalEncoding(nn.Module):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         position = torch.arange(128).unsqueeze(1)
         div_term = torch.exp(torch.arange(0, 128, 2) * (-math.log(10000.0) / 128))
@@ -79,7 +78,7 @@ class SleepFMPositionalEncoding(nn.Module):
 class SleepFMBackbone(nn.Module):
     """Released SetTransformer architecture with checkpoint-compatible names."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.patch_embedding = SleepFMTokenizer()
         self.spatial_pooling = SleepFMAttentionPooling()
@@ -129,7 +128,7 @@ class SleepFM(BaseModel, EmbeddingModel):
     SleepFM's adapted encoder and released weights carry a CC BY-NC 4.0 license.
     """
 
-    def __init__(self, *, ts_len: int = 38400, preprocessors: list[nn.Module] | None = None, checkpoint: str | Path | None = None, allow_download: bool = False):
+    def __init__(self, *, ts_len: int = 38400, preprocessors: list[nn.Module] | None = None, checkpoint: str | Path | None = None, allow_download: bool = False) -> None:
         super().__init__(preprocessors=preprocessors)
         if not isinstance(ts_len, int) or isinstance(ts_len, bool) or ts_len < 640 or ts_len > 81920 or ts_len % 640:
             raise ValueError("SleepFM ts_len must be a positive multiple of 640, at most 81920.")
@@ -184,7 +183,7 @@ class SleepFM(BaseModel, EmbeddingModel):
 class SleepFMClassifier(BaseModel, EmbeddingModel, ClassifierModel):
     """Pool SleepFM tokens and apply a shared classification head at each time step."""
 
-    def __init__(self, *, encoder: SleepFM, classes: list[str], sequence_len: int, freeze_encoder: bool = True, head: str = "linear", hidden_dim: int = 256, dropout: float = 0.0):
+    def __init__(self, *, encoder: SleepFM, classes: list[str], sequence_len: int, freeze_encoder: bool = True, head: str = "linear", hidden_dim: int = 256, dropout: float = 0.0) -> None:
         super().__init__()
         if not isinstance(encoder, SleepFM):
             raise TypeError("encoder must be a SleepFM model.")
@@ -215,7 +214,7 @@ class SleepFMClassifier(BaseModel, EmbeddingModel, ClassifierModel):
             self.encoder.requires_grad_(False)
             self.encoder.eval()
 
-    def train(self, mode: bool = True):
+    def train(self, mode: bool = True):  # noqa: ANN201
         super().train(mode)
         if self.freeze_encoder:
             self.encoder.eval()

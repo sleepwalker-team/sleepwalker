@@ -12,7 +12,7 @@ class FixedChannelStandardizer(nn.Module):
     means: torch.Tensor
     standard_deviations: torch.Tensor
 
-    def __init__(self, means: Sequence[float], standard_deviations: Sequence[float]):
+    def __init__(self, means: Sequence[float], standard_deviations: Sequence[float]) -> None:
         super().__init__()
         means_tensor = torch.as_tensor(list(means), dtype=torch.float32)
         standard_deviations_tensor = torch.as_tensor(list(standard_deviations), dtype=torch.float32)

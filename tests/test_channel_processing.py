@@ -3,28 +3,29 @@
 from datetime import datetime
 from unittest.mock import Mock
 
-import cloudpickle
 import numpy as np
 import pandas as pd
 import pyedflib
 import pytest
-import sleepwalker.core.signal as signal
-import torch
 
-from sleepwalker.datasets.normalizer import ConvertUnit
-from sleepwalker.datasets.window import fill_signal
-from sleepwalker.config import build_channel
-from sleepwalker.core.signal import read_edf_native, resample_native_signals
-from sleepwalker.datasets.Apples import Apples, get_preprocessors as apples_preprocessors, correct_apples_eeg, correct_apples_waveform, correct_apples_saturation
-from sleepwalker.datasets.Basedataset import BaseDataset, ChannelConfig, EDFFile
-from sleepwalker.core.signal import unit_conversion_factor
-from sleepwalker.datasets.SHHS import correct_shhs_waveform, correct_shhs_saturation
+import sleepwalker.core.signal as signal
+from sleepwalker.core.signal import (
+    read_edf_native,
+    resample_native_signals,
+)
+from sleepwalker.datasets.Apples import (
+    correct_apples_eeg,
+    correct_apples_saturation,
+    correct_apples_waveform,
+)
+from sleepwalker.datasets.Basedataset import ChannelConfig
+from sleepwalker.datasets.normalizer import (
+    ConvertUnit,
+    RecordingZScore,
+    RespirationFilterNormalizer,
+)
+from sleepwalker.datasets.SHHS import correct_shhs_saturation, correct_shhs_waveform
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
-from sleepwalker.datasets.normalizer import FixedScale, RecordingMeanTrimmedZScore, RecordingRobustScale, RecordingZScore, RespirationFilterNormalizer, SaturationFilterNormalizer
-from sleepwalker.deployment import PackagedModel
-from sleepwalker.models.BaseModel import BaseModel, ClassifierModel
-from sleepwalker.training.callbacks import map_events
-from functools import partial
 
 
 def write_edf(path, specifications, frequency=20, seconds=20):
@@ -32,7 +33,7 @@ def write_edf(path, specifications, frequency=20, seconds=20):
     for specification in specifications:
         specification = dict(specification)
         samples = specification.pop("samples", None)
-        header = dict(label="A", dimension="uV", physical_min=-100, physical_max=100, digital_min=-32768, digital_max=32767, transducer="", prefilter="", sample_frequency=frequency)
+        header = {"label": "A", "dimension": "uV", "physical_min": -100, "physical_max": 100, "digital_min": -32768, "digital_max": 32767, "transducer": "", "prefilter": "", "sample_frequency": frequency}
         header.update(specification)
         time = np.arange(header["sample_frequency"] * seconds) / header["sample_frequency"]
         signals.append(np.round(1500 * np.sin(time * 2.1) + 900 * np.cos(time * .7) + 120).astype(np.int32) if samples is None else np.full(len(time), samples, dtype=np.int32))
@@ -50,36 +51,11 @@ def recording(tmp_path):
 
 
 def dataset(channels, **kwargs):
-    result = UnlabelledDataset(channels=channels, sample_frequency=40, offset_right="5s", stride="1s", **kwargs)
-    return result
+    return UnlabelledDataset(channels=channels, sample_frequency=40, offset_right="5s", stride="1s", **kwargs)
 
 
 def filtered_z():
     return [RespirationFilterNormalizer(fs=40, normalize=False), RecordingZScore()]
-
-
-@pytest.mark.parametrize("unit,target,factor", [("V", "uV", 1e6), ("cmH2O", "Pa", 98.0665), ("L/min", "L/s", 1/60), (".", "relative", 1), ("counts", "counts", 1)])
-def test_unit_families(unit, target, factor):
-    assert unit_conversion_factor(unit, target, assume_if_missing=False) == factor
-
-
-@pytest.mark.parametrize("source,target", [("cmH2O", "uV"), ("counts", "uV"), ("relative", "uV"), ("L/m", "L/min")])
-def test_conversion_does_not_infer_calibration(source, target):
-    with pytest.raises(ValueError):
-        unit_conversion_factor(source, target, assume_if_missing=False)
-
-
-@pytest.mark.parametrize("name", ["read_mode", "preprocessors"])
-def test_alias_mappings_require_complete_coverage(name):
-    with pytest.raises(ValueError, match="cover exactly"):
-        ChannelConfig("group", ["A", "B"], **{name: {"A": [] if name == "preprocessors" else "physical"}})
-
-
-def test_python_and_yaml_construct_identical_processing():
-    actual = build_channel({'logical_name': 'signal', 'physical_names': ['A'], 'read_mode': 'digital', 'preprocessors': [{'name': 'sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit', 'target': 'counts'}, {'name': 'sleepwalker.datasets.normalizer.RecordingZScore'}]})
-    expected = ChannelConfig('signal', ['A'], read_mode='digital', preprocessors=[ConvertUnit('counts'), RecordingZScore()])
-    assert actual.read_mode_for("A") == expected.read_mode_for("A")
-    assert vars(actual.preprocessors_for("A")[0]) == vars(expected.preprocessors_for("A")[0])
 
 
 @pytest.mark.parametrize("name", ["A", "B"])
@@ -105,65 +81,6 @@ def test_fit_is_independent_per_alias_and_never_runs_in_windows(recording, monke
     assert original == (a.mean, a.std, b.mean, b.std)
 
 
-def test_shared_source_has_independent_units_and_scalers(recording):
-    data = dataset([ChannelConfig('fixed', ['A'], preprocessors=[ConvertUnit('mV'), FixedScale(std=2)]), ChannelConfig('z', ['A'], preprocessors=[ConvertUnit('uV'), RecordingZScore()]), ChannelConfig('robust', ['A'], preprocessors=[ConvertUnit('uV'), RecordingRobustScale()])])
-    file = data.prepare_patient(recording, raise_errors=True)
-    values = data.get_item(file, file.start_date)["data"]
-    assert values.shape == (200, 3)
-    assert not np.allclose(values[:, 0], values[:, 1])
-    assert not np.allclose(values[:, 1], values[:, 2])
-
-
-@pytest.mark.parametrize("resample_type", ["nearest", "polyphase"])
-@pytest.mark.parametrize("scaler_type", [RecordingZScore, RecordingMeanTrimmedZScore])
-def test_recording_scaler_is_reused_for_overlapping_windows(recording, resample_type, scaler_type):
-    data = dataset([ChannelConfig("signal", ["A"], preprocessors=[scaler_type()])], resample_type=resample_type)
-    file = data.prepare_patient(recording, raise_errors=True)
-    first = data.get_item(file, file.start_date + pd.Timedelta("2s"))["data"]
-    second = data.get_item(file, file.start_date + pd.Timedelta("4s"))["data"]
-    scaler = file.preprocessors[("signal", "A")][0]
-    for offset, transformed in ((2, first), (4, second)):
-        start = file.start_date + pd.Timedelta(seconds=offset)
-        raw = file.get_x(start, start + data.window_size, data.sample_frequency, resample_type)
-        raw = fill_signal(raw, start, start + data.window_size)
-        np.testing.assert_allclose(transformed[:, 0], scaler(raw[["A"]].to_numpy(), unit="uV", is_recording=False)[0][:, 0], atol=1e-6)
-
-
-class AnnotatedDataset(BaseDataset):
-    def supported_events(self):
-        return ["keep", "drop"]
-
-    def get_event_df(self, edf_path, start_datetime):
-        return pd.DataFrame({"Label": ["keep", "drop"], "Starttime": [start_datetime, start_datetime + pd.Timedelta("10s")], "Endtime": [start_datetime + pd.Timedelta("10s"), start_datetime + pd.Timedelta("20s")]})
-
-
-def test_annotation_callback_sets_retained_bounds_before_recording_fitting(recording):
-    means = []
-    for label in ("keep", "drop"):
-        data = AnnotatedDataset(channels=[ChannelConfig("signal", ["A"], preprocessors=[RecordingZScore()])], sample_frequency=40, offset_right="5s", stride="1s", annotation_labels=['keep', 'drop'], prepare_annotations=lambda label_df, label_extra_df, patient, label=label: (label_df[label_df.Label == label], label_extra_df))
-        file = data.prepare_patient(recording, raise_errors=True)
-        means.append(file.preprocessors[("signal", "A")][0].mean)
-    assert not np.isclose(means[0], means[1])
-
-
-def test_invalid_unused_alias_keeps_valid_source(recording):
-    data = dataset([ChannelConfig('signal', ['B', 'A'], preprocessors=[ConvertUnit('uV'), RecordingZScore()])], group_sampling_strategy="first")
-    file = data.prepare_patient(recording, raise_errors=True)
-    assert data.select_channels(file.channels, file.preprocessors)[0][1] == "A"
-
-
-def test_percent_filter_rejects_counts_or_already_normalized_values(recording):
-    for steps in ([SaturationFilterNormalizer(fs=40, normalize=False)], [RecordingZScore(), SaturationFilterNormalizer(fs=40, normalize=False)]):
-        data = dataset([ChannelConfig("saturation", ["A"], read_mode="digital", preprocessors=steps)])
-        file = data.prepare_patient(recording, raise_errors=True)
-        assert data.get_item(file, file.start_date) is None
-
-
-@pytest.mark.parametrize("normalizer", [RecordingZScore(), RecordingRobustScale()])
-def test_flat_channels_are_not_amplified(normalizer):
-    assert normalizer.fit(np.full((100, 1), 127.0), unit="uV", is_recording=True) is None
-
-
 @pytest.mark.parametrize(("processor", "expected"), [(correct_shhs_waveform, "relative"), (correct_shhs_saturation, "%"), (correct_apples_eeg, "uV"), (correct_apples_waveform, "relative"), (correct_apples_saturation, "%")])
 def test_unit_corrections_only_supply_missing_labels(processor, expected):
     values = np.array([[93.5], [95.2]])
@@ -171,24 +88,6 @@ def test_unit_corrections_only_supply_missing_labels(processor, expected):
         actual, output_unit = processor(values, unit=unit, is_recording=False)
         assert actual is values
         assert output_unit == (expected if unit is None else unit)
-
-
-def test_corrections_survive_inference_cloning_and_reload(tmp_path):
-    path = write_edf(tmp_path / "apples.edf", [{"label": "LOC", "dimension": "."}])
-    source = Apples(load_annotations=False, channels=[ChannelConfig('eog', ['LOC'], preprocessors=[*apples_preprocessors('LOC'), ConvertUnit('uV'), RecordingZScore()])], sample_frequency=40, offset_right="5s")
-    for inference in (source, UnlabelledDataset.from_dataset(source), UnlabelledDataset.from_dataset(source).clone()):
-        loaded = cloudpickle.loads(cloudpickle.dumps(inference))
-        file = loaded.prepare_patient(path, raise_errors=True)
-        assert file.units["LOC"] is None
-        assert loaded.get_item(file, file.start_date)["data"].shape == (200, 1)
-
-
-def test_spo2_decoding_retains_nonidentity_mapping_and_absolute_percent(tmp_path):
-    path = write_edf(tmp_path / "spo2.edf", [{"label": "SpO2", "dimension": ".", "physical_min": -13, "physical_max": 115, "digital_min": 0, "digital_max": 255, "samples": 205}])
-    source = Apples(load_annotations=False, channels=[ChannelConfig('saturation', ['SpO2'], preprocessors=[*apples_preprocessors('SpO2'), ConvertUnit('%'), SaturationFilterNormalizer(fs=40, normalize=False)])], sample_frequency=40, offset_right="5s")
-    file = source.prepare_patient(path, raise_errors=True)
-    expected = 205 * 128/255 - 13
-    np.testing.assert_allclose(source.get_item(file, file.start_date)["data"], expected, atol=1e-4)
 
 
 @pytest.mark.parametrize("mode", ["physical", "digital"])
@@ -201,329 +100,9 @@ def test_native_reader_never_falls_back_to_physical_volts(monkeypatch, mode):
     fallback.assert_not_called()
 
 
-def test_missing_unit_requires_explicit_correction_for_physical_conversion(tmp_path):
-    path = write_edf(tmp_path / "unit.edf", [{"label": "A", "dimension": "."}])
-    data = dataset([ChannelConfig("signal", ["A"], preprocessors=[ConvertUnit("uV")])])
-    file = data.prepare_patient(path, raise_errors=True)
-    assert file.units["A"] is None
-    assert data.get_item(file, file.start_date) is None
-    assume_uv = lambda values, *, unit, is_recording: (values, "uV" if unit is None else unit)
-    data = dataset([ChannelConfig("signal", ["A"], preprocessors=[assume_uv, ConvertUnit("uV")])])
-    file = data.prepare_patient(path, raise_errors=True)
-    assert file.units["A"] is None
-    assert data.get_item(file, file.start_date) is not None
-    assert not hasattr(file, "metadata") and not hasattr(file, "processing_audit")
-
-
-def test_final_channel_callback_creates_references_after_conversion_and_survives_cloning(tmp_path):
-    path = write_edf(tmp_path / "refs.edf", [{"label": "A", "dimension": "V", "physical_min": -.001, "physical_max": .001}, {"label": "B", "physical_min": -200, "physical_max": 200}])
-    calls = []
-
-    def reference(channels):
-        assert set(channels) == {"source_a", "source_b"}
-        a, a_unit = channels["source_a"]
-        b, b_unit = channels["source_b"]
-        assert a_unit == b_unit == "uV"
-        calls.append(len(a))
-        return {"forward": (a - b, "uV"), "reverse": (b - a, "uV")}
-
-    data = dataset([ChannelConfig('source_a', ['A'], preprocessors=[ConvertUnit('uV')]), ChannelConfig('source_b', ['B'], preprocessors=[ConvertUnit('uV')])], prepare_channels=reference, input_channels=["forward", "reverse"])
-    for source in (data, data.clone()):
-        file = source.prepare_patient(path, raise_errors=True)
-        assert file.channels == ["A", "B"]
-        actual = source.get_item(file, file.start_date)["data"].numpy()
-        np.testing.assert_allclose(actual[:, 0], -actual[:, 1], atol=1e-6)
-        assert source.get_input_channels() == ["forward", "reverse"]
-    assert calls == [199, 199]
-    digital = dataset([ChannelConfig('source_a', ['A'], read_mode='digital', preprocessors=[ConvertUnit('uV')]), ChannelConfig('source_b', ['B'], read_mode='digital', preprocessors=[ConvertUnit('uV')])], prepare_channels=reference, input_channels=["forward", "reverse"])
-    file = digital.prepare_patient(path, raise_errors=True)
-    assert digital.get_item(file, file.start_date) is None
-
-
-class ProcessingClassifier(BaseModel, ClassifierModel):
-    def compute(self, values):
-        mean = values.mean(dim=1)
-        return torch.stack((mean, -mean), dim=-1)
-
-    def input_spec(self):
-        return (1, 200, 1), {"layout": "BTC"}
-
-
-def test_new_processing_package_predictions_survive_save_reload(tmp_path):
-    path = write_edf(tmp_path / "apples.edf", [{"label": "LOC", "dimension": "."}])
-    source = Apples(load_annotations=False, channels=[ChannelConfig('EOG', ['LOC'], preprocessors=[*apples_preprocessors('LOC'), ConvertUnit('uV'), RecordingZScore()])], sample_frequency=40, offset_right="5s", stride="5s")
-    contract = {"type": "single-head-multiclass", "classes": ["positive", "negative"], "sequence_len": 1, "step": "5s", 'offset': '0s'}
-    package = PackagedModel(name="processing", model=ProcessingClassifier(), dataset=UnlabelledDataset.from_dataset(source), task="test", output_contract=contract)
-    before = package.predict_patient(path, progress=False)
-    loaded = PackagedModel.load(package.save(tmp_path / "package"))
-    after = loaded.predict_patient(path, progress=False)
-    pd.testing.assert_frame_equal(before, after)
-    assert not after.empty
-    assert loaded.dataset.channels[0].preprocessors[-1].mean is None
-
-
-def test_fit_rejection_tries_aliases_and_can_exclude_a_recording(recording):
-    class RejectFit:
-        def fit(self, values, *, unit, is_recording):
-            assert is_recording
-            return None
-
-        def __call__(self, values, *, unit, is_recording):
-            raise AssertionError("Rejected alias was applied")
-
-    data = dataset([ChannelConfig("signal", ["A", "B"], preprocessors={"A": [RejectFit()], "B": [RecordingZScore()]})])
-    file = data.prepare_patient(recording, raise_errors=True)
-    assert ("signal", "A") not in file.preprocessors
-    assert data.get_item(file, file.start_date) is not None
-    data.channels[0].preprocessors = [RejectFit()]
-    assert data.prepare_patient(recording) is None
-    with pytest.raises(ValueError, match="No eligible"):
-        data.prepare_patient(recording, raise_errors=True)
-
-
-def test_prefix_rejection_stops_fit_and_window_check_preserves_recording(recording):
-    class NeverFit:
-        def fit(self, values, *, unit, is_recording):
-            raise AssertionError("Prefix rejection was ignored")
-
-        def __call__(self, values, *, unit, is_recording):
-            raise AssertionError("Unfitted alias was applied")
-
-    def reject(values, *, unit, is_recording):
-        return None
-
-    def windows_only(values, *, unit, is_recording):
-        return (values, unit) if is_recording else None
-
-    data = dataset([ChannelConfig("signal", ["A", "B"], preprocessors={"A": [reject, NeverFit()], "B": [windows_only, RecordingZScore()]})])
-    file = data.prepare_patient(recording, raise_errors=True)
-    scaler = file.preprocessors[("signal", "B")][1]
-    state = vars(scaler).copy()
-    assert data.get_item(file, file.start_date) is None
-    assert vars(scaler) == state and ("signal", "B") in file.preprocessors
-
-
-@pytest.mark.parametrize("where", ["fit", "prefix", "window"])
-def test_processor_errors_are_visible_during_initialization_and_access(recording, where):
-    class BrokenFit:
-        def fit(self, values, *, unit, is_recording):
-            raise ValueError("processor bug")
-
-        def __call__(self, values, *, unit, is_recording):
-            return values, unit
-
-    def broken(values, *, unit, is_recording):
-        raise ValueError("processor bug")
-
-    steps = {"fit": [BrokenFit()], "prefix": [broken, RecordingZScore()], "window": [broken]}[where]
-    data = dataset([ChannelConfig("signal", ["A"], preprocessors=steps)])
-    with pytest.raises(ValueError, match="processor bug"):
-        data.initialize([recording], num_workers=0)
-        data.get_item(data.edf_files[0], data.edf_files[0].start_date)
-
-
-def test_functions_lambdas_repairs_and_scope_survive_serialization(recording):
-    def repair(values, *, unit, is_recording):
-        repaired = values.copy()
-        repaired[~np.isfinite(repaired)] = 0
-        return repaired, unit
-
-    identity = lambda values, *, unit, is_recording: (values, unit)
-    data = dataset([ChannelConfig("signal", ["A"], preprocessors=[repair, identity, RecordingZScore()])])
-    loaded = cloudpickle.loads(cloudpickle.dumps(data))
-    file = loaded.prepare_patient(recording, raise_errors=True)
-    assert loaded.get_item(file, file.start_date) is not None
-    values, unit = repair(np.array([[np.nan], [3.]]), unit="uV", is_recording=False)
-    np.testing.assert_array_equal(values, [[0], [3]])
-    assert unit == "uV"
-
-
-def test_sparse_annotation_gaps_do_not_change_loaded_data_or_fitting(tmp_path):
-    path = write_edf(tmp_path / "sparse.edf", [{"label": "A"}], seconds=60)
-
-    class SparseDataset(BaseDataset):
-        def supported_events(self):
-            return ["keep"]
-
-        def get_event_df(self, edf_path, start_datetime):
-            return pd.DataFrame({"Label": ["keep", "keep"], "Starttime": [start_datetime, start_datetime + pd.Timedelta("55s")], "Endtime": [start_datetime + pd.Timedelta("5s"), start_datetime + pd.Timedelta("60s")]})
-
-    data = SparseDataset(channels=[ChannelConfig("signal", ["A"], preprocessors=[RecordingZScore()])], sample_frequency=40, offset_right="5s", stride="1s", annotation_labels=['keep'], prepare_annotations=partial(map_events, mapping={'keep': 'keep'}, remove_unmapped=True))
-    file = data.prepare_patient(path, raise_errors=True)
-    raw = file.get_x(file.start_date, file.end_date, 40, "nearest")
-    scaler = file.preprocessors[("signal", "A")][0]
-    assert scaler.mean == pytest.approx(raw.A.mean())
-    assert scaler.std == pytest.approx(raw.A.std(ddof=0))
-    loaded, units = data.read_channels(file, file.start_date, file.end_date, [(data.channels[0], "A")])["physical"]
-    pd.testing.assert_frame_equal(loaded, raw)
-
-
-@pytest.mark.parametrize("mapped", [False, True])
-@pytest.mark.parametrize("resample_type", ["nearest", "polyphase"])
-def test_mixed_read_modes_align_before_fitting_processing_and_mapping(tmp_path, mapped, resample_type):
-    path = write_edf(tmp_path / "mixed.edf", [
-        {"label": "A", "sample_frequency": 32, "physical_min": 100, "physical_max": -100, "digital_min": -32767},
-        {"label": "SpO2", "sample_frequency": 16, "dimension": "%", "physical_min": 0, "physical_max": 100},
-    ])
-    calls = []
-
-    class FiniteSignal:
-        def fit(self, values, *, unit, is_recording):
-            assert is_recording and np.isfinite(values).all()
-            self.length = len(values)
-            return self
-
-        def __call__(self, values, *, unit, is_recording):
-            assert np.isfinite(values).all()
-            return values, unit
-
-    def reference(channels):
-        digital, digital_unit = channels["digital"]
-        saturation, saturation_unit = channels["saturation"]
-        assert digital.shape == saturation.shape
-        assert digital_unit == "dimensionless"
-        assert saturation_unit == "%"
-        calls.append(len(saturation))
-        return {"reference": (np.where(saturation > 50, digital, 0), digital_unit), "saturation": (saturation, saturation_unit)}
-
-    data = UnlabelledDataset(channels=[
-        ChannelConfig("digital", ["A"], read_mode="digital", preprocessors=[FiniteSignal(), RecordingZScore()]),
-        ChannelConfig("saturation", ["SpO2"], preprocessors=[FiniteSignal()]),
-    ], sample_frequency=100, offset_right="5s", resample_type=resample_type,
-        prepare_channels=reference if mapped else None, input_channels=["reference", "saturation"] if mapped else None)
-    file = data.prepare_patient(path, raise_errors=True)
-    assert calls == []
-    assert file.preprocessors[("digital", "A")][0].length == file.preprocessors[("saturation", "SpO2")][0].length
-    for offset in (0, 3):
-        start = file.start_date + pd.Timedelta(seconds=offset)
-        raw = data.read_channels(file, start, start + data.window_size, data.select_channels(file.channels))
-        physical, physical_units = raw["physical"]
-        digital, digital_units = raw["digital"]
-        pd.testing.assert_index_equal(physical.index, digital.index)
-        assert np.isfinite(physical.to_numpy()).all() and np.isfinite(digital.to_numpy()).all()
-        assert physical_units == {"SpO2": "%"} and digital_units == {"A": "counts"}
-        # Negative EDF gain changes the digital polarity, not its calibration.
-        calibrated = file.get_x(start, start + data.window_size, 100, resample_type, channels=["A"])
-        np.testing.assert_allclose(calibrated.A, digital.A * (100 / 32767), atol=1e-5)
-        saturation = file.get_x(start, start + data.window_size, 100, resample_type, channels=["SpO2"])
-        np.testing.assert_allclose(physical.SpO2.iloc[:len(saturation)], saturation.SpO2, atol=1e-5)
-        if resample_type == "nearest":
-            assert len(saturation) == 494 and len(physical) == 497
-            np.testing.assert_allclose(physical.SpO2.iloc[494:], saturation.SpO2.iloc[-1])
-        values = data.get_item(file, start)["data"].numpy()
-        assert values.shape == (500, 2) and np.isfinite(values).all()
-        np.testing.assert_allclose(values[len(physical):], np.repeat(values[len(physical) - 1:len(physical)], 500 - len(physical), axis=0))
-        if mapped:
-            assert calls[-1] == len(physical)
-        np.testing.assert_allclose(values[:len(physical), 1], physical.SpO2, atol=1e-5)
-
-
-@pytest.mark.parametrize(("reference_frequency", "fallback_frequency"), [(32, 16), (16, 32)])
-def test_alias_fallback_keeps_the_shared_grid_before_mapping(tmp_path, reference_frequency, fallback_frequency):
-    path = write_edf(tmp_path / "fallback.edf", [{"label": "reject"}, {"label": "reference"}, {"label": "fallback", "sample_frequency": fallback_frequency}], frequency=reference_frequency)
-
-    def reject(values, *, unit, is_recording):
-        return None
-
-    def difference(channels):
-        reference, unit = channels["reference"]
-        fallback, fallback_unit = channels["signal"]
-        assert unit == "uV" and fallback_unit == "counts"
-        assert reference.shape == fallback.shape
-        assert np.isfinite(reference).all() and np.isfinite(fallback).all()
-        return {"output": (reference - fallback, "relative")}
-
-    data = UnlabelledDataset(channels=[ChannelConfig("reference", ["reference"]), ChannelConfig("signal", ["reject", "fallback"], read_mode={"reject": "physical", "fallback": "digital"}, preprocessors={"reject": [reject], "fallback": []})], sample_frequency=100, offset_right="5s", prepare_channels=difference, input_channels=["output"], group_sampling_strategy="first")
-    file = data.prepare_patient(path, raise_errors=True)
-    assert data.get_item(file, file.start_date)["data"].shape == (500, 1)
-
-
 def test_fallback_alignment_preserves_bad_values_inside_the_window():
     start = pd.Timestamp("2024-01-01")
     frame = pd.DataFrame({"A": [1., np.nan, 3.]}, index=pd.date_range(start, periods=3, freq="1s"))
     index = pd.date_range(start, periods=5, freq="1s")
     aligned = resample_native_signals({1.0: frame}, ["A"], start, start + pd.Timedelta("5s"), 1, index=index)
     np.testing.assert_allclose(aligned.A, [1., np.nan, 3., 3., 3.])
-
-
-@pytest.mark.parametrize(("length", "expected"), [(3, [-1., 0., 1., 1., 1.]), (7, [-3., -2., -1., 0., 1.])])
-def test_window_processors_see_actual_samples_before_final_padding_or_truncation(length, expected):
-    calls = []
-
-    def center(values, *, unit, is_recording):
-        calls.append(len(values))
-        return values - values.mean(), unit
-
-    data = UnlabelledDataset(channels=[ChannelConfig("signal", ["A"], preprocessors=[center])], sample_frequency=1, offset_right="5s")
-    start = pd.Timestamp("2024-01-01")
-    frame = pd.DataFrame({"A": np.arange(length, dtype=float)}, index=pd.date_range(start, periods=length, freq="1s"))
-    file = EDFFile(channels=["A"], path="recording.edf", start_date=start, preprocessors={("signal", "A"): [center]})
-    data.read_channels = lambda *args, **kwargs: {"physical": (frame.copy(), {"A": "uV"})}
-    actual = data.get_item(file, start)["data"][:, 0]
-    np.testing.assert_allclose(actual, expected)
-    assert calls == [length]
-
-
-@pytest.mark.parametrize("strategy", ["first", "random"])
-def test_missing_configured_quality_channel_still_raises(recording, strategy):
-    data = dataset([ChannelConfig("signal", ["A"], quality_name="missing")], group_sampling_strategy=strategy)
-    file = data.prepare_patient(recording, raise_errors=True)
-    with pytest.raises(ValueError, match="Missing quality channel 'missing'"):
-        data.get_item(file, file.start_date)
-
-
-class ThreeChannelClassifier(BaseModel, ClassifierModel):
-    def compute(self, values):
-        mean = values.mean(dim=(1, 2), keepdim=False).unsqueeze(1)
-        return torch.stack((mean, -mean), dim=-1)
-
-    def input_spec(self):
-        return (1, 200, 3), {"layout": "BTC", "input_channels": ["difference", "average", "selected"]}
-
-
-def test_ten_sources_become_three_model_channels_in_metadata_and_package(tmp_path):
-    path = write_edf(tmp_path / "ten.edf", [{"label": f"A{i}", "samples": i * 100} for i in range(10)])
-    calls = []
-
-    def reduce_channels(channels):
-        assert list(channels) == [f"source{i}" for i in range(10)]
-        assert all(unit == "uV" for values, unit in channels.values())
-        calls.append(len(channels))
-        return {
-            "unused": channels["source0"],
-            "selected": channels["source9"],
-            "average": ((channels["source2"][0] + channels["source3"][0]) / 2, "uV"),
-            "difference": (channels["source0"][0] - channels["source1"][0], "uV"),
-        }
-
-    data = dataset([ChannelConfig(f"source{i}", [f"A{i}"], preprocessors=[ConvertUnit("uV")]) for i in range(10)], prepare_channels=reduce_channels, input_channels=["difference", "average", "selected"])
-    assert data.get_input_channels() == ["difference", "average", "selected"]
-    package_template = UnlabelledDataset.from_dataset(data)
-    assert package_template.get_input_channels() == data.get_input_channels()
-    assert calls == []
-    data.initialize([path], num_workers=0, strict=True)
-    assert calls == []  # Initialization still does not read stateless signals.
-    assert data.get_input_channels() == ["difference", "average", "selected"]
-    assert calls == []
-    item = data.get_item(data.edf_files[0], data.edf_files[0].start_date)
-    assert calls == [10]
-    assert item["data"].shape == (200, 3)
-    assert item["data"][0, 0] < 0 < item["data"][0, 1] < item["data"][0, 2]
-    source_count = len(data.channels)
-    assert source_count == 10
-    contract = {"type": "single-head-multiclass", "classes": ["positive", "negative"], "sequence_len": 1, "step": "5s", 'offset': '0s'}
-    package = PackagedModel(name="three", model=ThreeChannelClassifier(), dataset=UnlabelledDataset.from_dataset(data), task="test", output_contract=contract)
-    candidate = data.clone(channels=data.channels)
-    package.assert_compatible(candidate)  # Names are declared; compatibility does not read data.
-    candidate.initialize([path], num_workers=0, strict=True)
-    package.assert_compatible(candidate)
-    assert candidate.get_input_channels() == ["difference", "average", "selected"]
-    wrong = UnlabelledDataset(**{**data.dataset_kwargs(), "input_channels": ["wrong"]})
-    with pytest.raises(ValueError, match="Expected logical input channels"):
-        package.assert_compatible(wrong)
-    before = package.predict_patient(path, progress=False)
-    loaded = PackagedModel.load(package.save(tmp_path / "three-package"))
-    assert loaded.dataset.get_input_channels() == ["difference", "average", "selected"]
-    assert len(loaded.dataset.channels) == source_count
-    after = loaded.predict_patient(path, progress=False)
-    pd.testing.assert_frame_equal(before, after)

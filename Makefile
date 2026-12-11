@@ -16,8 +16,9 @@ types:
 configs:
 	$(PYTHON) -m sleepwalker.cli.main check $(CONFIGS)
 
+# Many people share our machines: no GPU, two threads, lowest priority.
 test:
-	CUDA_VISIBLE_DEVICES= $(PYTHON) -m pytest -q --disable-warnings
+	CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 nice -n 19 $(PYTHON) -m pytest -q --disable-warnings
 
 docs:
 	zensical build --clean

@@ -3,22 +3,23 @@
 Disk counters describe individual devices, not job-specific I/O.
 """
 
-from contextlib import contextmanager
 import json
 import os
-from pathlib import Path
 import platform
 import shutil
 import subprocess
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
 
 from sleepwalker.utils import NullProgress, Sink, logger
 
 
 @contextmanager
-def telemetry_run(options, *, output, run_name, tags=None, overwrite=False):
+def telemetry_run(options: dict[str, Any] | None, *, output: Path, run_name: str, tags: dict[str, str] | None = None, overwrite: bool = False):  # noqa: ANN201
     """Record an evaluation lifecycle with optional telemetry sink settings.
 
     An overwrite of evaluation results records telemetry in a fresh ``rerun-*``
@@ -48,7 +49,7 @@ def telemetry_run(options, *, output, run_name, tags=None, overwrite=False):
             logger.remove_sink(sink)
 
 
-def process_stats():
+def process_stats():  # noqa: ANN201
     records = {}
     for path in Path('/proc').glob('[0-9]*/stat'):
         try:
@@ -60,7 +61,7 @@ def process_stats():
     return records
 
 
-def tree_stats(root_pid):
+def tree_stats(root_pid):  # noqa: ANN001, ANN201
     records = process_stats()
     selected = {root_pid}
     while True:
@@ -82,14 +83,14 @@ def tree_stats(root_pid):
     return result
 
 
-def disk_stats(devices):
+def disk_stats(devices):  # noqa: ANN001, ANN201
     result = {}
     for line in Path('/proc/diskstats').read_text().splitlines():
         fields = line.split()
         name = fields[2]
         if devices and name not in devices:
             continue
-        if not devices and (name.startswith('loop') or name.startswith('ram')):
+        if not devices and name.startswith(('loop', 'ram')):
             continue
         values = list(map(int, fields[3:]))
         result[name] = {'reads': values[0], 'read_bytes': values[2] * 512, 'read_ms': values[3],
@@ -98,7 +99,7 @@ def disk_stats(devices):
     return result
 
 
-def gpu_stats(gpu):
+def gpu_stats(gpu):  # noqa: ANN001, ANN201
     if gpu is None or shutil.which('nvidia-smi') is None:
         return None
     command = ['nvidia-smi', '-i', str(gpu), '--query-gpu=uuid,name,utilization.gpu,utilization.memory,memory.used,memory.total', '--format=csv,noheader,nounits']
@@ -111,7 +112,7 @@ def gpu_stats(gpu):
         return None
 
 
-def inventory():
+def inventory():  # noqa: ANN201
     commands = {
         'cpu': ['lscpu'],
         'storage': ['lsblk', '-o', 'NAME,TYPE,SIZE,ROTA,MODEL,FSTYPE,MOUNTPOINTS'],
@@ -149,7 +150,7 @@ class TelemetrySink(Sink):
     it alongside other sinks before ``start_run`` and always call ``end_run``.
     """
 
-    def __init__(self, output, *, interval=1.0, resources=True, gpu=None, io_devices=()):
+    def __init__(self, output: Path | str, *, interval: float = 1.0, resources: bool = True, gpu=None, io_devices: tuple = ()) -> None:  # noqa: ANN001
         if interval <= 0:
             raise ValueError("Telemetry interval must be positive.")
         self.output = Path(output)
@@ -167,7 +168,7 @@ class TelemetrySink(Sink):
         self.error = None
         self.handles = {}
 
-    def start(self, run_name, params, tags):
+    def start(self, run_name: str | None, params: dict[str, Any] | None, tags: dict[str, Any] | None) -> None:
         if self.started is not None:
             raise RuntimeError("Telemetry sink has already started.")
         self.output.mkdir(parents=True, exist_ok=True)
@@ -188,11 +189,11 @@ class TelemetrySink(Sink):
             self.thread = threading.Thread(target=self.record_resources, daemon=True, name="sleepwalker-telemetry")
             self.thread.start()
 
-    def check_error(self):
+    def check_error(self) -> None:
         if self.error is not None:
             raise RuntimeError("Telemetry recording failed.") from self.error
 
-    def write(self, name, record):
+    def write(self, name, record) -> None:  # noqa: ANN001
         try:
             self.handles[name].write(json.dumps(record) + "\n")
             self.handles[name].flush()
@@ -200,7 +201,7 @@ class TelemetrySink(Sink):
             self.error = error
             raise
 
-    def end(self, status="FINISHED"):
+    def end(self, status: str = "FINISHED") -> None:
         if self.started is None:
             return
         self.stopped.set()
@@ -213,10 +214,10 @@ class TelemetrySink(Sink):
                 handle.close()
         self.check_error()
 
-    def progress(self, total, desc, leave, formatter):
+    def progress(self, total, desc, leave, formatter):  # noqa: ANN001, ANN201
         return NullProgress()
 
-    def snapshot(self):
+    def snapshot(self):  # noqa: ANN201
         cpu = list(map(int, Path("/proc/stat").read_text().splitlines()[0].split()[1:9]))
         memory = {}
         for line in Path("/proc/meminfo").read_text().splitlines():
@@ -225,7 +226,7 @@ class TelemetrySink(Sink):
                 memory[fields[0].rstrip(":") + "_bytes"] = int(fields[1]) * 1024
         return {"timestamp": time.time(), "elapsed_s": time.monotonic() - self.started, "host_cpu_ticks": cpu, "memory": memory, "processes": tree_stats(self.pid), "disks": disk_stats(self.devices), "gpu": gpu_stats(self.gpu)}
 
-    def rates(self, sample):
+    def rates(self, sample: dict[str, Any]) -> None:
         if self.previous is None:
             return
         previous = self.previous
@@ -245,7 +246,7 @@ class TelemetrySink(Sink):
             disk["write_bytes_s"] = max(0, disk["write_bytes"] - old["write_bytes"]) / dt
             disk["busy_pct"] = max(0, disk["busy_ms"] - old["busy_ms"]) / (dt * 10)
 
-    def record_resources(self):
+    def record_resources(self) -> None:
         try:
             while not self.stopped.is_set():
                 sample = self.snapshot()
@@ -253,5 +254,5 @@ class TelemetrySink(Sink):
                 self.write("resources", sample)
                 self.previous = sample
                 self.stopped.wait(self.interval)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             self.error = error

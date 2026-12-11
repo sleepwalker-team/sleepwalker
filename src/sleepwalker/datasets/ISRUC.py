@@ -6,21 +6,22 @@ for the published RAR archives.
 """
 
 from __future__ import annotations
+
 import argparse
 import os
 import shutil
 import tempfile
 import traceback
-import rarfile 
+from typing import Any
 
 import pandas as pd
+import rarfile
 import requests
 from tqdm import tqdm
 
-from sleepwalker.utils import logger
-
 from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.events import decode_event_labels
+from sleepwalker.utils import logger
 
 files = [
     'subgroupI/1.rar',
@@ -145,7 +146,7 @@ files = [
 
 ISRUC_URL = "http://dataset.isr.uc.pt/ISRUC_Sleep"
 
-def download_and_extract(download_url, out_path, prefix=""):
+def download_and_extract(download_url: str, out_path: str, prefix: str = "") -> None:
     """Download one ISRUC archive and extract its contents next to the archive."""
     response = requests.get(download_url, allow_redirects=True, stream=True)
 
@@ -160,8 +161,8 @@ def download_and_extract(download_url, out_path, prefix=""):
                     out_f.write(data)
                 # out_f.write(response.content)
         else:
-            raise ValueError("Could not download file from URL {}. " "Received HTTP response with status code {}".format(download_url,response.status_code))
-    
+            raise ValueError(f"Could not download file from URL {download_url}. " f"Received HTTP response with status code {response.status_code}")
+
     with tempfile.TemporaryDirectory() as temp_dir:
         with rarfile.RarFile(out_path) as opened_rar:
             opened_rar.extractall(temp_dir)
@@ -172,11 +173,11 @@ def download_and_extract(download_url, out_path, prefix=""):
                     output_dir = os.path.dirname(out_path)
                     if file.endswith(".rec"):
                         new_file_path = os.path.join(output_dir, f"{file.split('.rec')[0]}.edf")
-                    else: 
+                    else:
                         new_file_path = os.path.join(output_dir, file)
                     shutil.move(file_path, new_file_path)
 
-def download_dataset(out_folder, server_url, file_names):
+def download_dataset(out_folder: str, server_url: str, file_names: list[str]) -> None:
     """Download the configured ISRUC archives into a local folder."""
     os.makedirs(out_folder, exist_ok=True)
 
@@ -197,7 +198,7 @@ def download_dataset(out_folder, server_url, file_names):
 
         download_and_extract(download_url, out_file_path, prefix=f"[{i+1}/{len(file_names)}] ")
 
-def load_dataframe(fpath: str, annotator = "s1", start_date: pd.Timestamp = None):
+def load_dataframe(fpath: str, annotator: str = "s1", start_date: pd.Timestamp | None = None) -> pd.DataFrame:
     """Load one annotator spreadsheet into the repository event-table format.
 
     Args:
@@ -220,12 +221,11 @@ def load_dataframe(fpath: str, annotator = "s1", start_date: pd.Timestamp = None
         #     raise ValueError(f"Header in {os.path.join(os.path.dirname(fpath), fname)} does not match expected header {expected_header}")
             # df = pd.read_excel(os.path.join(os.path.dirname(fpath), fname), engine='openpyxl', header=None)
             # df.columns = expected_header
-            
+
         df = df.rename(columns={"Stage":"Label"})
         df["Starttime"] = df.apply(lambda row : start_date + pd.to_timedelta(f"{row['Epoch']*30} s"),axis=1)
         df["Endtime"] = df.apply(lambda row : start_date + pd.to_timedelta(f"{row['Epoch']*30} s") + pd.to_timedelta("30s"),axis=1)
-        df = df[["Label", "Starttime", "Endtime"]].dropna()
-        return df 
+        return df[["Label", "Starttime", "Endtime"]].dropna()
     except Exception as e:
         logger.warning(f"Error reading {fpath}. Error was {traceback.format_exc()}")
         raise e
@@ -237,11 +237,11 @@ class ISRUC(BaseDataset):
     """
     Dataset URL:
         https://sleeptight.isr.uc.pt/?page_id=48
-    
+
     Dataset Summary
         Summary of core statistics for this dataset.
 
-        n_patients: 111 
+        n_patients: 111
         Durations:
             min     : 0 days 06:13:30
             max     : 0 days 08:51:00
@@ -319,11 +319,11 @@ class ISRUC(BaseDataset):
             - n2
             - w
     """
-    def __init__(self, 
-            annotator = None,
-            merge = False,
-            **kwargs
-        ): 
+    def __init__(self,
+            annotator: Any = None,
+            merge: bool = False,
+            **kwargs: Any
+        ) -> None:
         """Configure the ISRUC adapter.
 
         Args:
@@ -333,18 +333,18 @@ class ISRUC(BaseDataset):
             **kwargs: Forwarded to :class:`BaseDataset`.
         """
         if annotator is None or len(annotator) == 0:
-            annotator = ["1", "2"] 
+            annotator = ["1", "2"]
         elif isinstance(annotator, str):
             annotator = [annotator]
         else:
             annotator = list(annotator)
-        
+
         self.annotator = annotator
         self.merge = merge
-        
+
         super().__init__(**kwargs)
 
-    def has_extra_target(self):
+    def has_extra_target(self) -> bool:
         """Return whether a second annotator is exposed as ``target_extra``."""
         return len(self.annotator) > 1 and not self.merge
 
@@ -360,7 +360,7 @@ class ISRUC(BaseDataset):
     def supported_events(self) -> list[str]:
         return list(dict.fromkeys([*ISRUC_EVENT_LABELS.values(), "other"]))
 
-    def get_event_df(self, edf_path, start_datetime):
+    def get_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
         """Load the primary ISRUC annotation table for one EDF recording.
 
         When multiple annotators are configured and ``merge`` is enabled, the
@@ -370,11 +370,9 @@ class ISRUC(BaseDataset):
             df0 = load_dataframe(edf_path, self.annotator[0], start_datetime)
             df1 = load_dataframe(edf_path, self.annotator[1], start_datetime)
             return decode_event_labels(pd.merge(df0, df1, on=["Label", "Starttime", "Endtime"],how="inner"), mapping=ISRUC_EVENT_LABELS)
-        else:
-            if len(self.annotator) > 1:
-                return decode_event_labels(load_dataframe(edf_path, self.annotator[0], start_datetime), mapping=ISRUC_EVENT_LABELS)
-            else:
-                return decode_event_labels(load_dataframe(edf_path, self.annotator[0], start_datetime), mapping=ISRUC_EVENT_LABELS)
+        if len(self.annotator) > 1:
+            return decode_event_labels(load_dataframe(edf_path, self.annotator[0], start_datetime), mapping=ISRUC_EVENT_LABELS)
+        return decode_event_labels(load_dataframe(edf_path, self.annotator[0], start_datetime), mapping=ISRUC_EVENT_LABELS)
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Download the ISRUC data.')

@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import argparse
 import os
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 os.environ.setdefault("MPLCONFIGDIR", "/tmp/sleepwalker-matplotlib")
 
@@ -14,7 +15,13 @@ import torch
 
 from sleepwalker.config import build_callback, read_yaml
 from sleepwalker.deployment import PackagedModel
-from sleepwalker.deployment.evaluation import evaluate_predictions, package_fold, prepare_dataset, validate_dataset_entry, write_record
+from sleepwalker.deployment.evaluation import (
+    evaluate_predictions,
+    package_fold,
+    prepare_dataset,
+    validate_dataset_entry,
+    write_record,
+)
 from sleepwalker.telemetry import telemetry_run
 from sleepwalker.trainer.Run import seed_everything
 from sleepwalker.trainer.utils.disk import json_ready
@@ -91,7 +98,7 @@ def execute(package_path: str | Path | PackagedModel, config: Mapping[str, Any])
                             raise ValueError(f"Dataset '{label}' produced no evaluable windows.")
                         logger.info(f"Initialized {dataset.get_n_patients()} patients and {len(dataset)} evaluation windows.")
                         predictions = package.predict_dataset(dataset, batch_size=int(test_options.get("batch_size", 64)), num_workers=int(test_options.get("num_workers_dataloader", 0)), n_repeat=int(test_options.get("n_repeat", 1)), device=device, seed=seed, rejection_strategy="none", progress=True, progress_label=label)
-                        evaluate_predictions(handle, package, dataset, predictions, analyses, dataset_label=label, fold=selected_fold, n_patients_requested=len(patients))
+                        evaluate_predictions(handle, package, dataset, predictions, analyses, dataset_label=label, fold=selected_fold, n_patients_requested=len(patients))  # pyright: ignore[reportArgumentType]
                     finally:
                         logger.uncontext()
             os.replace(temporary, output)

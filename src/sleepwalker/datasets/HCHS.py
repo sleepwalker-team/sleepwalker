@@ -1,31 +1,33 @@
 import os
+from pathlib import Path
+from typing import Any
 
 import pandas as pd
+
 from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.utils import NSRR_EVENT_LABELS, read_nsrr
-from pathlib import Path
 
-def read_xml(fpath, start_date):
+
+def read_xml(fpath: str, start_date: pd.Timestamp) -> pd.DataFrame:
     name = Path(fpath).name.split(".edf")[0]
     repo_folder = fpath.split("edfs")[0]
-    
+
     xml_path = os.path.join(repo_folder, "annotations-events-nsrr", f"{name}-nsrr.xml")
     xml_df = read_nsrr(xml_path)
 
     xml_df["Starttime"] = start_date + pd.to_timedelta(pd.to_numeric(xml_df["Start"], errors="raise"), unit="s")
     xml_df["Endtime"] = xml_df["Starttime"] + pd.to_timedelta(pd.to_numeric(xml_df["Duration"], errors="raise"), unit="s")
-    
+
     columns = ["Label", "Starttime", "Endtime", "SourceLabel"] + (["desaturation_drop_pp"] if "desaturation_drop_pp" in xml_df else [])
-    xml_df = xml_df.loc[xml_df["Endtime"] > xml_df["Starttime"], columns].copy()
-    
-    return xml_df
+    return xml_df.loc[xml_df["Endtime"] > xml_df["Starttime"], columns].copy()
+
 
 class HCHS(BaseDataset):
     """
     Dataset Summary
     Summary of core statistics for this dataset.
 
-    n_patients: 12088 
+    n_patients: 12088
     Durations:
         min     : 0 days 00:40:56
         max     : 0 days 17:12:04
@@ -161,19 +163,18 @@ class HCHS(BaseDataset):
     """
 
 
-    def __init__(self, 
-            **kwargs
-        ): 
-        
+    def __init__(self,
+            **kwargs: Any
+        ) -> None:
+
         super().__init__(**kwargs)
 
-    def has_extra_target(self):
+    def has_extra_target(self) -> bool:
         return False
 
     def supported_events(self) -> list[str]:
         return list(dict.fromkeys([*NSRR_EVENT_LABELS.values(), "other"]))
 
-    def get_event_df(self, edf_path, start_datetime):
-        df = read_xml(edf_path, start_datetime)
+    def get_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
+        return read_xml(edf_path, start_datetime)
 
-        return df

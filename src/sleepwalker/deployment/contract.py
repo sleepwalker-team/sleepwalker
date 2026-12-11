@@ -17,7 +17,7 @@ from typing import Any
 import pandas as pd
 
 
-def validate_output_contract(contract):
+def validate_output_contract(contract: dict[str, Any]) -> None:
     """Reject malformed geometry or evaluation policy; do not infer or rewrite it."""
     if not isinstance(contract, dict):
         raise TypeError("output_contract must be a mapping.")
@@ -57,7 +57,7 @@ def assert_single_dataset_compatible(expected_dataset: Any, actual_dataset: Any)
             raise ValueError(f"Expected dataset {attribute}={expected}, got {actual}.")
 
 
-def validate_model_input(model, dataset):
+def validate_model_input(model: Any, dataset: Any) -> None:
     """Validate model input geometry against its supplying dataset."""
     shape, meta = model.input_spec()
     if isinstance(shape, dict):

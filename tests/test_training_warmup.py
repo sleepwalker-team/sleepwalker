@@ -69,7 +69,7 @@ def loader(dataset):
 
 @pytest.mark.parametrize("multitask", [False, True])
 def test_parallel_warmup_configures_workers_and_resume_reuses_counts(tmp_path, monkeypatch, multitask):
-    options = dict(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), device="cpu", warmup_device="cpu", balance_batches=True, save_every=0, eval_every=0)
+    options = {"epochs": 1, "optimizer": lambda model: torch.optim.SGD(model.parameters(), lr=0.1), "device": "cpu", "warmup_device": "cpu", "balance_batches": True, "save_every": 0, "eval_every": 0}
     spec = {"classes": ["regular", "event"], "default": "regular", "sequence_len": 1, "step": "1s", "offset": "0s"}
     contract = {"type": "multitask", "tasks": {"breathing": spec}} if multitask else {"type": "single-head-multiclass", **spec}
     loss = torch.nn.functional.cross_entropy

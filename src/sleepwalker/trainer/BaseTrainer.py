@@ -10,20 +10,22 @@ Concrete task logic lives in subclasses such as
 
 import inspect
 import os
-from pathlib import Path
 import random
 import tempfile
 from abc import ABC, abstractmethod
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import torch
-from torch.optim.lr_scheduler import OneCycleLR, CyclicLR
+from torch.optim.lr_scheduler import CyclicLR, OneCycleLR
 
 from sleepwalker.trainer.utils.disk import CloudpickleAdapter, load_checkpoint
 from sleepwalker.training.loader import build_warmup_loader
 from sleepwalker.utils import logger
+
 
 def capture_rng_state() -> dict[str, Any]:
     numpy_state = np.random.get_state()
@@ -53,7 +55,7 @@ def restore_rng_state(state: dict[str, Any]) -> None:
         torch.cuda.set_rng_state_all(state["cuda"])
 
 
-def build_lr_scheduler(lr_scheduler_fn, optimizer, epochs: int, steps_per_epoch: int):
+def build_lr_scheduler(lr_scheduler_fn: Callable | None, optimizer: torch.optim.Optimizer, epochs: int, steps_per_epoch: int) -> tuple:
     """Build a scheduler once and supply missing training-length arguments."""
     if lr_scheduler_fn is None:
         return None, False
@@ -93,11 +95,11 @@ class BaseTrainer(ABC):
         warmup_device: str = "cpu",
         save_every: int = 10,
         eval_every: int = 10,
-        lr_scheduler: Optional[Callable[[torch.optim.Optimizer], torch.optim.lr_scheduler.LRScheduler]] = None,
-        early_stopping: Optional[int] = None,
+        lr_scheduler: Callable[[torch.optim.Optimizer], torch.optim.lr_scheduler.LRScheduler] | None = None,
+        early_stopping: int | None = None,
         return_best: bool = True,
-        train_transform: Optional[list[Callable]] = None,
-    ):
+        train_transform: list[Callable] | None = None,
+    ) -> None:
         if not isinstance(return_best, bool):
             raise TypeError("return_best must be a bool.")
         self.epochs = epochs
@@ -147,7 +149,7 @@ class BaseTrainer(ABC):
         if self.completed_epochs < 0 or self.completed_epochs > self.epochs:
             raise RuntimeError(f"Trainer completed_epochs={self.completed_epochs} is invalid for epochs={self.epochs}.")
 
-    def save_checkpoint(self, path: str | os.PathLike, model: torch.nn.Module, *, metadata=None) -> Path:
+    def save_checkpoint(self, path: str | os.PathLike, model: torch.nn.Module, *, metadata: dict[str, Any] | None = None) -> Path:
         """Serialize training state and caller-owned metadata in one payload.
 
         Metadata is passed by the runner; it is not retained as trainer state.
@@ -161,9 +163,9 @@ class BaseTrainer(ABC):
         return checkpoint_path
 
     @classmethod
-    def load_checkpoint(cls, path: str | os.PathLike, map_location=None):
+    def load_checkpoint(cls, path: str | os.PathLike, map_location=None) -> tuple:  # noqa: ANN001
         """Return the validated trainer/model pair. disk.load_checkpoint also exposes metadata."""
-        checkpoint = load_checkpoint(path, map_location)
+        checkpoint = load_checkpoint(path, map_location)  # pyright: ignore[reportArgumentType]
         trainer, model = checkpoint["trainer"], checkpoint["model"]
         if not isinstance(trainer, cls):
             raise TypeError(f"Expected a {cls.__name__} checkpoint, got {type(trainer).__name__}.")
@@ -191,7 +193,7 @@ class BaseTrainer(ABC):
             out.append(torch.from_numpy(sample_df.to_numpy()).to(x_device, dtype=x.dtype))
         return torch.stack(out, dim=0)
 
-    def warmup_preprocessor(self, model, data_loader, device: str = "cuda"):
+    def warmup_preprocessor(self, model: Any, data_loader: Any, device: str = "cuda"):  # noqa: ANN201
         """Warm up model preprocessing steps that need streaming statistics.
 
         Args:
@@ -224,7 +226,7 @@ class BaseTrainer(ABC):
 
         return model
 
-    def warmup_trainer(self, data_loader, device: str = "cuda"):
+    def warmup_trainer(self, data_loader: Any, device: str = "cuda") -> None:
         """Run trainer-specific warmup before optimization starts.
 
         Notes:
@@ -233,12 +235,12 @@ class BaseTrainer(ABC):
         """
         return
 
-    def set_loader_epoch(self, loader, epoch: int):
+    def set_loader_epoch(self, loader: Any, epoch: int) -> None:
         sampler = loader.sampler
         if hasattr(sampler, "set_epoch"):
             sampler.set_epoch(epoch)
 
-    def test(self, model, test_loader):
+    def test(self, model: Any, test_loader: Any) -> tuple:
         """Run evaluation on one prepared loader."""
         model.eval()
         logger.context("TEST")
@@ -248,7 +250,7 @@ class BaseTrainer(ABC):
         finally:
             logger.uncontext()
 
-    def fit(self, model, train_loader, val_loader=None, *, checkpoint_metadata=None):
+    def fit(self, model: Any, train_loader: Any, val_loader: Any = None, *, checkpoint_metadata: dict[str, Any] | None = None) -> dict[str, Any]:  # noqa: C901
         """Initialize or continue this trainer's model and optimization state."""
         if len(train_loader) < 1:
             raise ValueError("Cannot train with an empty training loader.")
@@ -335,17 +337,17 @@ class BaseTrainer(ABC):
                 logger.info(f"Logging training checkpoint after {epoch_number} epochs.")
                 with tempfile.TemporaryDirectory(prefix="sleepwalker_training_checkpoint_") as temporary_directory:
                     checkpoint_path = self.save_checkpoint(Path(temporary_directory) / "checkpoint.pt", model, metadata=checkpoint_metadata)
-                    logger.artifact(path=checkpoint_path, dest=str(epoch_number))
+                    logger.artifact(path=checkpoint_path, dest=str(epoch_number))  # pyright: ignore[reportArgumentType]
 
             if stopped_early:
                 break
 
         result = {"losses": self.losses, "outputs": self.outputs}
         if self.return_best and self.best_model_state is not None:
-            result["best_model"] = self.best_model_idx
-            result["best_model_state"] = self.best_model_state
+            result["best_model"] = self.best_model_idx  # pyright: ignore[reportArgumentType]
+            result["best_model_state"] = self.best_model_state  # pyright: ignore[reportArgumentType]
         return result
 
     @abstractmethod
-    def run_epoch(self, loader, opt, model, prefix="", lr_scheduler=None):
+    def run_epoch(self, loader: Any, opt: torch.optim.Optimizer | None, model: Any, prefix: str = "", lr_scheduler: torch.optim.lr_scheduler.LRScheduler | None = None):  # noqa: ANN201
         raise NotImplementedError

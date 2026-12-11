@@ -1,34 +1,34 @@
 import torch
 import torch.nn as nn
-
 from einops import rearrange
 
-from sleepwalker.models.preprocessors.WindowedSpectrogram import WindowedSpectrogram
 from sleepwalker.models.preprocessors.Normalize import Normalize
+from sleepwalker.models.preprocessors.WindowedSpectrogram import WindowedSpectrogram
 from sleepwalker.models.utils import SinusoidalPositionalEncoding
+
 
 class MaskedAutoencoder(nn.Module):
 
     def __init__(
         self,
         *,
-        token_size=300,
-        window_size=100,
-        window_step_size=50,
-        enc_heads=8,
-        enc_depth=8,
-        enc_dim=256,
-        enc_dropout=0.1,
-        enc_mlp_ratio=4,
-        dec_heads=4,
-        dec_depth=4,
-        dec_dim=128,
-        dec_dropout=0.1,
-        dec_mlp_ratio=4,
-        mask_fraction=0.5,
-        groups=None,
-        normalize=False,
-    ):
+        token_size: int = 300,
+        window_size: int = 100,
+        window_step_size: int = 50,
+        enc_heads: int = 8,
+        enc_depth: int = 8,
+        enc_dim: int = 256,
+        enc_dropout: float = 0.1,
+        enc_mlp_ratio: int = 4,
+        dec_heads: int = 4,
+        dec_depth: int = 4,
+        dec_dim: int = 128,
+        dec_dropout: float = 0.1,
+        dec_mlp_ratio: int = 4,
+        mask_fraction: float = 0.5,
+        groups=None,  # noqa: ANN001
+        normalize: bool = False,
+    ) -> None:
         super().__init__()
 
         if not groups:
@@ -36,16 +36,16 @@ class MaskedAutoencoder(nn.Module):
 
         if normalize:
             self.preprocessors = nn.ModuleDict({
-                modality: 
+                modality:
                 nn.ModuleList([
                     WindowedSpectrogram(hop_length=window_step_size, win_length=window_size, token_length=token_size),
-                    Normalize(stat_dims=(1,3))
+                    Normalize(stat_dims=(1,3))  # pyright: ignore[reportArgumentType]
                 ])
                 for modality in groups.keys()
             })
         else:
             self.preprocessors = nn.ModuleDict({
-                modality: 
+                modality:
                 nn.ModuleList([
                     WindowedSpectrogram(hop_length=window_step_size, win_length=window_size, token_length=token_size),
                 ])
@@ -57,7 +57,7 @@ class MaskedAutoencoder(nn.Module):
         self.window_step_size = window_step_size
         self.mask_fraction = mask_fraction
         self.normalize = normalize
-        
+
         self.enc_heads = enc_heads
         self.enc_depth = enc_depth
         self.enc_dim = enc_dim
@@ -77,26 +77,26 @@ class MaskedAutoencoder(nn.Module):
         # Define positional encodings
         self.encoder_positional_encoding = SinusoidalPositionalEncoding(dim=self.enc_dim)
         self.decoder_positional_encoding = SinusoidalPositionalEncoding(dim=self.dec_dim)
-        
+
         # Define transformer encoder and decoder pipelines
         enc_layer = nn.TransformerEncoderLayer(
-            d_model=self.enc_dim, 
+            d_model=self.enc_dim,
             nhead=self.enc_heads,
             dim_feedforward=int(self.enc_dim * self.enc_mlp_ratio),
-            dropout=self.enc_dropout, 
-            batch_first=True, 
+            dropout=self.enc_dropout,
+            batch_first=True,
             norm_first=True
         )
         self.encoder = nn.TransformerEncoder(enc_layer, num_layers=self.enc_depth, enable_nested_tensor=False)
         self.encoder_norm = nn.LayerNorm(enc_dim)
 
         dec_layer = nn.TransformerEncoderLayer(
-            d_model=self.dec_dim, 
+            d_model=self.dec_dim,
             nhead=self.dec_heads,
             dim_feedforward=int(self.dec_dim * self.dec_mlp_ratio),
-            dropout=self.dec_dropout, 
-            batch_first=True, 
-            norm_first=True 
+            dropout=self.dec_dropout,
+            batch_first=True,
+            norm_first=True
         )
         self.decoder = nn.TransformerEncoder(dec_layer, num_layers=self.dec_depth, enable_nested_tensor=False)
         self.decoder_norm = nn.LayerNorm(dec_dim)
@@ -106,20 +106,20 @@ class MaskedAutoencoder(nn.Module):
         self.mask_token = nn.Parameter(torch.zeros(1, 1, self.dec_dim))
         nn.init.trunc_normal_(self.mask_token, std=0.02)
 
-    def apply_preprocessors(self, x, modality, up=None):
+    def apply_preprocessors(self, x: torch.Tensor, modality, up=None):  # noqa: ANN001, ANN201
         steps = self.preprocessors[modality]
-        up = len(steps) if up is None else up
-        if up < 0 or up > len(steps):
-            raise ValueError(f"up must be between 0 and {len(steps)}, got {up}.")
+        up = len(steps) if up is None else up  # pyright: ignore[reportArgumentType]
+        if up < 0 or up > len(steps):  # pyright: ignore[reportArgumentType]
+            raise ValueError(f"up must be between 0 and {len(steps)}, got {up}.")  # pyright: ignore[reportArgumentType]
         for p in steps[:up]:
             x = p(x)
         return x
 
-    def input_spec(self):
+    def input_spec(self):  # noqa: ANN201
         return ()
 
-    def get_hyperparameters(self):
-        hp = {
+    def get_hyperparameters(self):  # noqa: ANN201
+        return {
             'token_size': self.token_size,
             'window_size': self.window_size,
             'window_step_size': self.window_step_size,
@@ -136,10 +136,9 @@ class MaskedAutoencoder(nn.Module):
             'dec_mlp_ratio': self.dec_mlp_ratio,
             'normalize': self.normalize,
         }
-        return hp
 
     # TODO: At the moment, we concatenate the channel dimension to the batch dimension, meaning we cut out different timesteps per channel
-    def random_mask(self, B, N, device):
+    def random_mask(self, B: int, N: int, device):  # noqa: ANN001, ANN201
         rand_indices = torch.stack([torch.randperm(N) for _ in range(B)], 0).to(device)
         to_keep = int((1-self.mask_fraction)*N)
         ids_keep = rand_indices[:, :to_keep]
@@ -147,14 +146,14 @@ class MaskedAutoencoder(nn.Module):
 
         return ids_keep, ids_discard
 
-    def feature_dim(self):
+    def feature_dim(self):  # noqa: ANN201
         # TODO: Correct?
         return self.window_size//2 + 1
 
-    def embed(self, x, modality):
+    def embed(self, x: torch.Tensor, modality):  # noqa: ANN001, ANN201
         return self.encode(x, modality)
 
-    def encode(self, x, modality):
+    def encode(self, x: torch.Tensor, modality):  # noqa: ANN001, ANN201
         # Project into transformer space
         B, _, N, D = x.shape
         x = rearrange(x, 'B F N D -> (B D) N F')
@@ -163,13 +162,12 @@ class MaskedAutoencoder(nn.Module):
 
         z = self.encoder(x)
         z = self.encoder_norm(z)
-        z = rearrange(z, '(B D) N F -> B N F D', D=D, B=B)
-        return z
+        return rearrange(z, '(B D) N F -> B N F D', D=D, B=B)
 
-    def forward(self, x, modality):
+    def forward(self, x: torch.Tensor, modality):  # noqa: ANN001, ANN201
         return self.reconstruct(x, modality)
 
-    def reconstruct(self, x, modality):
+    def reconstruct(self, x: torch.Tensor, modality):  # noqa: ANN001, ANN201
         # Project into transformer space
         B, _, N, D = x.shape
         x = rearrange(x, 'B F N D -> (B D) N F')

@@ -10,7 +10,6 @@ from collections.abc import Callable, Mapping, Sequence
 import numpy as np
 import pandas as pd
 
-
 EVENT_COLUMNS = ["Label", "Starttime", "Endtime"]
 SLEEP_STAGE_LABELS = ["wake", "n1", "n2", "n3", "rem", "unscored"]
 
@@ -144,7 +143,7 @@ def exclude_events_on_wake(events: pd.DataFrame, *, labels: Sequence[str], touch
     return events.loc[~(candidates & has_previous & overlaps)].copy()
 
 
-def chain_annotations(label_df, label_extra_df, patient=None, *, steps: Sequence[Callable]):
+def chain_annotations(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, patient: str | None = None, *, steps: Sequence[Callable]) -> tuple | None:
     """Run several prepare_annotations callbacks in order; None from any step rejects the recording."""
     for step in steps:
         prepared = step(label_df=label_df, label_extra_df=label_extra_df, patient=patient)

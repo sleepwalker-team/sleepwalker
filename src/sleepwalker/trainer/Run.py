@@ -16,18 +16,18 @@ import numpy as np
 import torch
 from torchinfo import summary
 
+from sleepwalker.datasets.MultiDataset import combine_datasets
+from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.deployment import save_packaged_model
 from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.models.BaseModel import ClassifierModel
-from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.models.ProbabilityCompositionModel import ProbabilityCompositionModel
+from sleepwalker.telemetry import TelemetrySink
 from sleepwalker.trainer.BatchTrainer import BatchTrainer
 from sleepwalker.trainer.utils.disk import write_json
-from sleepwalker.datasets.MultiDataset import combine_datasets
 from sleepwalker.training.execution import RepeatedViewModel
 from sleepwalker.training.loader import build_loader
-from sleepwalker.utils import LocalArtifactSink, MlflowSink, logger
-from sleepwalker.telemetry import TelemetrySink
+from sleepwalker.utils import LocalArtifactSink, MlflowSink, Sink, logger
 
 
 @dataclass
@@ -125,7 +125,7 @@ def export_final_model(cfg: RunCfg) -> None:
             logger.info(f"Exported model package to {cfg.package_path}")
 
 
-def export_final_checkpoint(cfg: RunCfg, metadata) -> None:
+def export_final_checkpoint(cfg: RunCfg, metadata: dict[str, Any]) -> None:
     """Store the selected final model together with resumable trainer state."""
     with tempfile.TemporaryDirectory(prefix="sleepwalker_final_checkpoint_") as temporary_directory:
         checkpoint_path = cfg.trainer.save_checkpoint(os.path.join(temporary_directory, "checkpoint.pt"), cfg.model, metadata=metadata)
@@ -149,7 +149,7 @@ def require_export_contract(cfg: RunCfg) -> None:
         raise ValueError("Exporting a classifier requires RunCfg.output_contract; pass the trainer's contract.")
 
 
-def run(cfg: RunCfg) -> RunResult:
+def run(cfg: RunCfg) -> RunResult:  # noqa: C901
     """Execute a prepared training run.
 
     Args:
@@ -188,7 +188,7 @@ def run(cfg: RunCfg) -> RunResult:
     result_path = os.path.join(local_artifact_path, "results.json")
     if os.path.exists(result_path):
         raise FileExistsError(f"Training result already exists: {result_path}.")
-    run_sinks = [LocalArtifactSink(local_artifact_path)]
+    run_sinks: list[Sink] = [LocalArtifactSink(local_artifact_path)]
     if cfg.use_mlflow:
         run_sinks.append(MlflowSink(tracking_uri=f"sqlite:///{os.path.join(cfg.log_path, 'mlflow.sqlite')}", experiment=cfg.experiment_name, artifact_uri=None))
     if cfg.telemetry is not None:

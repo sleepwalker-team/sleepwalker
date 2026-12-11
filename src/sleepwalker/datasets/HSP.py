@@ -1,22 +1,30 @@
 from __future__ import annotations
-import multiprocessing
 
-from typing import Sequence
+import multiprocessing
+from collections.abc import Sequence
+from os.path import basename
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
 
 from sleepwalker.datasets.events import SLEEP_STAGE_LABELS
 from sleepwalker.datasets.normalizer import ConvertUnit
-import pandas as pd
-from .Basedataset import BaseDataset, ChannelConfig
-from os.path import basename
-from pathlib import Path
-
 from sleepwalker.datasets.normalizer.EEGFilterNormalizer import EEGFilterNormalizer
 from sleepwalker.datasets.normalizer.PulseFilterNormalizer import PulseFilterNormalizer
-from sleepwalker.datasets.normalizer.RespirationFilterNormalizer import RespirationFilterNormalizer
-from sleepwalker.datasets.normalizer.SaturationFilterNormalizer import SaturationFilterNormalizer
-from sleepwalker.datasets.normalizer.SignalFilterNormalizer import SignalFilterNormalizer
+from sleepwalker.datasets.normalizer.RespirationFilterNormalizer import (
+    RespirationFilterNormalizer,
+)
+from sleepwalker.datasets.normalizer.SaturationFilterNormalizer import (
+    SaturationFilterNormalizer,
+)
+from sleepwalker.datasets.normalizer.SignalFilterNormalizer import (
+    SignalFilterNormalizer,
+)
 from sleepwalker.datasets.utils import get_edf_files_in_repo
 from sleepwalker.utils import logger
+
+from .Basedataset import BaseDataset, ChannelConfig
 
 HSP_CHANNEL_GROUPS = {
     "eeg": [
@@ -122,7 +130,7 @@ HSP_CHANNEL_GROUPS = {
         "SpO2",
         "SPO2",
     ],
-    "pulse": [ 
+    "pulse": [
         "EKG",
         "ECG",
         "ECG-LA",
@@ -324,7 +332,7 @@ def get_hsp_annotation_label_counts(annotation_path: str | Path) -> dict[str, in
     return df["Label"].value_counts().sort_index().astype(int).to_dict()  # pyright: ignore[reportReturnType]
 
 
-def hsp_normalizer(channel_name: str, sample_frequency: float):
+def hsp_normalizer(channel_name: str, sample_frequency: float):  # noqa: ANN201
     """Return a convenience normalizer for an HSP channel.
 
     The defaults below mirror the pragmatic Ruhrlandklinik helper: EEG/EOG use
@@ -373,7 +381,7 @@ def hsp_group_name(subgroup: str, grouped: bool) -> str | None:
         return "Pulse"
     return None
 
-def correct_hsp_saturation(values, *, unit, is_recording):
+def correct_hsp_saturation(values, *, unit: str | None, is_recording):  # noqa: ANN001, ANN201
     """Correct the known HSP saturation microvolt label to percent.
 
     Local HSP EDF inspection found SaO2/SpO2 percentage samples labelled uV.
@@ -392,7 +400,7 @@ def get_preprocessors(
     normalize: bool,
     override_normalize: dict[str, object | None] | None,
     sample_frequency: float,
-):
+) -> list:
     """Resolve the effective normalizer for one HSP channel."""
     value = hsp_normalizer(channel_name, sample_frequency) if normalize else None
     if override_normalize is not None:
@@ -2143,13 +2151,13 @@ class HSP(BaseDataset):
             raise ValueError(f"Expected one HSP sub-* directory in {recording_path!r}.")
         return subjects.pop()
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
 
     def supported_events(self) -> list[str]:
         return [*SLEEP_STAGE_LABELS, "apnea", "obstructive_apnea", "central_apnea", "mixed_apnea", "hypopnea", "desaturation", "arousal", "rera", "limb_movement", "other"]
 
-    def get_event_df(self, edf_path, start_datetime):
+    def get_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
         annot_path = get_hsp_annotation_path(edf_path)
         if annot_path is None:
             raise RuntimeError('No annotation file found for EDF file', basename(edf_path))

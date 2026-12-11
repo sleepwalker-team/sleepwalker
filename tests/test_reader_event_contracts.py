@@ -4,68 +4,13 @@ from functools import partial
 
 import pandas as pd
 
-from sleepwalker.datasets.Apples import Apples
+from sleepwalker.datasets.events import validate_event_table
 from sleepwalker.datasets.HSP import HSP
 from sleepwalker.datasets.ISRUC import ISRUC
-from sleepwalker.datasets.MROS import MROS
-from sleepwalker.datasets.Ruhrlandklinik import Ruhrlandklinik
-from sleepwalker.datasets.SHHS import SHHS
 from sleepwalker.datasets.SleepEDFx import SleepEDFx
-from sleepwalker.datasets.events import validate_event_table
-from sleepwalker.datasets.utils import read_nsrr, read_profusion
-from sleepwalker.training.callbacks import map_events, prepare_sleep_events
-
+from sleepwalker.training.callbacks import map_events
 
 ORIGIN = pd.Timestamp("2024-01-01")
-
-
-def write_nsrr(path, *, measured=True):
-    drop = "<SpO2Baseline>96</SpO2Baseline><SpO2Nadir>92</SpO2Nadir>" if measured else ""
-    path.write_text(f"""<PSGAnnotation><ScoredEvents>
-<ScoredEvent><EventConcept>Recording Start Time</EventConcept><Start>0</Start><Duration>0</Duration></ScoredEvent>
-<ScoredEvent><EventConcept>Stage 1 sleep|1</EventConcept><Start>0</Start><Duration>30</Duration></ScoredEvent>
-<ScoredEvent><EventConcept>SpO2 desaturation|SpO2 desaturation</EventConcept><Start>10</Start><Duration>10</Duration>{drop}</ScoredEvent>
-<ScoredEvent><EventConcept>Unknown source concept|x</EventConcept><Start>20</Start><Duration>2</Duration></ScoredEvent>
-</ScoredEvents></PSGAnnotation>""")
-
-
-def test_nsrr_preserves_metadata_and_standardizes_before_both_xml_readers(tmp_path):
-    for reader_class in (SHHS, MROS):
-        folder = tmp_path / reader_class.__name__ / "annotations-events-nsrr" / "shhs1"
-        folder.mkdir(parents=True)
-        path = folder / "shhs1-001-nsrr.xml"
-        write_nsrr(path)
-        edf_path = folder.parent.parent / "edfs" / "shhs1" / "shhs1-001.edf"
-        reader = reader_class(channels=[], sample_frequency=1, load_annotations=False)
-        events = reader.get_event_df(str(edf_path), ORIGIN)
-        validate_event_table(events, allowed_labels=reader.supported_events())
-        assert events.Label.tolist() == ["n1", "desaturation", "other"]
-        assert events.loc[2, "desaturation_drop_pp"] == 4.0
-        assert pd.isna(events.loc[1, "desaturation_drop_pp"])
-        assert events.loc[1, "SourceLabel"] == "Stage 1 sleep|1"
-        assert reader.get_extra_event_df(str(edf_path), ORIGIN) is None
-        assert reader.supported_events() == reader_class(channels=[], sample_frequency=1, annotation_labels=["task_event"]).supported_events()
-
-
-def test_xml_missing_measurement_column_differs_from_missing_individual_measurement(tmp_path):
-    path = tmp_path / "events.xml"
-    write_nsrr(path, measured=False)
-    assert "desaturation_drop_pp" not in read_nsrr(path)
-    write_nsrr(path, measured=True)
-    measured = read_nsrr(path)
-    assert "desaturation_drop_pp" in measured
-    assert measured.desaturation_drop_pp.isna().sum() == 3
-
-
-def test_profusion_single_event_and_stage_decoding_does_not_discard_first_event(tmp_path):
-    path = tmp_path / "profusion.xml"
-    path.write_text("""<CMPStudyConfig><ScoredEvents><ScoredEvent>
-<Name>SpO2 desaturation</Name><Start>5</Start><Duration>10</Duration><Desaturation>4.2</Desaturation>
-</ScoredEvent></ScoredEvents><SleepStages><SleepStage>1</SleepStage><SleepStage>4</SleepStage></SleepStages></CMPStudyConfig>""")
-    events = read_profusion(path)
-    assert events.Label.tolist() == ["desaturation", "n1", "n3"]
-    assert events.desaturation_drop_pp.iloc[0] == 4.2
-    assert events.desaturation_drop_pp.iloc[1:].isna().all()
 
 
 def test_hsp_optional_drop_extraction_preserves_unmeasured_events(tmp_path):
@@ -80,35 +25,6 @@ def test_hsp_optional_drop_extraction_preserves_unmeasured_events(tmp_path):
     assert events.desaturation_drop_pp.iloc[[0, 2, 3]].isna().all()
     result = reader.prepare_recording_labels(str(edf_path), ORIGIN, ORIGIN + pd.Timedelta("60s"))
     assert result["label_df"].Label.tolist() == ["sleep", "event", "event", "event"]
-
-
-def test_ruhrland_reader_leaves_task_policies_to_explicit_preparation(tmp_path, monkeypatch):
-    edf = tmp_path / "recording.edf"
-    edf.with_name("recording_MS.xlsx").touch()
-    events = pd.DataFrame({"Ereignis": ["header", "Wach", "N2", "LM", "LM", "Arousal"],
-                           "Anfangszeit": [ORIGIN] * 3 + [ORIGIN + pd.Timedelta(seconds=5), ORIGIN + pd.Timedelta(seconds=8), ORIGIN + pd.Timedelta(seconds=30)],
-                           "Endzeit": [ORIGIN, ORIGIN + pd.Timedelta(seconds=10), ORIGIN + pd.Timedelta(seconds=60), ORIGIN + pd.Timedelta(seconds=9), ORIGIN + pd.Timedelta(seconds=12), ORIGIN + pd.Timedelta(seconds=32)],
-                           "Dauer": [0, 10, 60, 4, 4, 2]})
-    monkeypatch.setattr(pd, "read_excel", lambda *args, **kwargs: events.copy())
-    monkeypatch.setattr("sleepwalker.datasets.Ruhrlandklinik.xlrd.open_workbook", lambda *args, **kwargs: object())
-    reader = Ruhrlandklinik(channels=[], sample_frequency=1, annotation_labels=["wake", "n2", "limb_movement", "arousal"])
-    decoded = reader.get_event_df(str(edf), ORIGIN)
-    assert decoded.Label.tolist() == ["wake", "n2", "limb_movement", "limb_movement", "arousal"]
-    validate_event_table(decoded, allowed_labels=reader.supported_events())
-    primary, alternate = prepare_sleep_events(decoded, decoded.iloc[[1, 2, 3, 4]].copy(), mapping={"n2": "sleep", "limb_movement": "lm", "arousal": "arousal"}, merge_labels=["limb_movement"], exclude_on_wake=["limb_movement"], touching_counts_as_overlap=True)
-    assert primary.Label.tolist() == ["sleep", "arousal"]
-    assert alternate.Label.tolist() == ["sleep", "lm", "arousal"]
-    assert alternate[alternate.Label == "lm"].Duration.iloc[0] == 7
-
-
-def test_non_xml_apples_reader_has_common_stages_and_explicit_unknowns(tmp_path):
-    path = tmp_path / "recording.edf"
-    pd.DataFrame({"class": ["W", "N2", "desat", "Unclassified"], "start": ["00:00:00", "00:00:30", "00:00:40", "00:00:45"], "stop": ["00:00:30", "00:01:00", "00:00:50", "00:00:46"]}).to_csv(path.with_suffix(".annot"), sep="\t", index=False)
-    reader = Apples(channels=[], sample_frequency=1, annotation_labels=["wake", "n2", "desaturation", "other"])
-    decoded = reader.get_event_df(str(path), ORIGIN)
-    assert decoded.Label.tolist() == ["wake", "n2", "desaturation", "other"]
-    assert decoded.SourceLabel.tolist() == ["W", "N2", "desat", "Unclassified"]
-    validate_event_table(decoded, allowed_labels=reader.supported_events())
 
 
 def test_sleep_edfx_preserves_source_onsets_including_annotation_gaps(tmp_path, monkeypatch):

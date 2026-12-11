@@ -10,7 +10,7 @@ from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingMo
 class WindowClassifierModel(BaseModel, EmbeddingModel, ClassifierModel):
     """Concatenate native-window embeddings and train a linear or MLP head."""
 
-    def __init__(self, *, encoder: BaseModel, classes: list[str], ts_len: int, sequence_len: int = 1, embedding_stride_samples: int | None = None, freeze_encoder: bool = True, head: str = "linear", hidden_dim: int = 256, dropout: float = 0.0):
+    def __init__(self, *, encoder: BaseModel, classes: list[str], ts_len: int, sequence_len: int = 1, embedding_stride_samples: int | None = None, freeze_encoder: bool = True, head: str = "linear", hidden_dim: int = 256, dropout: float = 0.0) -> None:
         super().__init__()
         if not isinstance(encoder, BaseModel) or not isinstance(encoder, EmbeddingModel):
             raise TypeError("encoder must be an embedding-capable BaseModel.")
@@ -52,7 +52,7 @@ class WindowClassifierModel(BaseModel, EmbeddingModel, ClassifierModel):
             self.encoder.requires_grad_(False)
             self.encoder.eval()
 
-    def train(self, mode: bool = True):
+    def train(self, mode: bool = True):  # noqa: ANN201
         """Keep a frozen encoder deterministic while training its task head."""
         super().train(mode)
         if self.freeze_encoder:

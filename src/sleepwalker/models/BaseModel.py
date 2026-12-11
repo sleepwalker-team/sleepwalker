@@ -46,11 +46,11 @@ class BaseModel(nn.Module):
             x = step(x)
         return x
 
-    def forward(self, x: torch.Tensor):
+    def forward(self, x: torch.Tensor) -> dict[str, Any] | torch.Tensor:
         """Apply preprocessors exactly once and execute the model."""
         return self.compute(self.apply_preprocessors(x))
 
-    def compute(self, x: torch.Tensor):
+    def compute(self, x: torch.Tensor):  # noqa: ANN201
         """Execute the model on an already-preprocessed tensor."""
         raise NotImplementedError(f"{self.__class__.__name__} must implement compute().")
 

@@ -9,11 +9,15 @@ files without ground-truth annotations.
 from __future__ import annotations
 
 import copy
-from typing import Callable, Optional, Sequence
+from collections.abc import Callable, Sequence
 
 import pandas as pd
 
-from sleepwalker.datasets.Basedataset import BaseDataset, ChannelConfig, prepare_tensor_sample
+from sleepwalker.datasets.Basedataset import (
+    BaseDataset,
+    ChannelConfig,
+    prepare_tensor_sample,
+)
 
 
 class UnlabelledDataset(BaseDataset):
@@ -49,8 +53,8 @@ class UnlabelledDataset(BaseDataset):
         online_max_tries: int = 128,
         rejection_strategy: str = "patient_then_global",
         n_views: int = 1,
-        prepare_channels: Optional[Callable] = None,
-        input_channels: Optional[Sequence[str]] = None,
+        prepare_channels: Callable | None = None,
+        input_channels: Sequence[str] | None = None,
         group_sampling_strategy: str = "first",
     ) -> None:
         self._init_kwargs = {
@@ -98,7 +102,7 @@ class UnlabelledDataset(BaseDataset):
     def clone(
         self,
         *,
-        channels: Optional[Sequence[ChannelConfig]] = None,
+        channels: Sequence[ChannelConfig] | None = None,
     ) -> UnlabelledDataset:
         """Return a fresh dataset template with the same configuration."""
         kwargs = dict(self._init_kwargs)

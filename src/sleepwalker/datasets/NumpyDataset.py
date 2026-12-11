@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -103,15 +103,15 @@ class NumpyDataset:
         self.initialized = True
         self.all_patients = list(meta.get("all_patients", []))
 
-    def load_array_shards(self, stem: str, mmap_mode: Optional[str], *, required: bool) -> Optional[list[np.ndarray]]:
+    def load_array_shards(self, stem: str, mmap_mode: str | None, *, required: bool) -> list[np.ndarray] | None:
         """Load one array or a set of sharded arrays from the cache directory."""
         single_path = self.cache_path / f"{stem}.npy"
         if single_path.exists():
-            return [np.load(single_path, mmap_mode=mmap_mode)]
+            return [np.load(single_path, mmap_mode=mmap_mode)]  # pyright: ignore[reportArgumentType]
 
         shard_paths = sorted(self.cache_path.glob(f"{stem}.*.npy"))
         if shard_paths:
-            return [np.load(path, mmap_mode=mmap_mode) for path in shard_paths]
+            return [np.load(path, mmap_mode=mmap_mode) for path in shard_paths]  # pyright: ignore[reportArgumentType]
 
         if required:
             raise ValueError(f"Cache array not found for '{stem}' in {self.cache_path}")
@@ -140,7 +140,7 @@ class NumpyDataset:
 
     def get_n_patients(self) -> int:
         """Return the number of distinct patient identifiers in the cache."""
-        return len(set(str(p) for shard in self.patient_shards for p in shard.tolist()))
+        return len({str(p) for shard in self.patient_shards for p in shard.tolist()})
 
     def get_input_channels(self) -> list[str]:
         """Return the cached input channel names."""
@@ -163,7 +163,7 @@ class NumpyDataset:
             return arr.tolist()
         return self.to_tensor(arr)
 
-    def __getitem__(self, idx: int) -> Dict[str, Any]:
+    def __getitem__(self, idx: int) -> dict[str, Any]:
         """Return one cached sample.
 
         Args:
@@ -181,7 +181,7 @@ class NumpyDataset:
 
         shard_idx, local_idx = self.resolve_index(idx)
 
-        item: Dict[str, Any] = {
+        item: dict[str, Any] = {
             "data": self.to_tensor(self.data_shards[shard_idx][local_idx]).float(),
             "patient": str(self.patient_shards[shard_idx][local_idx]),
             "time": pd.Timestamp(int(self.time_shards[shard_idx][local_idx])),

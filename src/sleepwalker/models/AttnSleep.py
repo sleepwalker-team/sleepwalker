@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import math
-from typing import List
+from collections.abc import Callable
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -11,7 +12,7 @@ from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingMo
 
 class SELayer(nn.Module):
     """Squeeze-and-excitation block for 1D feature maps."""
-    def __init__(self, channel, reduction=16):
+    def __init__(self, channel: int, reduction: int = 16) -> None:
         super().__init__()
         self.avg_pool = nn.AdaptiveAvgPool1d(1)
         self.fc = nn.Sequential(
@@ -21,7 +22,7 @@ class SELayer(nn.Module):
             nn.Sigmoid(),
         )
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         b, c, _ = x.size()
         y = self.avg_pool(x).view(b, c)
         y = self.fc(y).view(b, c, 1)
@@ -30,7 +31,7 @@ class SELayer(nn.Module):
 
 class SEBasicBlock(nn.Module):
     """Residual 1D block with squeeze-and-excitation."""
-    def __init__(self, inplanes, planes, stride=1, downsample=None, reduction=16):
+    def __init__(self, inplanes: int, planes: int, stride: int = 1, downsample=None, reduction: int = 16) -> None:  # noqa: ANN001
         super().__init__()
         self.conv1 = nn.Conv1d(inplanes, planes, kernel_size=3, stride=stride, padding=1)
         self.bn1 = nn.BatchNorm1d(planes)
@@ -40,7 +41,7 @@ class SEBasicBlock(nn.Module):
         self.se = SELayer(planes, reduction)
         self.downsample = downsample
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         residual = x
         out = self.relu(self.bn1(self.conv1(x)))
         out = self.se(self.bn2(self.conv2(out)))
@@ -51,7 +52,7 @@ class SEBasicBlock(nn.Module):
 
 class MRCNN(nn.Module):
     """Multi-resolution convolutional front-end used by AttnSleep."""
-    def __init__(self, in_channels, afr_reduced_cnn_size):
+    def __init__(self, in_channels: int, afr_reduced_cnn_size: int) -> None:
         super().__init__()
         drate = 0.5
         self.features1 = nn.Sequential(
@@ -86,13 +87,13 @@ class MRCNN(nn.Module):
         self.inplanes = 128
         self.AFR = self.make_layer(SEBasicBlock, afr_reduced_cnn_size, 1)
 
-    def make_layer(self, block, planes, blocks):
+    def make_layer(self, block: Callable, planes: int, blocks: int):  # noqa: ANN201
         downsample = nn.Sequential(nn.Conv1d(self.inplanes, planes, kernel_size=1, bias=False), nn.BatchNorm1d(planes))
         layers = [block(self.inplanes, planes, downsample=downsample)]
         layers += [block(planes, planes) for _ in range(1, blocks)]
         return nn.Sequential(*layers)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         x1 = self.features1(x)
         x2 = self.features2(x)
         x = torch.cat((x1, x2), dim=2)
@@ -102,7 +103,7 @@ class MRCNN(nn.Module):
 
 class MultiHeadedAttention(nn.Module):
     """Standard multi-head self-attention block."""
-    def __init__(self, h, d_model, dropout=0.1):
+    def __init__(self, h: int, d_model: int, dropout: float = 0.1) -> None:
         super().__init__()
         assert d_model % h == 0
         self.d_k = d_model // h
@@ -110,7 +111,7 @@ class MultiHeadedAttention(nn.Module):
         self.linears = nn.ModuleList([nn.Linear(d_model, d_model) for _ in range(4)])
         self.dropout = nn.Dropout(dropout)
 
-    def forward(self, query, key, value):
+    def forward(self, query: torch.Tensor, key: torch.Tensor, value: torch.Tensor) -> torch.Tensor:
         nbatches = query.size(0)
         query, key, value = [
             lin(x).view(nbatches, -1, self.h, self.d_k).transpose(1, 2)
@@ -126,7 +127,7 @@ class MultiHeadedAttention(nn.Module):
 
 class EncoderLayer(nn.Module):
     """Transformer-style encoder layer used in the temporal encoder."""
-    def __init__(self, d_model, self_attn, feed_forward, dropout):
+    def __init__(self, d_model: int, self_attn, feed_forward, dropout: float) -> None:  # noqa: ANN001
         super().__init__()
         self.self_attn = self_attn
         self.feed_forward = feed_forward
@@ -135,22 +136,21 @@ class EncoderLayer(nn.Module):
         self.dropout1 = nn.Dropout(dropout)
         self.dropout2 = nn.Dropout(dropout)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         x2 = self.norm1(x)
         x = x + self.dropout1(self.self_attn(x2, x2, x2))
         x2 = self.norm2(x)
-        x = x + self.dropout2(self.feed_forward(x2))
-        return x
+        return x + self.dropout2(self.feed_forward(x2))
 
 
 class TCE(nn.Module):
     """Stack of temporal-context encoder layers."""
-    def __init__(self, layer, N):
+    def __init__(self, layer, N: int) -> None:  # noqa: ANN001
         super().__init__()
         self.layers = nn.ModuleList([layer for _ in range(N)])
         self.norm = nn.LayerNorm(layer.self_attn.linears[0].in_features)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         for layer in self.layers:
             x = layer(x)
         return self.norm(x)
@@ -158,13 +158,13 @@ class TCE(nn.Module):
 
 class PositionwiseFeedForward(nn.Module):
     """Position-wise feed-forward layer."""
-    def __init__(self, d_model, d_ff, dropout=0.1):
+    def __init__(self, d_model: int, d_ff: int, dropout: float = 0.1) -> None:
         super().__init__()
         self.w_1 = nn.Linear(d_model, d_ff)
         self.w_2 = nn.Linear(d_ff, d_model)
         self.dropout = nn.Dropout(dropout)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.w_2(self.dropout(F.relu(self.w_1(x))))
 
 
@@ -180,7 +180,7 @@ class AttnSleep(BaseModel, EmbeddingModel, ClassifierModel):
     - Macro F1:     0.781 / 0.751
     - Cohens Kappa: 0.79 / 0.75
 
-    Notes on the paper: 
+    Notes on the paper:
       - No early stopping
       - No lr_scheduler
     """
@@ -189,13 +189,13 @@ class AttnSleep(BaseModel, EmbeddingModel, ClassifierModel):
         *,
         n_channels: int,
         ts_len: int,
-        classes: List[str] | None = None,
+        classes: list[str] | None = None,
         N: int = 2,
         d_ff: int = 80,
         h: int = 5,
         dropout: float = 0.1,
         afr_reduced_cnn_size: int = 30,
-        preprocessors=None,
+        preprocessors=None,  # noqa: ANN001
         sequence_len: int = 1,
     ) -> None:
         """Construct the AttnSleep architecture.
@@ -220,7 +220,7 @@ class AttnSleep(BaseModel, EmbeddingModel, ClassifierModel):
         self.sequence_len = int(sequence_len)
         if self.sequence_len < 1:
             raise ValueError("sequence_len must be at least 1.")
-        
+
         with torch.no_grad():
             x = torch.zeros(1, n_channels, ts_len)
             x_feat = self.mrcnn(x)

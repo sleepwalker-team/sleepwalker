@@ -62,15 +62,32 @@ pythonpath = ["src"]
 include = ["src/**/*.py", "tests/**/*.py"]
 
 [tool.ruff.lint]
-# Bugs and house rules only; formatting and line length are deliberately not checked.
-select = ["E9", "E722", "F", "B", "PLC0415"]
-ignore = [
-  "B905",  # zip() without strict=
-  "B028",  # warnings without stacklevel
+# Bugs, house rules, style and annotations. Line length and formatting are deliberately not checked.
+select = [
+  "F", "E", "W", "B",           # bugs and whitespace
+  "I",                          # import order
+  "UP", "C4", "PIE", "RET5",    # one modern way to write things
+  "ANN",                        # annotate every function
+  "PLC0415",                    # imports at the top
+  "BLE", "S110", "S112",        # no swallowed exceptions
+  "T20",                        # use the logger, not print
+  "C901",                       # functions that branch too much
 ]
+ignore = [
+  "E501",                             # line length
+  "E701", "E731",                     # compact one-liners
+  "ANN002", "ANN003", "ANN401",       # *args, **kwargs, Any
+  "B905", "B028",                     # zip() without strict=, warnings without stacklevel
+  "RET503", "RET504",
+]
+isort = { known-first-party = ["sleepwalker"], force-sort-within-sections = false }
+mccabe = { max-complexity = 15 }
+flake8-annotations = { mypy-init-return = true }
 
 [tool.ruff.lint.per-file-ignores]
-"__init__.py" = ["F401"]  # re-exports
+"__init__.py" = ["F401", "I001"]
+"src/sleepwalker/cli/*" = ["T20"]
+"tests/*" = ["ANN", "C901", "BLE", "S110"]
 
 [tool.pyright]
 include = ["src"]
@@ -81,7 +98,7 @@ typeCheckingMode = "basic"
 # method or argument stays on.
 reportIncompatibleMethodOverride = "error"
 reportMissingImports = "warning"
-reportArgumentType = false
+reportArgumentType = "error"
 reportIndexIssue = false
 reportOperatorIssue = false
 reportOptionalIterable = false

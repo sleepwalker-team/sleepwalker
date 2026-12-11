@@ -1,5 +1,8 @@
+from typing import Any
+
 import numpy as np
 import pandas as pd
+
 
 class FrequencyNoise:
     """Add Gaussian noise to the signal in the frequency domain.
@@ -14,7 +17,7 @@ class FrequencyNoise:
             component.
     """
 
-    def __init__(self, mean=0.0, std=0.1, **kwargs):
+    def __init__(self, mean: float = 0.0, std: float = 0.1, **kwargs: Any) -> None:
         self.mean = mean
         self.std = std
 

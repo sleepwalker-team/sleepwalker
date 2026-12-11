@@ -1,10 +1,12 @@
 """Window-cropping preprocessor for `[B, T, C]` tensors."""
 
-from typing import Literal
+from typing import Any, Literal
+
 import pandas as pd
 import torch
 
 from sleepwalker.models.preprocessors.Preprocessor import Preprocessor
+
 
 class Crop(Preprocessor):
     """Crop a fixed-length segment from each sequence.
@@ -14,20 +16,19 @@ class Crop(Preprocessor):
         sampling_rate: Sampling interval as a pandas-compatible timedelta.
         where: Crop anchor, one of `"left"`, `"middle"`, or `"right"`.
     """
-    def __init__(self, total_input, sampling_rate, where: Literal["left", "middle", "right"] = "middle", channels=None, **kwargs):
+    def __init__(self, total_input: str, sampling_rate: str, where: Literal["left", "middle", "right"] = "middle", channels=None, **kwargs: Any) -> None:  # noqa: ANN001
         super().__init__(channels=channels)
         self.total_input = pd.to_timedelta(total_input)
         self.sampling_rate = pd.to_timedelta(sampling_rate)
         self.where = where
         self.len = int(self.total_input / self.sampling_rate)  # ensure integer length
 
-    def update_selected(self, data:torch.Tensor):
+    def update_selected(self, data:torch.Tensor) -> None:
         """No-op warmup hook because cropping is stateless."""
-        ...
 
     def requires_warmup(self) -> bool:
         """Return whether this preprocessor requires warmup."""
-        return False 
+        return False
 
     def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
         """Crop one fixed-length segment from each input sequence."""
@@ -49,4 +50,4 @@ class Crop(Preprocessor):
 
         end = start + L
         return data[:, start:end, :]
-    
+

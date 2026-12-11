@@ -1,5 +1,8 @@
+from typing import Any
+
 import numpy as np
 import pandas as pd
+
 
 class AmplitudeScale:
     """Scale the whole sample by a random factor drawn uniformly per call.
@@ -13,7 +16,7 @@ class AmplitudeScale:
         max: Upper bound of the sampled scale factor.
     """
 
-    def __init__(self, min=1.0, max=1.1, **kwargs):
+    def __init__(self, min: float = 1.0, max: float = 1.1, **kwargs: Any) -> None:
         self.min = min
         self.max = max
 

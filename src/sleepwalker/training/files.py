@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-from collections import Counter
 import multiprocessing
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Mapping, Sequence
 
 import pandas as pd
 
 from sleepwalker.core.signal import read_edf_meta
 from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.utils import logger
-
 
 PAP_CHANNEL_PATTERNS = (
     "Druckeinstellung",
@@ -45,7 +44,7 @@ def edf_filter_result(
     if required_channel_groups or min_duration_s is not None or excluded_channels:
         try:
             metadata = read_edf_meta(edf_path)
-        except Exception:
+        except Exception:  # noqa: BLE001
             return edf_path, "metadata_error"
 
         if min_duration_s is not None and float(metadata["duration_s"]) < min_duration_s:

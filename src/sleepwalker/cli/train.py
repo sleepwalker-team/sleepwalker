@@ -84,25 +84,44 @@ from __future__ import annotations
 import argparse
 import copy
 import os
-from pathlib import Path
 import tempfile
-from typing import Any, Mapping
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
 
 os.environ.setdefault("MPLCONFIGDIR", "/tmp/sleepwalker-matplotlib")
 
 import pandas as pd
 import torch
 
-from sleepwalker.config import apply_patient_filter, build_callback, build_channel, build_component, build_factory, build_value, import_name, read_yaml, select_fold
+from sleepwalker.config import (
+    apply_patient_filter,
+    build_callback,
+    build_channel,
+    build_component,
+    build_factory,
+    build_value,
+    import_name,
+    read_yaml,
+    select_fold,
+)
 from sleepwalker.datasets.Basedataset import BaseDataset, batch_collate
 from sleepwalker.datasets.MultiDataset import combine_datasets
-from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.datasets.NumpyDataset import NumpyDataset
+from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.deployment import PackagedModel
-from sleepwalker.deployment.contract import validate_model_input, validate_output_contract
+from sleepwalker.deployment.contract import (
+    validate_model_input,
+    validate_output_contract,
+)
 from sleepwalker.trainer.BatchTrainer import BatchTrainer
+from sleepwalker.trainer.Run import (
+    RunCfg,
+    require_export_contract,
+    run,
+    seed_everything,
+)
 from sleepwalker.trainer.utils.disk import load_checkpoint
-from sleepwalker.trainer.Run import RunCfg, require_export_contract, run, seed_everything
 from sleepwalker.utils import logger
 
 #TODO: Sometimes delayed output -> review
@@ -117,7 +136,7 @@ CONFIG_FIELDS = {"seed", "fold", "data", "output_contract", "model", "trainer", 
 DRY_RUN_PATIENTS = {"train": 30, "validation": 10, "test": 10}
 
 
-def build_dataset(entry: Mapping[str, Any], output_contract=None):
+def build_dataset(entry: Mapping[str, Any], output_contract: dict[str, Any] | None = None):  # noqa: ANN201
     """Build the dataset shown in one ``data`` entry."""
     spec = {key: value for key, value in entry.items() if key not in DATA_FIELDS}
     if "channels" in spec:
@@ -131,7 +150,7 @@ def build_dataset(entry: Mapping[str, Any], output_contract=None):
     return dataset
 
 
-def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: str | None = None, input_template=None):
+def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: str | None = None, input_template=None) -> tuple:  # noqa: ANN001
     """Load patient paths and initialize every train/validation/test dataset."""
     entries = config["data"] if isinstance(config["data"], list) else [config["data"]]
     train_datasets, validation_datasets, test_datasets = [], [], []
@@ -214,7 +233,7 @@ def run_options_from_dict(config: Mapping[str, Any], dry_run: bool, fold: str | 
     return run_options
 
 
-def build_training(config: Mapping[str, Any], dry_run: bool = False):
+def build_training(config: Mapping[str, Any], dry_run: bool = False) -> tuple:
     """Build the model and trainer without opening any recording."""
     contract = config.get("output_contract")
     if contract is not None:

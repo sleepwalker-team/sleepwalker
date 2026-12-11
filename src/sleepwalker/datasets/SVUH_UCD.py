@@ -1,10 +1,14 @@
-from datetime import datetime, timedelta
-import pandas as pd
 import os
+from datetime import datetime, timedelta
+from typing import Any
+
+import pandas as pd
+
 from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.events import decode_event_labels
 
-def convert_to_datetime(row, start_date):
+
+def convert_to_datetime(row, start_date: pd.Timestamp) -> datetime:  # noqa: ANN001
     row_ts = datetime.strptime(row, '%H:%M:%S')
     hours, minutes, seconds = row_ts.hour, row_ts.minute, row_ts.second
     year, month, day = start_date.year, start_date.month, start_date.day
@@ -21,7 +25,7 @@ class SVUH_UCD(BaseDataset):
     """Dataset Summary
         Summary of core statistics for this dataset.
 
-        n_patients: 25 
+        n_patients: 25
         Durations:
             min     : 0 days 05:55:50
             max     : 0 days 07:42:39
@@ -69,28 +73,28 @@ class SVUH_UCD(BaseDataset):
             - possibl
             - possible
     """
-    def __init__(self, 
-            end_align = False,
-            **kwargs
-        ): 
+    def __init__(self,
+            end_align: bool = False,
+            **kwargs: Any
+        ) -> None:
         self.end_align = end_align
         super().__init__(**kwargs)
 
-    def has_extra_target(self):
+    def has_extra_target(self) -> bool:
         return False
 
     def supported_events(self) -> list[str]:
         return list(dict.fromkeys([*SVUH_UCD_EVENT_LABELS.values(), "other"]))
 
-    def get_event_df(self, edf_path, start_datetime):
-        repo_folder, filename = os.path.split(edf_path) 
+    def get_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
+        repo_folder, filename = os.path.split(edf_path)
         pid = filename.split('.rec')[0]
         metadata = pd.read_excel(os.path.join(repo_folder, 'SubjectDetails.xls'))
         metadata['Study Number'] = metadata['Study Number'].str.lower()
 
         # Load and map corresponding sleep labels
-        with open(os.path.join(repo_folder, f'{pid}_stage.txt'), 'r') as f:
-            sleep_stages = [line for line in f.read().splitlines()]
+        with open(os.path.join(repo_folder, f'{pid}_stage.txt')) as f:
+            sleep_stages = list(f.read().splitlines())
 
         if self.end_align:
             # Assume that scoring ends at the end of the PSG measurements

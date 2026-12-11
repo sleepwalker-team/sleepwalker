@@ -3,12 +3,12 @@
 Run these after changing a dataset reader; CI has no access to the recordings.
 """
 
-from functools import partial
 import os
+from functools import partial
 from pathlib import Path
 
-from dotenv import load_dotenv
 import pytest
+from dotenv import load_dotenv
 from torch.utils.data import DataLoader, Subset
 
 from sleepwalker.datasets.ABC import ABC
@@ -23,12 +23,12 @@ from sleepwalker.datasets.NCHSDB import NCHSDB
 from sleepwalker.datasets.Numom2b import Numom2b
 from sleepwalker.datasets.Ruhrlandklinik import Ruhrlandklinik
 from sleepwalker.datasets.SHHS import SHHS
-from sleepwalker.datasets.SVUH_UCD import SVUH_UCD
 from sleepwalker.datasets.SleepEDFx import SleepEDFx
 from sleepwalker.datasets.Stages import Stages
+from sleepwalker.datasets.SVUH_UCD import SVUH_UCD
 from sleepwalker.datasets.SyntheticDataset import SyntheticDataset
-from sleepwalker.datasets.WSC import WSC
 from sleepwalker.datasets.utils import get_edf_files_in_repo
+from sleepwalker.datasets.WSC import WSC
 from sleepwalker.trainer.utils.targets import prepare_target
 from sleepwalker.training.callbacks import map_events
 

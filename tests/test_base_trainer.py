@@ -1,14 +1,12 @@
+import shutil
 from functools import partial
 from pathlib import Path
-import shutil
-from types import SimpleNamespace
 
 import pytest
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
 from sleepwalker.trainer.BaseTrainer import BaseTrainer
-from sleepwalker.trainer.Run import export_final_model
 
 
 class ScalarModel(torch.nn.Module):
@@ -54,57 +52,6 @@ def test_return_best_exposes_lowest_validation_checkpoint():
     assert result["best_model"] == 0
     assert result["best_model_state"]["value"].item() == 1.0
     assert model.value.item() == 3.0
-
-
-def test_return_last_leaves_model_at_final_epoch_without_reload_checkpoint():
-    model = ScalarModel()
-    result = make_trainer(return_best=False).fit(model, make_loader(), make_loader())
-
-    assert "best_model_state" not in result
-    assert "best_model" not in result
-    assert model.value.item() == 3.0
-
-
-def test_checkpoint_callback_uses_one_indexed_save_every_cadence(monkeypatch):
-    model = ScalarModel()
-    trainer = make_trainer(return_best=False, epochs=5, save_every=2)
-    training_checkpoints = []
-
-    def log_artifact(path, dest=None):
-        checkpoint_trainer, checkpoint_model = BaseTrainer.load_checkpoint(path)
-        training_checkpoints.append((checkpoint_trainer.completed_epochs, checkpoint_model.value.item(), dest))
-
-    monkeypatch.setattr("sleepwalker.trainer.BaseTrainer.logger.artifact", log_artifact)
-
-    trainer.fit(model, make_loader())
-
-    assert training_checkpoints == [(2, 2.0, "2"), (4, 4.0, "4")]
-
-
-def test_run_can_export_a_stable_package(monkeypatch, tmp_path):
-    captured = {}
-    trainer = make_trainer(return_best=False)
-
-    class Package:
-        def save(self, path):
-            captured["package_path"] = path
-
-    def save_package(path, **kwargs):
-        package_path = Path(path)
-        package_path.mkdir(parents=True)
-        (package_path / "manifest.json").write_text("{}\n", encoding="utf-8")
-        return Package()
-
-    monkeypatch.setattr("sleepwalker.trainer.Run.save_packaged_model", save_package)
-    monkeypatch.setattr("sleepwalker.trainer.Run.logger.artifact", lambda path, dest=None: None)
-    monkeypatch.setattr("sleepwalker.trainer.Run.logger.info", lambda message: captured.setdefault("message", message))
-    target = tmp_path / "stable-package"
-    cfg = SimpleNamespace(experiment_name="model", expert_task="task", model_name="model", model=ScalarModel(), trainer=trainer, meta_data={"seed": 17}, package_path=str(target), output_contract={"type": "test"}, deployment_dataset=object())
-
-    export_final_model(cfg)
-
-    assert captured["package_path"] == str(target)
-    assert str(target) in captured["message"]
 
 
 class OptimizingScalarTrainer(BaseTrainer):

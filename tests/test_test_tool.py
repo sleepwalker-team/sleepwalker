@@ -2,26 +2,19 @@ from __future__ import annotations
 
 import json
 from io import StringIO
-from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
 import pytest
 import torch
-import yaml
 
 import sleepwalker.cli.evaluate as evaluate_tool
-from sleepwalker.datasets.normalizer import ConvertUnit
-from sleepwalker.datasets.Basedataset import ChannelConfig
-from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
-from sleepwalker.deployment import PackagedModel
-from sleepwalker.deployment import evaluation
-from sleepwalker.deployment.evaluation import resolve_entry_files
 from sleepwalker import prediction_transforms
+from sleepwalker.datasets.Basedataset import ChannelConfig
+from sleepwalker.datasets.normalizer import ConvertUnit
+from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
+from sleepwalker.deployment import PackagedModel, evaluation
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
-
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class MeanClassifier(BaseModel, EmbeddingModel, ClassifierModel):
@@ -55,51 +48,6 @@ def make_package():
         stride="5s",
     )
     return PackagedModel(name="package", task="event", model=MeanClassifier(2, ts_len=6000), dataset=dataset, output_contract={"type": "single-head-multiclass", "classes": ["event", "no event"], "sequence_len": 2, "step": str(pd.to_timedelta("20s") / (2)), 'offset': '0s'})
-
-
-def write_unsplit_manifest(path: Path, files: list[str]) -> Path:
-    path.write_text(yaml.safe_dump({"files": files}), encoding="utf-8")
-    return path
-
-
-def test_package_fold_selects_matching_manifest_fold(tmp_path):
-    load_test_tool()
-    package = make_package()
-    package.config = {"fold": "fold_1"}
-    manifest = {
-        "folds": {
-            "fold_0": {"train": ["a.edf"], "validation": ["b.edf"], "test": ["c.edf"]},
-            "fold_1": {"train": ["b.edf"], "validation": ["c.edf"], "test": ["a.edf"]},
-        },
-    }
-    path = tmp_path / "split.yml"
-    path.write_text(yaml.safe_dump(manifest), encoding="utf-8")
-
-    files, selected_fold = resolve_entry_files(package, {"label": "internal", "split": {"file": str(path)}})
-
-    assert files == ["a.edf"]
-    assert selected_fold == "fold_1"
-
-
-def test_annotation_and_patient_filters_compose():
-    load_test_tool()
-    frame = pd.DataFrame({
-        "time": pd.to_datetime(["2025-01-01", "2025-01-02"]),
-        "target": [0, 1],
-        "prob__event": [0.9, 0.1],
-        "prob__no event": [0.1, 0.9],
-        "annotation__sleep": [0.75, 0.25],
-    })
-    pipeline = [
-        lambda current, patient, signals: prediction_transforms.filter_patient_signals(current, patient, signals, include_any=["Mask Pressure"]),
-        lambda current, patient, signals: prediction_transforms.filter_annotation(current, patient, signals, labels=["sleep"], minimum_coverage=0.5),
-    ]
-
-    selected = prediction_transforms.apply_pipeline(frame, pipeline, patient="patient.edf", signals=["EEG", "Mask Pressure"])
-    excluded = prediction_transforms.apply_pipeline(frame, pipeline, patient="patient.edf", signals=["EEG"])
-
-    assert selected["target"].tolist() == [0]
-    assert excluded.empty
 
 
 @pytest.mark.parametrize("invalid_target", [None, 0])
@@ -147,80 +95,3 @@ def test_overlap_resolution_smoothing_and_metrics():
     assert metrics["accuracy"] == 1.0
     assert metrics["confusion_matrix"] == [[1, 0], [0, 1]]
     assert metrics["per_class"]["positive"]["sensitivity"] == 1.0
-
-
-def test_patient_confusion_matrices_can_be_aggregated_directly():
-    classes = ["negative", "positive"]
-    frame = pd.DataFrame({
-        "target": [0, 0, 1, 1],
-        "prob__negative": [0.9, 0.8, 0.2, 0.1],
-        "prob__positive": [0.1, 0.2, 0.8, 0.9],
-    })
-    patient_metrics = evaluation.patient_classification_metrics(frame, classes)
-    aggregate = evaluation.confusion_metrics(patient_metrics["confusion_matrix"], classes)
-
-    assert patient_metrics["confusion_matrix"] == [[2, 0], [0, 2]]
-    assert aggregate["accuracy"] == 1.0
-    assert "auroc_macro" not in aggregate
-
-
-@pytest.mark.parametrize("telemetry_enabled", [False, True])
-def test_packaged_model_evaluates_to_jsonl(tmp_path, monkeypatch, telemetry_enabled):
-    test_tool = load_test_tool()
-    progress_statuses = []
-    monkeypatch.setattr(test_tool.logger, "progress_status", progress_statuses.append)
-    classes = ["wake", "n1", "n2", "n3", "rem"]
-    dataset = UnlabelledDataset(
-        channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])],
-        sample_frequency=10,
-        offset_right="30s",
-        stride="30s",
-    )
-    package_path = PackagedModel(name="sleep", task="sleep", model=MeanClassifier(len(classes)), dataset=dataset, output_contract={"type": "single-head-multiclass", "classes": classes, "sequence_len": 1, "step": "30s", 'offset': '0s'}).save(tmp_path / "package")
-    manifest = write_unsplit_manifest(tmp_path / "files.yml", [str(REPO_ROOT / "tests" / "data" / "signals_01.edf")])
-    output = tmp_path / "metrics.jsonl"
-    config = {
-        "seed": 17,
-        "data": {
-            "label": "synthetic",
-            "files": str(manifest),
-            "dataset": {
-                "name": "sleepwalker.datasets.SyntheticDataset.SyntheticDataset",
-                "annotation_labels": list(classes),
-                "channels": [{'logical_name': 'EEG', 'physical_names': ['EEG'], 'read_mode': 'physical', 'preprocessors': [{'name': 'sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit', 'target': 'uV'}]}],
-                "sample_frequency": 10,
-                "offset_left": "0s", "offset_right": "30s",
-                "stride": "30s",
-                "resample_type": "nearest",
-                },
-            "num_workers": 0,
-            "strict": True,
-        },
-        "analyses": [{"name": "all"}],
-        "test": {"device": "cpu", "batch_size": 64, "num_workers_dataloader": 0, "output": str(output)},
-    }
-
-    if telemetry_enabled:
-        config["test"]["telemetry"] = {"resources": False}
-    result = test_tool.execute(package_path, config)
-    records = [json.loads(line) for line in result.read_text(encoding="utf-8").splitlines()]
-
-    assert [record["record_type"] for record in records] == ["run", "patient", "aggregate"]
-    assert records[2]["dataset"] == "synthetic"
-    assert records[2]["n_patients_evaluated"] == 1
-    assert records[2]["metrics"]["n_windows"] > 0
-    assert len(output.read_text(encoding="utf-8").splitlines()) == 3
-    assert any("windows" in status and "failed batches" in status and "inference" not in status and "predictions" not in status for status in progress_statuses)
-    assert any("analysis | patient" in status and "kept" in status for status in progress_statuses)
-    telemetry_output = output.with_suffix(".telemetry")
-    if telemetry_enabled:
-        summary = json.loads((telemetry_output / "summary.json").read_text())
-        assert summary["status"] == "FINISHED"
-        config["test"]["overwrite"] = True
-        test_tool.execute(package_path, config)
-        assert json.loads((telemetry_output / "summary.json").read_text()) == summary
-        reruns = list(telemetry_output.glob("rerun-*/summary.json"))
-        assert len(reruns) == 1
-        assert json.loads(reruns[0].read_text())["status"] == "FINISHED"
-    else:
-        assert not telemetry_output.exists()

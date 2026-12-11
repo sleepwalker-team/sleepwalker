@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import random
-from typing import Sequence
+from collections.abc import Callable, Sequence
+from pathlib import Path
 
 import yaml
 
@@ -19,7 +19,7 @@ def find_edf_files(root: str | Path) -> list[str]:
     return sorted(str(path) for path in Path(root).resolve().rglob("*") if path.is_file() and path.suffix.lower() == ".edf")
 
 
-def build_holdout(files: list[str], fractions: tuple[float, float, float], seed: str, dataset=BaseDataset) -> dict:
+def build_holdout(files: list[str], fractions: tuple[float, float, float], seed: str, dataset: Callable = BaseDataset) -> dict:
     train_fraction, validation_fraction, test_fraction = fractions
     if min(fractions) < 0 or abs(sum(fractions) - 1.0) > 1e-8:
         raise ValueError("Train, validation, and test fractions must be non-negative and sum to 1.")
@@ -37,7 +37,7 @@ def build_holdout(files: list[str], fractions: tuple[float, float, float], seed:
     return {"seed": seed, "folds": {"holdout": split}}
 
 
-def build_cross_validation(files: list[str], n_folds: int, seed: str, dataset=BaseDataset) -> dict:
+def build_cross_validation(files: list[str], n_folds: int, seed: str, dataset: Callable = BaseDataset) -> dict:
     if n_folds < 3:
         raise ValueError("Cross-validation requires at least three folds so train, validation, and test are disjoint.")
     identities = {path: dataset.identify_patient(path) for path in files}

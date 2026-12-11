@@ -2,19 +2,24 @@
 import os
 import shutil
 import tempfile
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
+
 import numpy as np
-from sklearn.metrics import confusion_matrix
-from sklearn.linear_model import LogisticRegression
 import torch
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import confusion_matrix
 from torch.utils.data import DataLoader
 
-from sleepwalker.utils import logger
 from sleepwalker.trainer.BaseTrainer import build_lr_scheduler
-from sleepwalker.trainer.utils import cohen_kappa_from_confusion_matrix, f1_score_from_confusion_matrix
+from sleepwalker.trainer.utils import (
+    cohen_kappa_from_confusion_matrix,
+    f1_score_from_confusion_matrix,
+)
+from sleepwalker.utils import logger
 
 
-def store_checkpoint(model, optimizer, scheduler, folder):
+def store_checkpoint(model: Any, optimizer: torch.optim.Optimizer, scheduler: torch.optim.lr_scheduler.LRScheduler, folder: str) -> str:
     os.makedirs(folder, exist_ok=True)
     torch.save(model.state_dict(), os.path.join(folder, "model.pt"))
     torch.save(optimizer.state_dict(), os.path.join(folder, "optimizer.pt"))
@@ -22,18 +27,18 @@ def store_checkpoint(model, optimizer, scheduler, folder):
         torch.save(scheduler.state_dict(), os.path.join(folder, "scheduler.pt"))
     return folder
 
-def masked_mse(y_pred, y_true, mask):
+def masked_mse(y_pred: torch.Tensor, y_true: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
     sq_err = (y_pred - y_true)**2
     mask_expanded = mask.expand_as(sq_err)
     return (sq_err * mask_expanded).sum() / mask_expanded.sum().clamp(min=1)
 
-def masked_mean(feats, channel_mask):
+def masked_mean(feats, channel_mask):  # noqa: ANN001, ANN201
     while channel_mask.dim() < feats.dim():
         channel_mask = channel_mask.unsqueeze(1)
     mask = channel_mask.to(feats.dtype)
     return (feats * mask).sum(-1) / mask.sum(-1).clamp(min=1)
 
-def center_per_patient(X, patient_ids):
+def center_per_patient(X, patient_ids):  # noqa: ANN001, ANN201
     unique_ids = torch.unique(patient_ids)
     for uid in unique_ids:
         mask = patient_ids == uid
@@ -49,29 +54,29 @@ class MaskedAutoencoderTrainer:
         device: str = "cuda:0",
         warmup_device: str = "cpu",
         save_every: int = 1,
-        downstream_tasks = None,
-        lr_scheduler: Optional[Callable[[torch.optim.Optimizer], torch.optim.lr_scheduler.LRScheduler]] = None,
-        early_stopping: Optional[int] = None,
-        groups=None,
-    ):
+        downstream_tasks = None,  # noqa: ANN001
+        lr_scheduler: Callable[[torch.optim.Optimizer], torch.optim.lr_scheduler.LRScheduler] | None = None,
+        early_stopping: int | None = None,
+        groups: list[str] | None = None,
+    ) -> None:
         self.epochs = epochs
         self.save_every = save_every
         self.early_stopping_patience = early_stopping
         self.device = device
         self.warmup_device = warmup_device
-        
+
         self.optimizer_fn = optimizer
         self.lr_scheduler_fn = lr_scheduler
 
         # Normalize class names once or keep original; here we keep original
         self.classes = classes
-        self.num_classes = len(classes)  
-        
+        self.num_classes = len(classes)
+
         self.loss_function = masked_mse
         if downstream_tasks is None:
             self.downstream_tasks = {}
         else:
-            self.downstream_tasks = downstream_tasks 
+            self.downstream_tasks = downstream_tasks
 
         self.groups = groups
         self.best_model_idx = None
@@ -80,32 +85,32 @@ class MaskedAutoencoderTrainer:
         self.epoch_step = 0
         self.last_folder = None
 
-    def metrics_from_cm(self, cm: np.ndarray, mode: str, scope: str = "batch"):
-        """Centralized metric logging from confusion matrix."""  
-        total = cm.sum()  
-        if total == 0:  
-            return  
-        
-        acc = cm.trace() / total * 100.0  
-        f1_micro = f1_score_from_confusion_matrix(cm, macro=False)  
-        f1_macro = f1_score_from_confusion_matrix(cm, macro=True)  
-        kappa = cohen_kappa_from_confusion_matrix(cm)  
+    def metrics_from_cm(self, cm: np.ndarray, mode: str, scope: str = "batch"):  # noqa: ANN201
+        """Centralized metric logging from confusion matrix."""
+        total = cm.sum()
+        if total == 0:
+            return None
+
+        acc = cm.trace() / total * 100.0
+        f1_micro = f1_score_from_confusion_matrix(cm, macro=False)
+        f1_macro = f1_score_from_confusion_matrix(cm, macro=True)
+        kappa = cohen_kappa_from_confusion_matrix(cm)
 
         metrics = {}
-        metrics[f"{scope}/{mode}/accuracy"] = acc  
-        metrics[f"{scope}/{mode}/f1_micro"] = f1_micro  
-        metrics[f"{scope}/{mode}/f1_macro"] = f1_macro  
-        metrics[f"{scope}/{mode}/coehns_kappa"] = kappa  
-        
-        return metrics 
+        metrics[f"{scope}/{mode}/accuracy"] = acc
+        metrics[f"{scope}/{mode}/f1_micro"] = f1_micro
+        metrics[f"{scope}/{mode}/f1_macro"] = f1_macro
+        metrics[f"{scope}/{mode}/coehns_kappa"] = kappa
 
-    def log_loss(self, loss, mode, scope='batch', step=0):
-        logger.metric(f"{scope}/{mode}/loss", loss, step=step) 
+        return metrics
+
+    def log_loss(self, loss, mode, scope: str = 'batch', step: int = 0) -> None:  # noqa: ANN001
+        logger.metric(f"{scope}/{mode}/loss", loss, step=step)
 
     def warmup_preprocessors(self, model: torch.nn.Module, data_loader:DataLoader, device:str = "cuda") -> torch.nn.Module:
         model.to(device)
         total_batches = len(data_loader)
-        batch_size = data_loader.batch_size  
+        batch_size = data_loader.batch_size
 
         if batch_size is None:
             raise ValueError("batch_size should not be None here.")
@@ -115,19 +120,19 @@ class MaskedAutoencoderTrainer:
             if batch is None:
                 continue
             for modality in self.groups:
-                for idx in range(len(model.preprocessors[modality])):
-                    if model.preprocessors[modality][idx].requires_warmup():  # pyright: ignore[reportAttributeAccessIssue]
-                            x = batch[f'data_{modality}'] 
+                for idx in range(len(model.preprocessors[modality])):  # pyright: ignore[reportArgumentType]
+                    if model.preprocessors[modality][idx].requires_warmup():  # pyright: ignore[reportArgumentType, reportAttributeAccessIssue]
+                            x = batch[f'data_{modality}']
                             x = model.apply_preprocessors(x, modality, idx)  # pyright: ignore[reportCallIssue]
-                            model.preprocessors[modality][idx].update(x)  # pyright: ignore[reportAttributeAccessIssue]
+                            model.preprocessors[modality][idx].update(x)  # pyright: ignore[reportArgumentType, reportAttributeAccessIssue]
             logger.progress_advance(batch_size)
         logger.progress_close()
 
         return model
 
-    def run_epoch(self, loader, opt, model, prefix="", lr_scheduler=None):
+    def run_epoch(self, loader: Any, opt: torch.optim.Optimizer | None, model: Any, prefix: str = "", lr_scheduler: torch.optim.lr_scheduler.LRScheduler | None = None) -> dict[str, float]:
         logger.progress_start(total=len(loader) * loader.batch_size, desc=prefix, leave=True)
-        
+
         loss_sum = 0
         loss_weight_sum = 0
         cnt = 0
@@ -159,7 +164,7 @@ class MaskedAutoencoderTrainer:
             y_pred = torch.cat(y_pred, -1)
             mask = torch.cat(mask, -1)
             loss = self.loss_function(y_pred, y_true, mask)
-            
+
             if opt is not None:
                 loss.backward()
                 opt.step()
@@ -172,9 +177,9 @@ class MaskedAutoencoderTrainer:
 
             step = self.steps[mode]
             logger.metrics({f'batch_{mode}_step': step, f'batch/loss/{mode}': curr_loss}, 0, '')
-            
+
             desc = f"{prefix:<12} {loss_sum/loss_weight_sum:2.4f}"
-            
+
             self.steps[mode] += 1
             logger.progress_status(desc)
             logger.progress_advance(loader.batch_size)
@@ -189,7 +194,7 @@ class MaskedAutoencoderTrainer:
         return {f'epoch/loss/{mode}': epoch_loss}
 
     @torch.inference_mode()
-    def run_downstream_tasks(self, val_loader, test_loader, model):
+    def run_downstream_tasks(self, val_loader: Any, test_loader: Any, model: Any):  # noqa: ANN201
         downstream_metrics = {}
         model.eval()
         logger.progress_start(total=len(val_loader) * val_loader.batch_size, desc='Embed VAL', leave=True)
@@ -263,12 +268,12 @@ class MaskedAutoencoderTrainer:
             X_train_embeddings = np.concatenate([X_train[emb_key][:, _from:_to].mean(1).cpu().numpy() for emb_key in self.downstream_tasks[k]['embeddings']], -1)
             X_test_embeddings = np.concatenate([X_test[emb_key][:, _from:_to].mean(1).cpu().numpy() for emb_key in self.downstream_tasks[k]['embeddings']], -1)
             clf_metrics = self.run_classification(X_train_embeddings, X_test_embeddings, y_train[k], y_test[k], cfg, label=k)
-            downstream_metrics.update(clf_metrics)  # pyright: ignore[reportCallIssue]
-        
+            downstream_metrics.update(clf_metrics)  # pyright: ignore[reportArgumentType, reportCallIssue]
+
         return downstream_metrics
 
     @torch.inference_mode()
-    def run_classification(self, X_train, X_test, y_train, y_test, cfg, label='sleep'):
+    def run_classification(self, X_train, X_test, y_train, y_test, cfg, label: str = 'sleep'):  # noqa: ANN001, ANN201
         if len(cfg['class_weights']) > 0:
             clf = LogisticRegression(max_iter=10000, class_weight=cfg['class_weights'])
         else:
@@ -276,10 +281,9 @@ class MaskedAutoencoderTrainer:
         clf.fit(X_train, y_train)
         y_pred = clf.predict(X_test)
         cm = confusion_matrix(y_test, y_pred)
-        metrics = self.metrics_from_cm(cm, mode=label, scope='epoch')
-        return metrics
-    
-    def fit(self, model: torch.nn.Module, train_loader, val_loader=None, test_loader=None, warmup_loader=None):
+        return self.metrics_from_cm(cm, mode=label, scope='epoch')
+
+    def fit(self, model: torch.nn.Module, train_loader: Any, val_loader: Any = None, test_loader: Any = None, warmup_loader=None) -> None:  # noqa: ANN001
         opt = self.optimizer_fn(model)
 
         lr_scheduler, scheduler_per_batch = build_lr_scheduler(self.lr_scheduler_fn, opt, self.epochs, len(train_loader))
@@ -291,7 +295,7 @@ class MaskedAutoencoderTrainer:
         logger.context("Warmup preprocessors")
         if warmup_loader is None:
             warmup_loader = train_loader
-        self.warmup_preprocessors(model, warmup_loader, self.warmup_device) 
+        self.warmup_preprocessors(model, warmup_loader, self.warmup_device)
         logger.uncontext()
 
         model = model.to(self.device)
@@ -311,8 +315,8 @@ class MaskedAutoencoderTrainer:
 
             if self.save_every > 0 and (epoch % self.save_every == 0) and epoch > 0:
                 logger.info(f"Logging intermediate model after {epoch} epochs.")
-                
-                self.last_folder = store_checkpoint(model, opt, lr_scheduler, tempfile.mkdtemp(prefix=f"checkpoint_epoch_{epoch}_"))
+
+                self.last_folder = store_checkpoint(model, opt, lr_scheduler, tempfile.mkdtemp(prefix=f"checkpoint_epoch_{epoch}_"))  # pyright: ignore[reportArgumentType]
                 logger.artifact(path=os.path.join(self.last_folder, "model.pt"), dest=f"{epoch}")
                 logger.artifact(path=os.path.join(self.last_folder, "optimizer.pt"), dest=f"{epoch}")
                 if lr_scheduler:
@@ -324,7 +328,7 @@ class MaskedAutoencoderTrainer:
             if val_loader is not None:
                 model.eval()
                 with torch.inference_mode():
-                    val_metrics = self.run_epoch(val_loader, None, model, f"VAL [{epoch+1}/{self.epochs}]") 
+                    val_metrics = self.run_epoch(val_loader, None, model, f"VAL [{epoch+1}/{self.epochs}]")
                 val_losses.append(val_metrics['epoch/loss/val'])
 
                 epoch_metrics.update(val_metrics)
@@ -332,19 +336,19 @@ class MaskedAutoencoderTrainer:
                 if test_loader is not None:
                     downstream_metrics = self.run_downstream_tasks(val_loader, test_loader, model)
                     epoch_metrics.update(downstream_metrics)
-            
+
                 imin = np.argmin(val_losses)
                 if self.best_model_idx is None or imin != self.best_model_idx:
                     if self.best_checkpoint is not None:
                         logger.info(f"Found old best model in {self.best_checkpoint}. Deleting it")
                         shutil.rmtree(self.best_checkpoint)
-                    
-                    self.best_checkpoint = store_checkpoint(model, opt, lr_scheduler, tempfile.mkdtemp(prefix="sleepwalker_best_model_")) 
+
+                    self.best_checkpoint = store_checkpoint(model, opt, lr_scheduler, tempfile.mkdtemp(prefix="sleepwalker_best_model_"))  # pyright: ignore[reportArgumentType]
                     self.best_model_idx = imin
 
                 if self.early_stopping_patience and (epoch - imin >= self.early_stopping_patience):
-                    logger.info(f"Early stopping after {epoch} epochs - best epoch was {imin}") 
+                    logger.info(f"Early stopping after {epoch} epochs - best epoch was {imin}")
                     return
-            
+
             logger.metrics(epoch_metrics, 0, '')
             self.epoch_step += 1

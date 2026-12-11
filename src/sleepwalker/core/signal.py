@@ -7,22 +7,22 @@ for some read paths and for one repair path in ``fix_edf_header``.
 
 from __future__ import annotations
 
-from collections import defaultdict
-from contextlib import redirect_stdout
-from fractions import Fraction
 import io
 import os
-from typing import Any, Dict, Hashable, List, Mapping, Optional, Sequence, Union
+from collections import defaultdict
+from collections.abc import Hashable, Mapping, Sequence
+from contextlib import redirect_stdout
+from fractions import Fraction
+from typing import Any
 
+import mne
 import numpy as np
 import pandas as pd
 import pyedflib
 from pyedflib import DO_NOT_CHECK_FILE_SIZE, DO_NOT_READ_ANNOTATIONS, EdfReader
-import mne 
 from scipy.signal import resample_poly
 
 from sleepwalker.utils import logger
-
 
 UNIT_DEFINITIONS = {
     "v": ("voltage", 1.0),
@@ -53,7 +53,7 @@ def normalize_unit(unit: str) -> str:
 
 
 def unit_conversion_factor(
-    source_unit: Optional[str],
+    source_unit: str | None,
     target_unit: str,
     *,
     assume_if_missing: bool,
@@ -84,7 +84,7 @@ def unit_conversion_factor(
     return source_scale / target_scale
 
 
-def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = False) -> bool:
+def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False) -> bool:  # noqa: C901
     """
     Attempt to repair common header and consistency issues in an EDF file.
 
@@ -114,18 +114,18 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
     - Always verify the output file manually for scientific use.
     """
 
-    def format_float(x, l):
-        s = f"{x:.{l}g}"
-        if len(s) <= l:
-            return f"{s:<{l}}"
-        if s[l - 1] == ".":
-            return s[: l - 1] + " "
-        return s[:l]
+    def format_float(x: float, width: int) -> str:
+        s = f"{x:.{width}g}"
+        if len(s) <= width:
+            return f"{s:<{width}}"
+        if s[width - 1] == ".":
+            return s[: width - 1] + " "
+        return s[:width]
 
-    def format_int(x, l):
-        return f"{x:<{l}}"[:l]
+    def format_int(x: int, width: int) -> str:
+        return f"{x:<{width}}"[:width]
 
-    def load_edf(path):
+    def load_edf(path: str):  # noqa: ANN202
         fields = {}
         with open(path, "rb") as f:
             fields["version"] = f.read(8).decode()
@@ -141,7 +141,7 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
             fields["num_signals"] = ns
 
             # signal headers
-            def read_block(size):
+            def read_block(size: int):  # noqa: ANN202
                 return [f.read(size).decode() for _ in range(ns)]
 
             fields["sig_label"] = read_block(16)
@@ -173,7 +173,7 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
 
         return fields
 
-    def save_edf(path, fields):
+    def save_edf(path: str, fields) -> None:  # noqa: ANN001
         with open(path, "wb") as f:
             for x in [
                 "version",
@@ -207,7 +207,7 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
 
             f.write(fields["rest"])
 
-    def check_if_readable(path):
+    def check_if_readable(path: str) -> bool | None:
         try:
             reader = EdfReader(path)
             reader.close()
@@ -216,13 +216,13 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
             logger.info(str(e))
             return False
 
-    def try_fix_via_mne(path, path_out):
+    def try_fix_via_mne(path: str, path_out) -> bool | None:  # noqa: ANN001
         try:
             raw = mne.io.read_raw_edf(path, preload=False, verbose="ERROR")
             raw.export(path_out, fmt="edf", physical_range=(-32768, 32767), verbose="ERROR", overwrite=True)
             logger.info("Re-exported via MNE to fix remaining structural inconsistencies.")
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.info(f"MNE fallback failed: {e}")
             return False
 
@@ -278,7 +278,7 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
         check_if_readable(path_in)
         try:
             _ = mne.io.read_raw_edf(path_in, preload=False, verbose="ERROR")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.info(f"MNE read test failed: {e}")
 
         return False
@@ -299,12 +299,12 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
     else:
         logger.info(f"{name}: still not readable after fix")
 
-    return readable
+    return readable  # pyright: ignore[reportReturnType]
 
 def read_edf_meta(
-    edf: Union[str, os.PathLike, pyedflib.EdfReader],
+    edf: str | os.PathLike | pyedflib.EdfReader,
     verbose: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Read basic metadata for an EDF file or already-open reader.
 
     Args:
@@ -352,11 +352,11 @@ def read_edf_meta(
             "units": units,
             "source": "pyedflib",
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         if verbose:
             logger.warning(f"pyEDFlib failed to read {edf}: {e}")
 
-        raw = mne.io.read_raw_edf(edf, preload=False, verbose="ERROR")
+        raw = mne.io.read_raw_edf(edf, preload=False, verbose="ERROR")  # pyright: ignore[reportArgumentType]
 
         labels = raw.ch_names
         fs = {lab: float(raw.info["sfreq"]) for lab in labels}
@@ -370,8 +370,8 @@ def read_edf_meta(
             end = start + pd.to_timedelta(f"{duration_s}s")
 
         return {
-            "start": pd.Timestamp(start).tz_localize(None),
-            "end": pd.Timestamp(end).tz_localize(None),
+            "start": pd.Timestamp(start).tz_localize(None),  # pyright: ignore[reportArgumentType]
+            "end": pd.Timestamp(end).tz_localize(None),  # pyright: ignore[reportArgumentType]
             "duration_s": duration_s,
             "signals": labels,
             "fs": fs,
@@ -382,7 +382,7 @@ def read_edf_meta(
         if close_after:
             try:
                 f.close()
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 pass
 
 def edf_calibration(header: Mapping) -> tuple[float, float]:
@@ -428,11 +428,11 @@ def polyphase_resample_frame(frame: pd.DataFrame, source_frequency: float, targe
     return pd.DataFrame(values, columns=frame.columns, index=index)
 
 
-def read_edf_native(
-    edf: Union[str, os.PathLike, pyedflib.EdfReader],
+def read_edf_native(  # noqa: C901
+    edf: str | os.PathLike | pyedflib.EdfReader,
     channels: Sequence[str],
-    start: Optional[pd.Timestamp],
-    end: Optional[pd.Timestamp],
+    start: pd.Timestamp | None,
+    end: pd.Timestamp | None,
     verbose: bool = False,
     *,
     read_mode: str | Mapping[str, str] = "physical",
@@ -505,7 +505,7 @@ def read_edf_native(
         if close_after and reader is not None:
             try:
                 reader.close()
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 pass
 
 
@@ -516,8 +516,8 @@ def resample_native_signals(
     end: pd.Timestamp,
     frequency: float,
     how: str = "nearest",
-    index: Optional[pd.DatetimeIndex] = None,
-    origin: Optional[pd.Timestamp] = None,
+    index: pd.DatetimeIndex | None = None,
+    origin: pd.Timestamp | None = None,
 ) -> pd.DataFrame:
     """Slice one logical window from native signals and resample it.
 
@@ -567,10 +567,10 @@ def resample_native_signals(
 
 
 def edf_to_df(
-    edf: Union[str, os.PathLike, pyedflib.EdfReader],
-    channels: List[str],
-    start: Optional[pd.Timestamp],
-    end: Optional[pd.Timestamp],
+    edf: str | os.PathLike | pyedflib.EdfReader,
+    channels: list[str],
+    start: pd.Timestamp | None,
+    end: pd.Timestamp | None,
     frequency: float,
     how: str = "nearest",
     verbose: bool = False,

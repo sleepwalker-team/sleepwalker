@@ -116,12 +116,12 @@ python -m pip install -e ".[dev]"
 make check
 ```
 
-This runs Ruff (bugs and house rules, no formatting), Pyright, `sleepwalker check` on the example configurations, and the tests. Each part also runs alone: `make lint`, `make types`, `make configs`, `make test`.
+This runs Ruff (style, imports, annotations, swallowed exceptions; no formatting or line length), Pyright, `sleepwalker check` on the example configurations, and the tests. Each part also runs alone: `make lint`, `make types`, `make configs`, `make test`.
 
-Pyright's noisiest pandas and torch rules are off; the rest catch invented names, methods and arguments. If one line is a false alarm, mark that line with `# pyright: ignore[rule]` instead of turning a rule off.
+New functions need type annotations, which Pyright checks at every call. Older functions without them carry a `# noqa`; remove it when you annotate one. Pyright's noisiest pandas and torch rules are off. If one line is a false alarm, mark that line with `# pyright: ignore[rule]` instead of turning a rule off.
 
 ## What to test
 
-Add a test when a mistake would change results without crashing: target construction, timing, units, patient splits, metrics, and saved models. A bug fix comes with the test that would have caught it. Do not test constructors, error wording, or anything Pyright already checks.
+The suite is small on purpose and runs in seconds. Add a test only when a mistake would change results without crashing: target construction, timing, units, patient splits, metrics, and saved models. Do not test constructors, error wording, or anything Pyright already checks.
 
 `tests/test_real_datasets.py` reads a few batches from real recordings. Set the paths it names, such as `SHHS_PATH`, and run it after changing a dataset reader. CI cannot.

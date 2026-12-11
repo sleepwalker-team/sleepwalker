@@ -1,7 +1,9 @@
-import numpy as np
-import pandas as pd
 import random
 from typing import Literal
+
+import numpy as np
+import pandas as pd
+
 
 class TimeShiftAndCrop:
     """Randomly time-shift a signal and crop a fixed-duration segment.
@@ -29,12 +31,12 @@ class TimeShiftAndCrop:
 
     def __init__(
         self,
-        output_size,
-        sampling_frequency,
-        max_shift,
-        fill='closest',
+        output_size,  # noqa: ANN001
+        sampling_frequency,  # noqa: ANN001
+        max_shift,  # noqa: ANN001
+        fill: str = 'closest',
         crop_pos: Literal["left", "middle", "right"] = "middle",
-    ):
+    ) -> None:
         self.output_size = pd.to_timedelta(output_size)
         self.sampling_frequency = sampling_frequency
         self.max_shift = pd.to_timedelta(max_shift)
@@ -80,6 +82,5 @@ class TimeShiftAndCrop:
             raise ValueError(f"Invalid crop location: {self.crop_pos}")
 
         end = start + L
-        cropped = X.iloc[start:end].copy()
+        return X.iloc[start:end].copy()
 
-        return cropped

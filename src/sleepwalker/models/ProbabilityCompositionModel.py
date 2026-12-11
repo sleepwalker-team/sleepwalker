@@ -1,6 +1,7 @@
 """Exchangeable probability composition with task-specific correction heads."""
 
 from copy import deepcopy
+from typing import Any
 
 import torch
 
@@ -17,7 +18,7 @@ class ProbabilityCompositionModel(BaseModel, ClassifierModel):
     loading, timestamps, and dataset construction belong to deployment.composition.
     """
 
-    def __init__(self, *, experts, input_shapes, native_lengths, outputs, output_resamplers, resamplers, regime, context_init_std=0.005):
+    def __init__(self, *, experts: dict[str, Any], input_shapes: dict[str, Any], native_lengths: dict[str, int], outputs: dict[str, Any], output_resamplers: dict[str, Any], resamplers: dict[str, Any], regime: str, context_init_std: float = 0.005) -> None:
         super().__init__()
         if regime not in {"frozen", "task-local", "joint"}:
             raise ValueError("regime must be frozen, task-local, or joint.")
@@ -47,16 +48,16 @@ class ProbabilityCompositionModel(BaseModel, ClassifierModel):
             self.experts.requires_grad_(False)
             self.experts.eval()
 
-    def train(self, mode=True):
+    def train(self, mode: bool = True):  # noqa: ANN201
         super().train(mode)
         if self.regime == "frozen":
             self.experts.eval()
         return self
 
-    def input_spec(self):  # pyright: ignore[reportIncompatibleMethodOverride]
+    def input_spec(self) -> tuple:  # pyright: ignore[reportIncompatibleMethodOverride]
         return self.input_shapes, {"layout": "mapping", "inputs": list(self.expert_names)}
 
-    def compute(self, x):
+    def compute(self, x: dict[str, Any]) -> dict[str, Any]:  # pyright: ignore[reportIncompatibleMethodOverride]
         if set(x) != set(self.expert_names):
             raise ValueError(f"Probability composition expected inputs {self.expert_names}, got {sorted(x)}.")
         logits, probabilities = {}, {}
@@ -80,5 +81,5 @@ class ProbabilityCompositionModel(BaseModel, ClassifierModel):
             for target in self.expert_names
         }
 
-    def communication_scalars(self):
+    def communication_scalars(self):  # noqa: ANN201
         return sum(output["sequence_len"] * sum(len(self.outputs[source]["classes"]) for source in self.expert_names if source != target) for target, output in self.outputs.items())

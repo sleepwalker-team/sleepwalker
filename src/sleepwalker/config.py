@@ -1,17 +1,17 @@
 """Shared YAML-to-Python construction helpers for repository command-line tools."""
 
-from functools import partial
 import importlib
 import inspect
-from pathlib import Path
 import re
-from typing import Any, Mapping
+from collections.abc import Mapping
+from functools import partial
+from pathlib import Path
+from typing import Any
 
 import yaml
 
 from sleepwalker.datasets.Basedataset import ChannelConfig
 from sleepwalker.datasets.events import chain_annotations
-
 
 CONTEXT_FIELDS = {"output_contract", "outputs", "dataset", "classes", "input_channels", "n_channels", "ts_len", "sampling_frequency", "sequence_len"}
 
@@ -122,7 +122,7 @@ def build_channel(spec: Mapping[str, Any]) -> ChannelConfig:
     return ChannelConfig(**arguments)
 
 
-def apply_patient_filter(spec: str | Mapping[str, Any] | list, patients: list[str], dataset, num_workers: int = 1) -> list[str]:
+def apply_patient_filter(spec: str | Mapping[str, Any] | list, patients: list[str], dataset: Any, num_workers: int = 1) -> list[str]:
     """Apply configured filters in order to paths already assigned to a split."""
     filters = spec if isinstance(spec, list) else [spec]
     filtered = list(patients)

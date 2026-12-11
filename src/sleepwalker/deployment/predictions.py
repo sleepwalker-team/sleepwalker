@@ -1,10 +1,12 @@
 """Convert classification outputs and optional labels into long-form prediction tables."""
 
+from typing import Any
+
 import pandas as pd
 import torch
 
 
-def add_evaluation_columns(frame: pd.DataFrame, batch, selection, annotation_labels) -> pd.DataFrame:
+def add_evaluation_columns(frame: pd.DataFrame, batch: dict[str, Any], selection: tuple, annotation_labels: list[str] | None) -> pd.DataFrame:
     """Attach available ground truth, validity masks, and annotations to prediction rows."""
     if "target" in batch:
         frame["target"] = batch["target"][selection].argmax(dim=-1).reshape(-1).tolist()
@@ -23,7 +25,7 @@ def add_evaluation_columns(frame: pd.DataFrame, batch, selection, annotation_lab
     return frame
 
 
-def format_task_predictions(task, contract, batch, outputs, selection, annotation_labels=None) -> pd.DataFrame:
+def format_task_predictions(task: str, contract: dict[str, Any], batch: dict[str, Any], outputs: torch.Tensor, selection: tuple, annotation_labels: list[str] | None = None) -> pd.DataFrame:
     classes = list(contract["classes"])
     sequence_len = int(contract["sequence_len"])
     expected = (len(batch["patient"]), sequence_len, len(classes))
@@ -49,12 +51,12 @@ def format_task_predictions(task, contract, batch, outputs, selection, annotatio
     return add_evaluation_columns(frame, batch, selection, annotation_labels)
 
 
-def format_prediction_batch(contract, batch, outputs, annotation_labels=None) -> pd.DataFrame:
+def format_prediction_batch(contract: dict[str, Any], batch: dict[str, Any], outputs: dict[str, Any] | torch.Tensor, annotation_labels: list[str] | None = None) -> pd.DataFrame:
     contract_type = contract.get("type")
     if contract_type == "single-head-multiclass":
         if contract.get("task") is None:
             raise ValueError("A single-head classification contract must include task when formatting predictions.")
-        return format_task_predictions(contract["task"], contract, batch, outputs, (...,), annotation_labels)
+        return format_task_predictions(contract["task"], contract, batch, outputs, (...,), annotation_labels)  # pyright: ignore[reportArgumentType]
     if contract_type == "multitask":
         frames = []
         for task_idx, (task, output) in enumerate(contract["tasks"].items()):

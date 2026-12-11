@@ -148,7 +148,7 @@ ISRUC_URL = "http://dataset.isr.uc.pt/ISRUC_Sleep"
 
 def download_and_extract(download_url: str, out_path: str, prefix: str = "") -> None:
     """Download one ISRUC archive and extract its contents next to the archive."""
-    response = requests.get(download_url, allow_redirects=True, stream=True)
+    response = requests.get(download_url, allow_redirects=True, stream=True, timeout=60)
 
     total_size = int(response.headers.get("content-length", 0))
     block_size = 1024
@@ -159,7 +159,6 @@ def download_and_extract(download_url: str, out_path: str, prefix: str = "") -> 
                 for data in response.iter_content(block_size):
                     progress_bar.update(len(data))
                     out_f.write(data)
-                # out_f.write(response.content)
         else:
             raise ValueError(f"Could not download file from URL {download_url}. " f"Received HTTP response with status code {response.status_code}")
 
@@ -211,16 +210,11 @@ def load_dataframe(fpath: str, annotator: str = "s1", start_date: pd.Timestamp |
     """
     try:
         name = os.path.basename(fpath).split(".edf")[0]
-        # expected_header = ["Epoch", "Stage", "SpO2", "HR", "Events", "BPOS", "Txln", "TxEx", "Technote"]
         fname = f"{name}_{annotator}.xlsx"
         try:
             df = pd.read_excel(os.path.join(os.path.dirname(fpath), fname), engine='openpyxl')[["Epoch", "Stage"]].dropna()
         except (KeyError, ValueError):
             df = pd.read_excel(os.path.join(os.path.dirname(fpath), fname), engine='openpyxl', header=None, names=["Epoch", "Stage"] + [None] * 100)[["Epoch", "Stage"]].dropna()
-        # if any(h not in df.columns for h in expected_header):
-        #     raise ValueError(f"Header in {os.path.join(os.path.dirname(fpath), fname)} does not match expected header {expected_header}")
-            # df = pd.read_excel(os.path.join(os.path.dirname(fpath), fname), engine='openpyxl', header=None)
-            # df.columns = expected_header
 
         df = df.rename(columns={"Stage":"Label"})
         df["Starttime"] = df.apply(lambda row : start_date + pd.to_timedelta(f"{row['Epoch']*30} s"),axis=1)
@@ -234,7 +228,8 @@ ISRUC_EVENT_LABELS = {'wake': 'wake', 'w': 'wake', 'n1': 'n1', 'n2': 'n2', 'n3':
 
 
 class ISRUC(BaseDataset):
-    """
+    """ISRUC dataset.
+
     Dataset URL:
         https://sleeptight.isr.uc.pt/?page_id=48
 

@@ -36,20 +36,13 @@ def summarize_dataset(
 ) -> dict[str, Any]:
     """Summarize a dataset: durations, signal inventory, and optionally class frequencies.
 
-    Parameters
-    ----------
-    dataset_clazz : type
-        Dataset class implementing `get_event_df()` and optionally `get_extra_event_df()`.
-    edf_files : list[str]
-        List of EDF file paths.
-    batch_size : int, default=128
-        Batch size for iteration when estimating class frequencies.
-    estimate_class_frequencies : bool, default=False
-        Whether to iterate over the dataset and compute event class distributions.
+    Args:
+        dataset_clazz: Dataset class implementing `get_event_df()` and optionally `get_extra_event_df()`.
+        edf_files: EDF file paths.
+        batch_size: Batch size used when estimating class frequencies.
+        estimate_class_frequencies: Whether to iterate over the dataset and count its classes.
 
-    Returns
-    -------
-    dict
+    Returns:
         {
             "meta": DataFrame with file-level info,
             "summary": {
@@ -349,9 +342,7 @@ def kfold_split(paths: list[str], n_splits: int = 5, *, dataset: type[BaseDatase
         folds.append((train, test))
     return folds
 
-# def publish_split(all_patients: Sequence[str], include_patterns: Optional[Sequence[str]] = None) -> Tuple[List[List[str]], List[List[str]]]:
-#     pats = [p for p in all_patients if matches_any(p, include_patterns)]
-#     return [pats], [[]]
+
 
 def estimate_class_cnts(loader: DataLoader, classes: Sequence[str] | None = None) -> dict[str, float]:
     """Estimate multiclass target counts from a dataloader.
@@ -459,7 +450,7 @@ def export_batch_collate(batch: Sequence[Mapping[str, Any] | None], extra_keys: 
     ignore_list = list(keep_ignored)
 
     if items:
-        for key in items[0].keys():
+        for key in items[0]:
             if key not in keep_stacked and key not in keep_ignored:
                 ignore_list.append(key)
 

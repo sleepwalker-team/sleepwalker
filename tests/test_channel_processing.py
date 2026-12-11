@@ -8,7 +8,7 @@ import pandas as pd
 import pyedflib
 import pytest
 
-import sleepwalker.core.signal as signal
+from sleepwalker.core import signal
 from sleepwalker.core.signal import (
     read_edf_native,
     resample_native_signals,

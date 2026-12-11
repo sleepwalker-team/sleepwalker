@@ -29,7 +29,7 @@ class EmbeddingModel(ABC):
         return self.encode(self.apply_preprocessors(x))
 
     @abstractmethod
-    def encode(self, x: torch.Tensor) -> Float[torch.Tensor, "batch features"]:
+    def encode(self, x: Float[torch.Tensor, "batch ..."]) -> Float[torch.Tensor, "batch features"]:
         """Return embeddings for an already-preprocessed tensor."""
         ...
 

@@ -67,7 +67,7 @@ class MultiDataset(Dataset):
             lower += len(d)
 
         self.datasets = datasets
-        self.len = sum([len(d) for d in datasets])
+        self.len = sum(len(d) for d in datasets)
         self.extra_target = all(d.has_extra_target() for d in datasets)
         self.sample_frequency = datasets[0].sample_frequency
         self.offset_left = datasets[0].offset_left
@@ -107,7 +107,7 @@ class MultiDataset(Dataset):
 
     def get_n_patients(self) -> int:
         """Return the total number of patients across all component datasets."""
-        return sum([d.get_n_patients() for d in self.datasets])
+        return sum(d.get_n_patients() for d in self.datasets)
 
     def set_rejection_strategy(self, strategy: str) -> None:
         for dataset in self.datasets:

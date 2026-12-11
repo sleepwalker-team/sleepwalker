@@ -80,8 +80,7 @@ class RunCfg:
 
 @dataclass
 class RunResult:
-    """
-    Hold the main artifacts returned by :func:`run`.
+    """Hold the main artifacts returned by :func:`run`.
 
     Attributes:
         experiment_name: Run name used during logging.

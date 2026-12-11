@@ -12,12 +12,12 @@ from .Basedataset import BaseDataset
 
 
 def load_stages(edf_path: str, start_datetime: pd.Timestamp, basename:str = "stages") -> pd.DataFrame:
-    """
-    Load sleep stages corresponding to an EDF file.
+    """Load sleep stages corresponding to an EDF file.
 
     Args:
         edf_path: Path to EDF file, e.g. ".../signals_03.edf"
         start_datetime: Start datetime of the EDF recording
+        basename: Prefix of the stage file, as in ``stages_03.txt``
 
     Returns:
         pd.DataFrame with columns [Label, Starttime, Endtime, Duration]
@@ -62,8 +62,7 @@ def load_stages(edf_path: str, start_datetime: pd.Timestamp, basename:str = "sta
     return result
 
 class SyntheticDataset(BaseDataset):
-    """
-    Synthetic dataset for testing models and trainers without EDF dependencies.
+    """Synthetic dataset for testing models and trainers without EDF dependencies.
 
     It simulates EDF-like inputs and event DataFrames. Both main events
     and optional extra events can be generated.

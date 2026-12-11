@@ -63,16 +63,27 @@ pythonpath = ["src"]
 include = ["src/**/*.py", "tests/**/*.py"]
 
 [tool.ruff.lint]
-# Bugs, house rules, style and annotations. Line length and formatting are deliberately not checked.
+# The style guide: the Google Python style guide, minus the rules that do not suit research
+# code. docs/about/contributing.md explains it. There is no formatter and no line length.
+preview = true
+explicit-preview-rules = true         # preview rules only when named in full
 select = [
-  "F", "E", "W", "B",           # bugs and whitespace
-  "I",                          # import order
-  "UP", "C4", "PIE", "RET5",    # one modern way to write things
-  "ANN",                        # annotate every function
-  "PLC0415",                    # imports at the top
-  "BLE", "S110", "S112",        # no swallowed exceptions
-  "T20",                        # use the logger, not print
-  "C901",                       # functions that branch too much
+  "F", "E", "W", "B", "PLE",          # bugs and whitespace
+  "I", "TID252", "ICN", "PLR0402",    # imports: sorted, absolute, usual names
+  "UP", "C4", "PIE", "RET5", "SIM",   # one modern way to write things
+  "ANN",                              # annotate every function
+  "D",                                # Google docstrings, where there are any
+  "DOC102", "DOC202", "DOC502",       # docstrings describe only what exists
+  "N801", "N802", "N804", "N805",     # names of classes and functions
+  "A",                                # do not hide built-ins such as `min`
+  "ERA",                              # no commented-out code
+  "PLC0415",                          # imports at the top
+  "BLE", "S110", "S112",              # no swallowed exceptions
+  "S101",                             # raise an error, do not assert
+  "S113",                             # downloads need a timeout
+  "T20",                              # use the logger, not print
+  "C901",                             # functions that branch too much
+  "RUF100", "PGH",                    # no needless or blanket suppressions
 ]
 ignore = [
   "E501",                             # line length
@@ -80,16 +91,21 @@ ignore = [
   "ANN002", "ANN003", "ANN401",       # *args, **kwargs, Any
   "B905", "B028",                     # zip() without strict=, warnings without stacklevel
   "RET503", "RET504",
+  "D1",                               # docstrings are optional: none is better than a wrong one
+  "D208",                             # indentation inside docstrings
+  "SIM105", "SIM108", "SIM117", "SIM300",  # matters of taste; SIM300 misreads tensor sizes such as `D`
   "F722",                             # misreads jaxtyping shapes as Python
 ]
 isort = { known-first-party = ["sleepwalker"], force-sort-within-sections = false }
 mccabe = { max-complexity = 15 }
+pydocstyle = { convention = "google" }
+pep8-naming = { ignore-names = ["SVUH_UCD", "gMLPBlock"] }  # saved models refer to them
 flake8-annotations = { mypy-init-return = true }
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401", "I001"]
 "src/sleepwalker/cli/*" = ["T20"]
-"tests/*" = ["ANN", "C901", "BLE", "S110"]
+"tests/*" = ["S101", "D", "N802", "ICN", "ANN", "C901", "BLE", "S110"]
 
 [tool.pyright]
 include = ["src"]

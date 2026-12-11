@@ -34,7 +34,7 @@ from sleepwalker.training.callbacks import map_events
 class SamePadConv2d(nn.Conv2d):
     """TensorFlow SAME geometry, including asymmetric strided padding."""
 
-    def forward(self, input: Float[torch.Tensor, "batch in_channels height width"]) -> Float[torch.Tensor, "batch out_channels out_height out_width"]:
+    def forward(self, input: Float[torch.Tensor, "batch in_channels height width"]) -> Float[torch.Tensor, "batch out_channels out_height out_width"]:  # noqa: A002 (name set by torch)
         padding = []
         for length, kernel, stride, dilation in zip(reversed(input.shape[-2:]), reversed(self.kernel_size), reversed(self.stride), reversed(self.dilation)):
             total = max((math.ceil(length / stride) - 1) * stride + dilation * (kernel - 1) + 1 - length, 0)
@@ -188,10 +188,9 @@ def associate_hypopneas(events: pd.DataFrame, *, desaturation_min_drop_pp: float
                 elif drops[index] >= desaturation_min_drop_pp:
                     result.iloc[pending, label_column] = "hypopnea_associated"
                     pending = None
-        elif pending is not None and label == "arousal":
-            if starts[pending] <= starts[index] <= ends[pending] + pd.Timedelta(seconds=arousal_after_seconds):
-                result.iloc[pending, label_column] = "hypopnea_associated"
-                pending = None
+        elif pending is not None and label == "arousal" and starts[pending] <= starts[index] <= ends[pending] + pd.Timedelta(seconds=arousal_after_seconds):
+            result.iloc[pending, label_column] = "hypopnea_associated"
+            pending = None
     return result
 
 

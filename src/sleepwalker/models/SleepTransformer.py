@@ -4,9 +4,9 @@ import math
 
 import pandas as pd
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 from jaxtyping import Float
+from torch import nn
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 from sleepwalker.models.preprocessors.Normalize import Normalize
@@ -129,7 +129,8 @@ class TransformerBlock(nn.Module):
         return x
 
 class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
-    """
+    """SleepTransformer model.
+
     Paper: SleepTransformer: Automatic Sleep Staging With Interpretability and Uncertainty Quantification by Phan et al. in IEEE TRANSACTIONS ON BIOMEDICAL ENGINEERING, 2022
     Code: https://github.com/pquochuy/SleepTransformer
 
@@ -176,6 +177,7 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
             n_channels: Number of input channels.
             ndim: Number of spectral bins after the spectrogram front-end.
             frame_seq_len: Number of frames per epoch for the first transformer.
+            ts_len: Optional input length in samples; it must equal ``epoch_seq_len`` epochs.
             epoch_seq_len: Number of epochs per input window for the second
                 transformer.
             sampling_frequency: Raw signal sampling frequency in Hz.

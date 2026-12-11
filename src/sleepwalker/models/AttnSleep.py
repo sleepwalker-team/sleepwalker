@@ -3,9 +3,9 @@ from __future__ import annotations
 import math
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 from jaxtyping import Float
+from torch import nn
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 
@@ -105,7 +105,8 @@ class MultiHeadedAttention(nn.Module):
     """Standard multi-head self-attention block."""
     def __init__(self, h: int, d_model: int, dropout: float = 0.1) -> None:
         super().__init__()
-        assert d_model % h == 0
+        if d_model % h != 0:
+            raise ValueError(f"d_model ({d_model}) must be divisible by the number of heads ({h}).")
         self.d_k = d_model // h
         self.h = h
         self.linears = nn.ModuleList([nn.Linear(d_model, d_model) for _ in range(4)])
@@ -169,7 +170,8 @@ class PositionwiseFeedForward(nn.Module):
 
 
 class AttnSleep(BaseModel, EmbeddingModel, ClassifierModel):
-    """
+    """AttnSleep model.
+
     Paper: An Attention-Based Deep Learning Approach for Sleep Stage Classification With Single-Channel EEG by Eldele et al. in IEEE TRANSACTIONS ON NEURAL SYSTEMS AND REHABILITATION ENGINEERING 2021
     Code: https://github.com/emadeldeen24/AttnSleep
 
@@ -210,6 +212,7 @@ class AttnSleep(BaseModel, EmbeddingModel, ClassifierModel):
             dropout: Dropout probability.
             afr_reduced_cnn_size: Output width of the CNN reduction block.
             preprocessors: Optional externally supplied preprocessors.
+            sequence_len: Number of center-aligned epochs to return.
         """
         super().__init__(preprocessors=preprocessors)
         self.ts_len = ts_len

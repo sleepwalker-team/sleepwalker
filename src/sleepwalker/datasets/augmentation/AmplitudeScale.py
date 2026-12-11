@@ -16,7 +16,7 @@ class AmplitudeScale:
         max: Upper bound of the sampled scale factor.
     """
 
-    def __init__(self, min: float = 1.0, max: float = 1.1, **kwargs: Any) -> None:
+    def __init__(self, min: float = 1.0, max: float = 1.1, **kwargs: Any) -> None:  # noqa: A002
         self.min = min
         self.max = max
 

@@ -10,8 +10,8 @@ from sleepwalker.models.preprocessors.Preprocessor import Preprocessor
 
 class Normalize(Preprocessor):
     def __init__(self, channels: list[int] | None = None, stat_dims: Sequence[int] | None = None) -> None:
-        """
-        Normalize features using running mean and variance estimates.
+        """Normalize features using running mean and variance estimates.
+
         The implementation maintains incremental statistics during warmup and then
         standardizes later inputs using those estimates.
 

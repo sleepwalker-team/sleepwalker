@@ -173,7 +173,7 @@ class Sink:
 
 
 # ---------------------------
-# StdLogSink (console + file)
+# Console and file logging
 # ---------------------------
 
 class ConsoleTqdmHandler(logging.Handler):
@@ -312,25 +312,12 @@ class MlflowSink(Sink):
                 tags=tags or {},
                 log_system_metrics=True,
             )
-        #     self._run_id = run.info.run_id
-        #     self._experiment_id = run.info.experiment_id
-        # else:
-        #     self._run_id = active.info.run_id
-        #     self._experiment_id = active.info.experiment_id
         if params:
             try:
                 self.mlflow.log_params(params)
             except Exception:  # noqa: BLE001, S110
                 pass
         self._run_active = True
-
-    # @property
-    # def run_id(self):
-    #     return self._run_id
-
-    # @property
-    # def experiment_id(self):
-    #     return self._experiment_id
 
     def end(self, status: str = "FINISHED") -> None:
         if self._run_active:
@@ -365,8 +352,8 @@ class MlflowSink(Sink):
         )
 
     def figure(self, name: str, figure: Any, context: str) -> None:
-        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
-        tmp.close()
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp:
+            pass  # only reserve the name
         try:
             if hasattr(figure, "savefig"):
                 figure.savefig(tmp.name, bbox_inches="tight")
@@ -466,8 +453,8 @@ class WandbSink(Sink):
         )
 
     def figure(self, name: str, figure: Any, context: str) -> None:
-        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
-        tmp.close()
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp:
+            pass  # only reserve the name
         try:
             if hasattr(figure, "savefig"):
                 figure.savefig(tmp.name, bbox_inches="tight")

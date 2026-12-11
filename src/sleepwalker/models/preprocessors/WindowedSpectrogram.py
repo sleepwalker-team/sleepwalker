@@ -26,8 +26,8 @@ class WindowedSpectrogram(Preprocessor):
         return False
 
     def transform_selected(self, data: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch freq tokens channels"]:
-        """
-        Vectorized replacement for per-channel torch.stft loop.
+        """Vectorized replacement for per-channel torch.stft loop.
+
         Input : (B, T, D)
         Output: (B, F, T', D)
         """

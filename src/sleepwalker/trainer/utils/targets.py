@@ -29,8 +29,7 @@ def passes_filters(target: pd.DataFrame, filters: list[dict[str, Any]] | None) -
       - `"max"` keeps the sample only if that fraction is at most
         `percentage`
 
-    Examples
-    --------
+    Examples:
     Require at least 50% sleep:
     `{"columns": ["n1", "n2", "n3", "rem"], "percentage": 0.5, "mode": "min"}`
 
@@ -271,7 +270,8 @@ def prepare_target(target: pd.DataFrame, target_extra: pd.DataFrame | None = Non
         class_cnts: Per-task class counts used to thin out frequent classes.
         allow_invalid: Keep unresolved windows and mark them in ``target_mask``.
             Evaluation uses this; training rejects such windows.
-        window_start, window_end: Requested signal window. Outputs must lie inside it.
+        window_start: Start of the requested signal window. Outputs must lie inside it.
+        window_end: End of that window.
 
     Returns:
         ``target`` and, where applicable, ``target_mask``, ``annotation``,

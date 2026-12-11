@@ -34,7 +34,6 @@ class Crop(Preprocessor):
 
     def transform_selected(self, data: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch cropped channels"]:
         """Crop one fixed-length segment from each input sequence."""
-        # data: (batch_size, num_samples, num_features)
         B, T, D = data.shape
         L = self.len
 

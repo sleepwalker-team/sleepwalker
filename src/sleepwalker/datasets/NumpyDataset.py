@@ -20,8 +20,7 @@ from sleepwalker.datasets.Basedataset import ChannelConfig
 
 
 class NumpyDataset:
-    """
-    Cache-backed dataset for arrays exported from an initialized dataset.
+    """Cache-backed dataset for arrays exported from an initialized dataset.
 
     The cache format is a directory containing:
     - ``meta.json``
@@ -31,8 +30,8 @@ class NumpyDataset:
     - ``time.npy`` / ``patient.npy`` or matching shards
     - optional ``extra__{key}.npy`` arrays or shards
 
-    Notes on ``extra__{key}.npy`` fields
-    ------------------------------------
+    Notes on ``extra__{key}.npy`` fields:
+
     ``extra_keys`` are intentionally limited to values with a stable, numpy-
     serializable representation across every exported item. In practice this
     means:

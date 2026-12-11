@@ -22,7 +22,8 @@ SVUH_UCD_EVENT_LABELS = {'0': 'wake', '1': 'n1', '2': 'n2', '3': 'n3', '4': 'n3'
 
 
 class SVUH_UCD(BaseDataset):
-    """Dataset Summary
+    """SVUH_UCD dataset.
+
         Summary of core statistics for this dataset.
 
         n_patients: 25

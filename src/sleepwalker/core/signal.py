@@ -85,8 +85,7 @@ def unit_conversion_factor(
 
 
 def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False) -> bool:  # noqa: C901
-    """
-    Attempt to repair common header and consistency issues in an EDF file.
+    """Attempt to repair common header and consistency issues in an EDF file.
 
     This function:
       1. Rewrites incorrect or unset "number of data records".
@@ -94,20 +93,15 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
       3. Corrects invalid digital min/max values that exceed the EDF limits
          (-32768 .. 32767).
 
-    Parameters
-    ----------
-    path_in : str
-        Path to the input EDF file to be checked and possibly fixed.
-    path_out : str, optional
-        Output path for the corrected file. If None, fixes are applied in-place.
+    Args:
+        path_in: EDF file to check and possibly fix.
+        path_out: Where to write the corrected file. If None, fix in place.
+        dry: Report whether the file is readable but change nothing; returns False.
 
-    Returns
-    -------
-    success : bool
-        True if the resulting EDF file is readable after attempted fixes.
+    Returns:
+        True if the resulting EDF file is readable after the attempted fixes.
 
-    Notes
-    -----
+    Notes:
     - This function reimplements minimal EDF header parsing and writing logic.
       It does not depend on pyedflib for writing, as pyedflib cannot repair
       malformed headers.
@@ -352,7 +346,7 @@ def read_edf_meta(
             "units": units,
             "source": "pyedflib",
         }
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         if verbose:
             logger.warning(f"pyEDFlib failed to read {edf}: {e}")
         if not isinstance(edf, str):

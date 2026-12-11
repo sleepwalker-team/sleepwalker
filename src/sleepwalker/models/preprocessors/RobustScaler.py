@@ -79,9 +79,9 @@ class RobustScaler(Preprocessor):
                 self.update_markers(feature, feature_data)
 
     def update_markers(self, feature: int, feature_data: torch.Tensor) -> None:
-        """
-        Vectorized incremental update of the 5 markers using the P² algorithm for the specified feature,
-        ensuring that marker heights are adjusted based on data influence.
+        """Update the 5 markers of one feature using the P² algorithm.
+
+        Marker heights are adjusted based on data influence.
         """
         # Sort feature_data to handle all values at once
         sorted_data, _ = torch.sort(feature_data)
@@ -101,9 +101,7 @@ class RobustScaler(Preprocessor):
                 self.adjust_marker_positions(feature, i, sorted_data[mask])
 
     def adjust_marker_positions(self, feature: int, k: int,  values: torch.Tensor) -> None:
-        """
-        Adjust marker heights in a vectorized manner based on the batch influence.
-        """
+        """Adjust marker heights in a vectorized manner based on the batch influence."""
         delta_pos = (self.marker_positions[feature, k + 1] - self.marker_positions[feature, k - 1])
         if delta_pos == 0:
             return  # Avoid division by zero

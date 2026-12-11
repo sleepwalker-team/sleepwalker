@@ -115,6 +115,8 @@ class SignalFilterNormalizer(Normalizer):
         Args:
             values: Input array of shape ``(N, 1)``, where the single column holds
                 the signal samples.
+            unit: Unit of the input samples.
+            is_recording: Unused; part of the channel processor signature.
 
         Returns:
             The filtered array and its unit. Fixed standardization returns

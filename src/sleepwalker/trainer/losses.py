@@ -59,7 +59,7 @@ def class_weights_for_loss(user_weights: dict[str, float], class_distribution: d
         # Weight classes by their (inverse) occurrence. This can lead to relatively small losses,
         # hence we will also weight normalize it. This is technically not necessary.
         total_sum = 0
-        for c in class_distribution.keys():
+        for c in class_distribution:
             new_weights[c] = user_weights.get(c, 1.0) * np.clip(1.0 / class_distribution[c], min = 1e-4)
             total_sum += new_weights[c]
 
@@ -73,7 +73,7 @@ def class_weights_for_loss(user_weights: dict[str, float], class_distribution: d
 
         total = sum(class_distribution.values())
         factor = 1.0 / len(class_distribution)
-        for c in class_distribution.keys():
+        for c in class_distribution:
             mu = factor * user_weights.get(c,1.0)
             new_weights[c] = mu * np.clip(np.log( (total * mu) / class_distribution[c]), min=1.0)
 

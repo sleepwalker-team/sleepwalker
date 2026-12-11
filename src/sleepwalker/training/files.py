@@ -78,7 +78,6 @@ def filter_edf_files(
     any listed physical signal. Annotation contents are deliberately outside
     this generic filter.
     """
-
     min_duration_s = None if min_duration is None else pd.Timedelta(min_duration).total_seconds()
 
     patient_list = [str(path) for path in patients]

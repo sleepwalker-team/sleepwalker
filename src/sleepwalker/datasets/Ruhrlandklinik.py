@@ -8,6 +8,7 @@ here stays close to what is directly supported by code and tests.
 
 from __future__ import annotations
 
+import io
 import os
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -726,10 +727,10 @@ class Ruhrlandklinik(BaseDataset):
         """
         description_filepath = os.path.splitext(edf_path)[0] + "_MS"
         if os.path.exists(description_filepath + ".xls"):
-            wb = xlrd.open_workbook(description_filepath + ".xls", logfile=open(os.devnull, 'w'))
+            wb = xlrd.open_workbook(description_filepath + ".xls", logfile=io.StringIO())
             xls_file = pd.read_excel(wb, engine='xlrd')
         elif os.path.exists(description_filepath + ".xlsx"):
-            wb = xlrd.open_workbook(description_filepath + ".xlsx", logfile=open(os.devnull, 'w'))
+            wb = xlrd.open_workbook(description_filepath + ".xlsx", logfile=io.StringIO())
             xls_file = pd.read_excel(wb, engine='xlrd')
         else:
             raise ValueError(f"XLS/XLSX description file does not exist for input file '{edf_path}'.")
@@ -740,19 +741,6 @@ class Ruhrlandklinik(BaseDataset):
 
         xls_file["Anfangszeit"] = pd.to_datetime(xls_file["Anfangszeit"])
         xls_file["Endzeit"] = pd.to_datetime(xls_file["Endzeit"])
-
-        # # TODO
-        # # Retrieve event time boundaries.
-        # if self.cutoff_time == "adaptive":
-        #     # Usually we would assume that people would be tagging the start/end of their analysis by a "Start der Analyse" tag. However, only a fraction (8/304 during development) patients had these tags. The tagging of sleepstages seems more reliable. Usually I would assume that a patient start in "Wake" and ends in "Wake", however, this also seems somewhat unreliable. Hence, we take any sleep stage here as boundary
-        #     idx = xls_file[xls_file["Ereignis"].isin(["wach", "n1", "n2", "n3", "rem"]) ].first_valid_index()
-        #     first_event_timestamp = xls_file.loc[idx]["Anfangszeit"]
-
-        #     idx = xls_file[xls_file["Ereignis"].isin(["wach", "n1", "n2", "n3", "rem"]) ].last_valid_index()
-        #     last_event_timestamp = xls_file.loc[idx]["Endzeit"]
-        # else:
-        #     first_event_timestamp = xls_file.iloc[0]["Anfangszeit"] + pd.to_timedelta(self.cutoff_time) #datetime.timedelta(minutes=cutoff_minutes)
-        #     last_event_timestamp = xls_file.iloc[-1]["Endzeit"] - pd.to_timedelta(self.cutoff_time) #datetime.timedelta(minutes=cutoff_minutes)
 
         xls_file["Ereignis"] = xls_file["Ereignis"].apply(lambda x: None if x is None else x.lower().strip())
         xls_file = xls_file.dropna(subset=["Ereignis"]).reset_index(drop=True)

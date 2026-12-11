@@ -445,7 +445,7 @@ def download_and_validate(download_url: str, sha256: str, out_path: str, prefix:
             return
         logger.info("... File exists, but invalid SHA256, re-downloading")
 
-    response = requests.get(download_url, allow_redirects=True, stream=True)
+    response = requests.get(download_url, allow_redirects=True, stream=True, timeout=60)
 
     total_size = int(response.headers.get("content-length", 0))
     block_size = 1024
@@ -456,7 +456,6 @@ def download_and_validate(download_url: str, sha256: str, out_path: str, prefix:
                 for data in response.iter_content(block_size):
                     progress_bar.update(len(data))
                     out_f.write(data)
-                # out_f.write(response.content)
         else:
             raise ValueError(f"Could not download file from URL {download_url}. " f"Received HTTP response with status code {response.status_code}")
 

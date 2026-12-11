@@ -25,13 +25,6 @@ Sleepwalker is research code. The goals, in rough priority order:
 - **Fail loud and early.** Bad input should raise a clear error at the point of the mistake, not silently produce wrong numbers three layers down.
 - **API first, tooling second.** Dataset classes, models, trainers, loaders, and deployment functions must stay directly usable from Python. Commands and YAML construct those objects for repeatable runs; they must not contain behavior a Python caller cannot reach.
 
-A few concrete conventions:
-
-- Imports go at the top of the file; no in-function imports.
-- No leading underscores in function names.
-- Do not force a line wrap for overly long lines.
-- Do not use `getattr` inside a class for its own members. Class members always exist and are set to a correct value; in the worst case they are set to `None` in the constructor.
-
 If you want to plan or discuss an implementation before writing it, open an issue or a draft — a brief summary of the intended approach is welcome before code.
 
 ## Code architecture
@@ -88,13 +81,6 @@ Write public pages for a researcher trying to complete a task. Start with the ob
 
 A tutorial should produce a working result from one realistic example. A how-to guide should solve one named problem without turning into a tour of the source tree. State required inputs, expected outputs, shapes, units, and important failure cases. Do not invent pseudocode that looks executable. If behavior cannot be verified from the implementation or a test, mark it as unknown.
 
-Docstrings and comments:
-
-- Public docstrings state accepted values, shapes, units, returned values, mutation, and failure modes.
-- Module docstrings identify the code in the file without narrating the repository history.
-- Inline comments explain non-obvious reasons, numerical constraints, or scientific assumptions.
-- Remove comments that only restate the next line of code.
-
 Update reference text when a signature or return value changes; update a task page when the command a user should run changes.
 
 ## Preview your changes
@@ -116,15 +102,41 @@ python -m pip install -e ".[dev]"
 make check
 ```
 
-This runs Ruff (style, imports, annotations, swallowed exceptions; no formatting or line length), Pyright, `sleepwalker check` on the example configurations, and the tests. Each part also runs alone: `make lint`, `make types`, `make configs`, `make test`.
+This runs Ruff and `tools/house_rules.py` (the style guide below), Pyright, `sleepwalker check` on the example configurations, and the tests. Each part also runs alone: `make lint`, `make types`, `make configs`, `make test`.
 
-Every function needs type annotations, which Pyright checks at every call. Tensors that cross a function boundary also name their shape, using [jaxtyping](https://docs.kidger.site/jaxtyping/):
+## Style guide
+
+We follow the [Google Python style guide](https://google.github.io/styleguide/pyguide.html) where the table below says so. `make lint` checks every rule, so there is nothing to memorize: write the code, run it, fix what it reports. `ruff check --fix` repairs many findings by itself. A rule that no tool checks does not belong in this table.
+
+| Rule | Checked by |
+| --- | --- |
+| Imports at the top, sorted, absolute across packages, under their usual names (`np`, `pd`) | Ruff `I`, `PLC0415`, `TID252`, `ICN` |
+| Every function has type annotations | Ruff `ANN`, Pyright |
+| `forward`, `encode` and `compute` of a model, and the losses, name their tensor shapes | `house_rules.py` |
+| Docstrings are optional. If there is one, it has a one-line summary and Google sections (`Args:`, `Returns:`, `Raises:`) | Ruff `D`, `house_rules.py` |
+| A docstring lists all arguments or none, and describes nothing that does not exist | Ruff `D417`, `DOC` |
+| Classes are `CapWords`, functions are `lower_case` without a leading underscore | Ruff `N`, `house_rules.py` |
+| No names that hide Python built-ins, such as `min` or `input` | Ruff `A` |
+| Class members always exist, in the worst case as `None`; no `getattr(self, ...)` | `house_rules.py` |
+| No swallowed exceptions, and errors instead of `assert` outside tests | Ruff `BLE`, `S110`, `S112`, `S101` |
+| No commented-out code; git remembers it | Ruff `ERA` |
+| No `print` in the library; use the logger | Ruff `T20` |
+| No function that branches more than 15 times | Ruff `C901` |
+| No suppression without a rule name, and none that is not needed | Ruff `RUF100`, `PGH`, Pyright |
+
+We leave these parts of the Google guide out: line length, formatting, file names, and names of local variables (`B, T, C = x.shape` is fine). There is no formatter; do not reformat code you are not changing.
+
+If a rule is wrong for one line, suppress it there by name, such as `# noqa: A002` or `# pyright: ignore[reportArgumentType]`. Do not silence a real error, and do not turn a rule off for the whole project.
+
+### Tensor shapes
+
+Shapes use [jaxtyping](https://docs.kidger.site/jaxtyping/):
 
 ```python
 def forward(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps classes"]:
 ```
 
-The tests check these types and shapes on every call; nothing is checked during training. Pyright's noisiest pandas and torch rules are off. If one line is a false alarm, mark that line with `# pyright: ignore[rule]` instead of turning a rule off.
+The same name means the same size within one call. `Int` and `Bool` cover other types. Start a single name with a space (`" batch"`), or Ruff reads it as a variable. The tests check types and shapes on every call; nothing is checked during training.
 
 ## What to test
 

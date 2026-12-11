@@ -248,6 +248,7 @@ class MulticlassTrainer(BaseTrainer):
             opt: Optimizer for training epochs, or ``None`` during evaluation.
             model: Model instance to execute.
             prefix: Progress-label prefix used to infer the logging mode.
+            lr_scheduler: Scheduler stepped after every batch.
 
         Returns:
             A tuple ``(epoch_loss, confusion_matrix)``.

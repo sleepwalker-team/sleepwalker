@@ -75,9 +75,6 @@ def convert_to_datetime(row: str, start_date: pd.Timestamp) -> datetime:
     """Convert APPLES time strings into absolute datetimes."""
     fmt = "%H:%M:%S.%f" if "." in row else "%H:%M:%S"
     row_ts = datetime.strptime(row, fmt)
-    # try:
-    # except:
-    #     row_ts = datetime.strptime(row, '%H.%M.%S')
     hours, minutes, seconds, microseconds = row_ts.hour, row_ts.minute, row_ts.second, row_ts.microsecond
     year, month, day = start_date.year, start_date.month, start_date.day
     complete_date = datetime(year, month, day, hours, minutes, seconds, microseconds)
@@ -92,7 +89,8 @@ APPLES_EVENT_LABELS = {'wake': 'wake', 'w': 'wake', 'n1': 'n1', 'n2': 'n2', 'n3'
 
 
 class Apples(BaseDataset):
-    """
+    """Apples dataset.
+
     Dataset URL:
         https://sleepdata.org/datasets/apples/pages/README.md
         https://gitlab-scm.partners.org/zzz-public/nsrr/-/tree/master/studies/apples

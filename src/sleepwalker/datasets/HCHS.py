@@ -23,8 +23,8 @@ def read_xml(fpath: str, start_date: pd.Timestamp) -> pd.DataFrame:
 
 
 class HCHS(BaseDataset):
-    """
-    Dataset Summary
+    """HCHS dataset.
+
     Summary of core statistics for this dataset.
 
     n_patients: 12088

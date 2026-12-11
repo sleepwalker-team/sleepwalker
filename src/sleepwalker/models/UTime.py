@@ -4,9 +4,9 @@ import math
 
 import pandas as pd
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 from jaxtyping import Float
+from torch import nn
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 

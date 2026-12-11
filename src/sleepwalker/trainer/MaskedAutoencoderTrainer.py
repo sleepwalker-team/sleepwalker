@@ -204,7 +204,7 @@ class MaskedAutoencoderTrainer:
 
         # Embed the training data for the downstream model
         X_train = []
-        y_train = {k: [] for k in self.downstream_tasks.keys()}
+        y_train = {k: [] for k in self.downstream_tasks}
         patient_ids = []
         for batch in val_loader:
             if batch is None:
@@ -219,7 +219,7 @@ class MaskedAutoencoderTrainer:
                 embeddings[modality] = masked_mean(feats, channel_mask)
 
             X_train.append(embeddings)
-            for k in self.downstream_tasks.keys():
+            for k in self.downstream_tasks:
                 y_train[k].append(batch[f'target_{k}'].argmax(-1))
             patient_ids.append(pids)
             logger.progress_advance(val_loader.batch_size or 1)
@@ -234,7 +234,7 @@ class MaskedAutoencoderTrainer:
         # Embed the test data for the downstream model
         logger.progress_start(total=len(test_loader) * test_loader.batch_size, desc='Embed TEST', leave=True)
         X_test = []
-        y_test = {k: [] for k in self.downstream_tasks.keys()}
+        y_test = {k: [] for k in self.downstream_tasks}
         patient_ids = []
         for batch in test_loader:
             if batch is None:
@@ -249,7 +249,7 @@ class MaskedAutoencoderTrainer:
                 embeddings[modality] = masked_mean(feats, channel_mask)
 
             X_test.append(embeddings)
-            for k in self.downstream_tasks.keys():
+            for k in self.downstream_tasks:
                 y_test[k].append(batch[f'target_{k}'].argmax(-1))
             patient_ids.append(pids)
             logger.progress_advance(test_loader.batch_size or 1)

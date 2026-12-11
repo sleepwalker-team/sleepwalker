@@ -20,7 +20,7 @@ class MultiTaskClassifierModel(BaseModel, ClassifierModel):
             raise ValueError("outputs must define non-empty classes and a positive sequence_len for every task.")
         self.heads = torch.nn.ModuleDict({name: torch.nn.Linear(encoder.feature_dim(), output["sequence_len"] * len(output["classes"])) for name, output in self.outputs.items()})
 
-    def compute(self, x: torch.Tensor) -> dict[str, Float[torch.Tensor, "batch _ _"]]:
+    def compute(self, x: Float[torch.Tensor, "batch ..."]) -> dict[str, Float[torch.Tensor, "batch _ _"]]:
         features = self.encoder.features(x)
         if features.ndim != 2 or features.shape[1] != self.encoder.feature_dim():
             raise ValueError(f"Expected encoder features [batch, {self.encoder.feature_dim()}], got {tuple(features.shape)}.")

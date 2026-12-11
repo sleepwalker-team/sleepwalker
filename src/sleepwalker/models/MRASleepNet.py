@@ -1,13 +1,12 @@
-"""
-Implementation of
+"""Implementation of MRASleepNet.
 
-    MRASleepNet: A multi-resolution attention network for sleep stage classification using single-channel EEG by Yu, Rui and Zhou, Zhuhuang and Wu, Shuicai and Gao, Xiaorong and Bin, Guangyu in Journal of Neural Engineering 2022, http://iopscience.iop.org/article/10.1088/1741-2552/aca2de
+Paper: MRASleepNet: A multi-resolution attention network for sleep stage classification using single-channel EEG by Yu, Rui and Zhou, Zhuhuang and Wu, Shuicai and Gao, Xiaorong and Bin, Guangyu in Journal of Neural Engineering 2022, http://iopscience.iop.org/article/10.1088/1741-2552/aca2de
 
 NOTE: The original pytorch code + the paper were used as a basis for this implementation. Also see: https://github.com/YuRui8879/MRASleepNet/tree/master
 """
 import torch
-import torch.nn as nn
 from jaxtyping import Float
+from torch import nn
 from torch.nn import functional as F
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
@@ -118,7 +117,8 @@ class gMLPBlock(nn.Module):
         return x + residual
 
 class MRASleepNet(BaseModel, EmbeddingModel, ClassifierModel):
-    """
+    """MRASleepNet model.
+
     Paper: MRASleepNet: a multi-resolution attention network for sleep stage classification using single-channel EEG by Yu et al. in Journal of Neural Engineering, 2022
     Code: https://github.com/YuRui8879/MRASleepNet
 
@@ -137,6 +137,7 @@ class MRASleepNet(BaseModel, EmbeddingModel, ClassifierModel):
             n_channels: Number of input channels.
             n_features: Alias for `n_channels`.
             classes: Optional output class names.
+            sequence_len: Number of center-aligned epochs to return.
         """
         super().__init__(preprocessors=[NormalizeAlongDim(1)])
         n_channels = n_channels if n_channels is not None else n_features

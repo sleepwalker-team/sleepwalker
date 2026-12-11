@@ -195,7 +195,6 @@ def hsp_path_preference(edf_path: str) -> tuple[int, str]:
 
 def get_annotated_hsp_edf_files(root: str | Path, recursive: bool = True) -> list[str]:
     """List unique HSP EDF records that have an annotation sidecar."""
-
     records: dict[str, str] = {}
     for edf_path in sorted(get_edf_files_in_repo(str(root), recursive=recursive),key=hsp_path_preference):
         if get_hsp_annotation_path(edf_path) is None:
@@ -506,8 +505,7 @@ def get_channels(
     return requested
 
 class HSP(BaseDataset):
-    '''
-    Summary of core statistics for this dataset.
+    """Summary of core statistics for this dataset.
 
         Durations:
             min     : 0 days 00:01:30
@@ -2143,7 +2141,7 @@ class HSP(BaseDataset):
             - desaturation - min 89.0 % - drop -4.0 % - 1003
             - new sensitivity 150 µvp-p e1-m2 - 1002
             - new sensitivity 50 µvp-p chin1-chin3, new high filters 50.0hz notch 60hz chin1-chin3 - 1001
-    '''
+    """
     @staticmethod
     def identify_patient(recording_path: str) -> str:
         """Group all sessions under the same HSP sub-* directory."""

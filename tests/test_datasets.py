@@ -115,18 +115,6 @@ def test_multiclass_trainer_excludes_masked_sequence_steps():
     assert cm.trace() == 1
 
 
-    # test_abc_dataset()
-    # test_apples_dataset()
-    # test_hchs_dataset()
-    # test_mnc_dataset()
-    # test_mros_dataset()
-    # test_nchsdb_dataset()
-    # test_numom2b_dataset()
-    # test_stages_dataset()
-    # test_wsc_dataset()
-    # test_multi_dataset()
-    # test_cap_dataset()
-
 
 class CacheReadyDataset(DummyDataset):
     def __init__(self):

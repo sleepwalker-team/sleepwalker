@@ -36,7 +36,8 @@ def read_xml(fpath: str, annotator: str, start_date: pd.Timestamp) -> pd.DataFra
 
 
 class ABC(BaseDataset):
-    """
+    """ABC dataset.
+
     Dataset URL: https://sleepdata.org/datasets/abc/pages/montage-and-sampling-rate-information.md
 
     Dataset Summary

@@ -19,8 +19,7 @@ class Stages(BaseDataset):
         return list(dict.fromkeys([*STAGES_EVENT_LABELS.values(), "other"]))
 
     def get_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
-        """
-        Load CSV annotations for the Stages dataset.
+        """Load CSV annotations for the Stages dataset.
 
         Args:
             edf_path: Path to the EDF file (used to locate .csv annotation file)

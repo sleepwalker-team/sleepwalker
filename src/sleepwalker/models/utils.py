@@ -7,12 +7,14 @@ import urllib.request
 from pathlib import Path
 
 import torch
-import torch.nn as nn
 from jaxtyping import Float
+from torch import nn
 
 
 def resolve_checkpoint(model_name: str, *, url: str, sha256: str, checkpoint: str | Path | None = None, allow_download: bool = False) -> Path:
     """Resolve and verify a released checkpoint, with downloads disabled by default.
+
+    A failed download raises an OSError and leaves no partial file.
 
     Args:
         model_name: Cache subdirectory for the model.
@@ -28,7 +30,6 @@ def resolve_checkpoint(model_name: str, *, url: str, sha256: str, checkpoint: st
     Raises:
         ValueError: Checksum mismatch.
         FileNotFoundError: Missing file without download consent.
-        OSError: Download or filesystem failure. Partial files are removed.
     """
     path = Path(checkpoint).expanduser() if checkpoint is not None else Path.home() / ".cache" / "sleepwalker" / "foundation" / model_name / f"{sha256}.pt"
     temporary = None

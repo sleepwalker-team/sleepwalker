@@ -15,8 +15,8 @@ WSC_EVENT_LABELS = {'wake': 'wake', 'w': 'wake', 'n1': 'n1', 'n2': 'n2', 'n3': '
 
 
 class WSC(BaseDataset):
-    """
-    Dataset Summary
+    """WSC dataset.
+
     Summary of core statistics for this dataset.
     n_patients: 49
     Durations:

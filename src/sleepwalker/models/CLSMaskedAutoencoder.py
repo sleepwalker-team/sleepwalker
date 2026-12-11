@@ -1,9 +1,9 @@
 from typing import Any
 
 import torch
-import torch.nn as nn
 from einops import rearrange
 from jaxtyping import Float, Int
+from torch import nn
 
 from sleepwalker.models.BaseModel import BaseModel, EmbeddingModel
 from sleepwalker.models.preprocessors.Normalize import Normalize
@@ -12,8 +12,7 @@ from sleepwalker.models.utils import SinusoidalPositionalEncoding
 
 
 class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
-    """
-    CLS-Bottleneck Masked Autoencoder (CLS-BMAE).
+    """CLS-Bottleneck Masked Autoencoder (CLS-BMAE).
 
     Differs from MaskedAutoencoder in the forward pass:
     - The encoder sees ALL tokens (no masking before encoding).

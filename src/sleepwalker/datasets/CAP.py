@@ -38,7 +38,8 @@ CAP_EVENT_LABELS = {'w': 'wake', 's1': 'n1', 's2': 'n2', 's3': 'n3', 's4': 'n3',
 
 
 class CAP(BaseDataset):
-    """
+    """CAP dataset.
+
     Dataset URL:
         https://physionet.org/content/capslpdb/1.0.0/
 
@@ -240,10 +241,6 @@ class CAP(BaseDataset):
             # Hence, convert_to_datetime will add 1 day to date which is wrong, since Recording Date is already correct in this case
             date -= timedelta(days=1)
 
-        # if "n12.edf" in edf_path:
-        #     # The dates in the EDF file do not match the dates in the txt file by exactly one year. Maybe a typo?
-        #     date -= timedelta(days=365)
-
         df['Starttime'] = df['Time [hh:mm:ss]'].apply(lambda row: convert_to_datetime(row, date))
 
         if "Duration[s]" in df.columns:
@@ -252,7 +249,6 @@ class CAP(BaseDataset):
             df['Endtime'] = df['Starttime'] + df['Duration [s]'].apply(lambda row: pd.to_timedelta(f'{row} s'))
         df['Label'] = df['Sleep Stage']
 
-        # df["Label"] = df.apply(lambda row: None if row.Label is None else row.Label.lower().strip(), axis=1)
         df = df[['Label', 'Starttime', 'Endtime']].dropna()
 
         return decode_event_labels(df, mapping=CAP_EVENT_LABELS)

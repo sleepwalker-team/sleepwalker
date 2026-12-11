@@ -259,10 +259,10 @@ class EDFFile:
             end_date: Exclusive interval end.
             channels: Prepared physical channels to load. Defaults to all
                 channels prepared for this file.
-
             sample_frequency: Target sampling frequency in Hz.
             resample_type: Resampling method understood by
                 :func:`resample_native_signals`.
+            read_mode: Passed to :meth:`get_native`.
         """
         requested_channels = self.channels if channels is None else list(channels)
         native = self.get_native(start_date, end_date, channels=requested_channels, read_mode=read_mode)
@@ -378,8 +378,8 @@ def stack_repeated_views(views: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return result
 
 class EventIndex:
-    """
-    Fast indicator sampling for labeled time intervals.
+    """Fast indicator sampling for labeled time intervals.
+
     Semantics: event is active at t iff start <= t < end  (left-closed, right-open).
     All timestamps should be tz-aligned (ideally UTC).
 
@@ -558,9 +558,9 @@ class WindowedDataset(Dataset):
 
 
 class BaseDataset(WindowedDataset, ABC):
-    """
-    Base class for EDF-backed datasets that turn raw patient recordings into
-    model-ready training items.
+    """Base class for EDF-backed datasets.
+
+    It turns raw patient recordings into model-ready training items.
 
     In practice, a `BaseDataset` does three jobs for you:
 
@@ -573,8 +573,8 @@ class BaseDataset(WindowedDataset, ABC):
     need slightly different filtering or target-building logic without having to
     reimplement EDF loading every time.
 
-    Typical usage
-    -------------
+    Typical usage:
+
     1. Configure a dataset object with channels, label mapping, and optional
        preparation callbacks.
     2. Optionally inspect patients with `get_patient_stats(...)` if you want to
@@ -588,8 +588,8 @@ class BaseDataset(WindowedDataset, ABC):
     - inspect/filter patients before the expensive sliding-window index is built
     - reuse one configured dataset object for both patient statistics and final training
 
-    Loading model and performance
-    -----------------------------
+    Loading model and performance:
+
     `BaseDataset` is designed for large EDF collections. It does **not** keep
     full patient signals in memory after initialization.
 
@@ -618,8 +618,8 @@ class BaseDataset(WindowedDataset, ABC):
     - `prepare_annotations` sees no signal; use
       `get_patient_stats(...)` for explicit full-signal cohort analysis
 
-    Sparse window indexing
-    ----------------------
+    Sparse window indexing:
+
     After `prepare_annotations` returns its possibly filtered `label_df`,
     `BaseDataset` no longer assumes that valid windows form one continuous
     `[start, end]` region. Instead, it scans the remaining label intervals for
@@ -630,8 +630,8 @@ class BaseDataset(WindowedDataset, ABC):
     regions and the dataset will sample only windows overlapping those
     connected components, instead of densely sampling the gaps in between.
 
-    Preparation hooks
-    -----------------
+    Preparation hooks:
+
     Annotation preparation, target preparation, channel mapping, and sample
     assembly have separate hooks. Place each operation at its required stage.
 
@@ -679,7 +679,7 @@ class BaseDataset(WindowedDataset, ABC):
         has already been loaded.
 
     Which hook should I use?
-    ------------------------
+
     Use `prepare_annotations` when the decision depends on the full annotation set.
 
     Example:
@@ -703,91 +703,73 @@ class BaseDataset(WindowedDataset, ABC):
     shortest sleepers” or “keep only the top-K by REM time”, use
     `get_patient_stats(...)` before calling `initialize(...)`.
 
-    Parameters
-    ----------
-    channels
-        Sequence of `ChannelConfig` objects describing logical model inputs and
-        their accepted physical EDF alternatives. One available alternative is
-        sampled per logical input when `group_sampling_strategy == 'random'`;
-        all available alternatives are returned when it is `'none'`.
+    Args:
+        channels:
+            Sequence of `ChannelConfig` objects describing logical model inputs and
+            their accepted physical EDF alternatives. One available alternative is
+            sampled per logical input when `group_sampling_strategy == 'random'`;
+            all available alternatives are returned when it is `'none'`.
+        sample_frequency:
+            Target sampling frequency in Hz used when loading signal windows and
+            querying label timelines.
+        resample_type:
+            Resampling mode passed to `edf_to_df(...)`. This controls how signals
+            are aligned to `sample_frequency`. `"nearest"` is the default;
+            `"polyphase"` applies an antialiasing filter for model inputs.
+        stride:
+            Spacing of anchors on the recording timeline, default 30 seconds.
+        offset_left, offset_right:
+            Nonnegative signal extents around each anchor. The requested interval
+            is [anchor - offset_left, anchor + offset_right). Their sum determines
+            the tensor length; neither setting describes target labels.
+        allow_partial_window:
+            Defaults to False. When True, index boundary requests with incomplete
+            context. The sample callback must fill the available signal or reject.
+        annotation_labels:
+            Ordered, unique allowed labels after event preparation, including masks.
+            Required and non-empty for labelled loading; absent labels keep their columns.
+        load_annotations:
+            Whether to read and prepare annotations. False requires empty annotation
+            labels and no annotation callbacks; signal/sample processing still runs.
+        prepare_annotations:
+            Optional callback applied once per recording, before any signal is
+            loaded. It receives copies of both complete reader tables as `label_df`
+            and `label_extra_df`, plus `patient`. Map, merge, trim or filter events
+            here. Return `(label_df, label_extra_df)`, or `None` to reject the
+            recording. `chain_annotations` combines several callbacks.
+        prepare_target:
+            Optional callback for per-item target preparation. It receives
+            `target`, `target_extra`, `patient`, and `time`. It should return a
+            dictionary or `None`.
+        prepare_sample:
+            Optional callback for final sample preparation. It receives the loaded
+            signal window as `data` plus the current item fields. It should return
+            the final item dictionary or `None`.
+        online_max_tries:
+            Retry budget used by the configured rejection strategy. The
+            ``patient_then_global`` strategy gives this many attempts in each
+            phase, counting the requested window as the first patient attempt.
+        rejection_strategy:
+            ``none`` tries only the requested candidate. ``patient`` and ``global``
+            sample fallbacks from the corresponding range. ``patient_then_global``
+            preserves the stochastic training behavior of trying both phases.
+        n_views:
+            Number of independently prepared views returned for one accepted
+            candidate. Only the ``data`` field is stacked; targets and metadata
+            must agree across views.
+        force_one_day:
+            If `True`, reject patients whose mapped labels appear to span more than
+            one day. This catches some common loading/pathology issues.
+        prepare_channels:
+            Optional final channel callback. Receive {logical_name: (values, unit)}
+            after source processors; return {channel_name: (values, unit)} or None.
+            It can combine, add or drop sources. All sources use ChannelConfig.
+            Values have shape (samples, 1). Final padding follows this callback.
+        input_channels:
+            Ordered model input names. Required with prepare_channels. Otherwise
+            defaults to the logical names in channels.
 
-    sample_frequency
-        Target sampling frequency in Hz used when loading signal windows and
-        querying label timelines.
-
-    resample_type
-        Resampling mode passed to `edf_to_df(...)`. This controls how signals
-        are aligned to `sample_frequency`. `"nearest"` is the default;
-        `"polyphase"` applies an antialiasing filter for model inputs.
-
-    stride
-        Spacing of anchors on the recording timeline, default 30 seconds.
-
-    offset_left, offset_right
-        Nonnegative signal extents around each anchor. The requested interval
-        is [anchor - offset_left, anchor + offset_right). Their sum determines
-        the tensor length; neither setting describes target labels.
-
-    allow_partial_window
-        Defaults to False. When True, index boundary requests with incomplete
-        context. The sample callback must fill the available signal or reject.
-
-    annotation_labels
-        Ordered, unique allowed labels after event preparation, including masks.
-        Required and non-empty for labelled loading; absent labels keep their columns.
-
-    load_annotations
-        Whether to read and prepare annotations. False requires empty annotation
-        labels and no annotation callbacks; signal/sample processing still runs.
-
-    prepare_annotations
-        Optional callback applied once per recording, before any signal is
-        loaded. It receives copies of both complete reader tables as `label_df`
-        and `label_extra_df`, plus `patient`. Map, merge, trim or filter events
-        here. Return `(label_df, label_extra_df)`, or `None` to reject the
-        recording. `chain_annotations` combines several callbacks.
-
-    prepare_target
-        Optional callback for per-item target preparation. It receives
-        `target`, `target_extra`, `patient`, and `time`. It should return a
-        dictionary or `None`.
-
-    prepare_sample
-        Optional callback for final sample preparation. It receives the loaded
-        signal window as `data` plus the current item fields. It should return
-        the final item dictionary or `None`.
-
-    online_max_tries
-        Retry budget used by the configured rejection strategy. The
-        ``patient_then_global`` strategy gives this many attempts in each
-        phase, counting the requested window as the first patient attempt.
-
-    rejection_strategy
-        ``none`` tries only the requested candidate. ``patient`` and ``global``
-        sample fallbacks from the corresponding range. ``patient_then_global``
-        preserves the stochastic training behavior of trying both phases.
-
-    n_views
-        Number of independently prepared views returned for one accepted
-        candidate. Only the ``data`` field is stacked; targets and metadata
-        must agree across views.
-
-    force_one_day
-        If `True`, reject patients whose mapped labels appear to span more than
-        one day. This catches some common loading/pathology issues.
-
-    prepare_channels
-        Optional final channel callback. Receive {logical_name: (values, unit)}
-        after source processors; return {channel_name: (values, unit)} or None.
-        It can combine, add or drop sources. All sources use ChannelConfig.
-        Values have shape (samples, 1). Final padding follows this callback.
-
-    input_channels
-        Ordered model input names. Required with prepare_channels. Otherwise
-        defaults to the logical names in channels.
-
-    Examples
-    --------
+    Examples:
     Trim wake once per patient:
 
     ```python
@@ -965,7 +947,7 @@ class BaseDataset(WindowedDataset, ABC):
         return list(self.input_channels)
 
     def __len__(self) -> int:
-        return sum([f.length for f in self.edf_files])
+        return sum(f.length for f in self.edf_files)
 
     def build_connected_segments(self, label_df: pd.DataFrame) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
         """Collapse filtered labels into connected timestamp segments.
@@ -1232,6 +1214,7 @@ class BaseDataset(WindowedDataset, ABC):
 
         Args:
             edf_path: Path to an EDF file.
+            raise_errors: Raise the errors below instead of logging them and returning ``None``.
 
         Returns:
             An :class:`EDFFile` descriptor with independent processors, event
@@ -1367,6 +1350,7 @@ class BaseDataset(WindowedDataset, ABC):
             multiprocessing_start_method: Optional multiprocessing start
                 method. ``PairedDataset`` uses ``forkserver`` so workers do
                 not inherit previously initialized datasets from the parent.
+            strict: Raise when a recording cannot be prepared instead of skipping it.
 
         Notes:
             Initialization is intentionally explicit because it can be

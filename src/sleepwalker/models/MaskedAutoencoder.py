@@ -2,9 +2,9 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 import torch
-import torch.nn as nn
 from einops import rearrange
 from jaxtyping import Float, Int
+from torch import nn
 
 from sleepwalker.models.preprocessors.Normalize import Normalize
 from sleepwalker.models.preprocessors.WindowedSpectrogram import WindowedSpectrogram
@@ -45,7 +45,7 @@ class MaskedAutoencoder(nn.Module):
                     WindowedSpectrogram(hop_length=window_step_size, win_length=window_size, token_length=token_size),
                     Normalize(stat_dims=(1,3))
                 ])
-                for modality in groups.keys()
+                for modality in groups
             })
         else:
             self.preprocessors = nn.ModuleDict({
@@ -53,7 +53,7 @@ class MaskedAutoencoder(nn.Module):
                 nn.ModuleList([
                     WindowedSpectrogram(hop_length=window_step_size, win_length=window_size, token_length=token_size),
                 ])
-                for modality in groups.keys()
+                for modality in groups
             })
 
         self.token_size = token_size

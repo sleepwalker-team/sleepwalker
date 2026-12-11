@@ -22,9 +22,12 @@ class ChannelShift:
     """
 
     def __init__(self, p_left: float = 0.5, fill: str = 'closest', p_shift_len: int = 5, p_shift: float = 0.5, **kwargs: Any) -> None:
-        assert 0 < p_left < 1, "p_left must be in (0,1)"
-        assert 0 < p_shift < 1, "p_shift must be in (0,1)"
-        assert p_shift_len > 0, "p_shift_len must be > 0"
+        if not 0 < p_left < 1:
+            raise ValueError("p_left must be in (0,1)")
+        if not 0 < p_shift < 1:
+            raise ValueError("p_shift must be in (0,1)")
+        if p_shift_len <= 0:
+            raise ValueError("p_shift_len must be > 0")
         self.p_left = p_left
         self.fill = fill
         self.p_shift = p_shift

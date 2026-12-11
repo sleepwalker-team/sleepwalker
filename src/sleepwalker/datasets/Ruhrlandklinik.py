@@ -623,9 +623,9 @@ class Ruhrlandklinik(BaseDataset):
         current_start = source_start if current_label is not None else None
         intervals = []
 
-        for _, row in body_positions.iterrows():
-            next_label = str(row["Label"]).lower().strip()
-            next_start = pd.Timestamp(row["Starttime"])
+        for label, start in zip(body_positions["Label"], body_positions["Starttime"]):
+            next_label = str(label).lower().strip()
+            next_start = pd.Timestamp(start)
 
             if current_label is None:
                 current_label = next_label
@@ -698,7 +698,7 @@ class Ruhrlandklinik(BaseDataset):
                 "ents?ttigung":"entsättigung",
                 "ger?teeinstellungen":"geräteeinstellungen"
             }
-            dfnox["Ereignis"] = dfnox.apply(lambda row: encoding_fix.get(row.Ereignis.lower().strip(), row.Ereignis.lower().strip()), axis=1)
+            dfnox["Ereignis"] = dfnox["Ereignis"].map(lambda event: encoding_fix.get(event.lower().strip(), event.lower().strip()))
             dfnox = dfnox.rename(columns={"Ereignis":"Label", "Anfangszeit":"Starttime", "Endzeit":"Endtime", "Dauer":"Duration"})
             dfnox = dfnox.dropna(subset=["Label", "Starttime"])
             dfnox["Starttime"] = pd.to_datetime(dfnox["Starttime"])

@@ -1,6 +1,7 @@
+import math
 
-import numpy as np
-import pandas as pd
+import torch
+from jaxtyping import Float
 
 
 class GaussianNoise:
@@ -20,8 +21,5 @@ class GaussianNoise:
         self.mu = mu
         self.sigma = sigma
 
-    def __call__(self, X: pd.DataFrame) -> pd.DataFrame:
-        data = X.to_numpy(dtype=np.float32)
-        noise = self.mu + np.sqrt(self.sigma) * np.random.randn(*data.shape)
-        out = data + noise
-        return pd.DataFrame(out, index=X.index, columns=X.columns)
+    def __call__(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch time channels"]:
+        return x + self.mu + math.sqrt(self.sigma) * torch.randn_like(x)

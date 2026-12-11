@@ -13,7 +13,7 @@ from sklearn.metrics import confusion_matrix
 from torch.utils.data import DataLoader
 
 from sleepwalker.models.MaskedAutoencoder import MaskedAutoencoder
-from sleepwalker.trainer.BaseTrainer import build_lr_scheduler
+from sleepwalker.trainer.BaseTrainer import BATCHES_PER_READ, build_lr_scheduler
 from sleepwalker.trainer.utils import (
     cohen_kappa_from_confusion_matrix,
     f1_score_from_confusion_matrix,
@@ -134,12 +134,24 @@ class MaskedAutoencoderTrainer:
 
         return model
 
+    def read_batches(self, unread: list[tuple[torch.Tensor, int]], mode: str) -> float:
+        """Read and log the losses of finished batches; return them weighted by batch size and summed."""
+        loss_sum = 0.0
+        for loss, batch_size in unread:
+            loss_value = loss.item()
+            loss_sum += loss_value * batch_size
+            logger.metrics({f'batch_{mode}_step': self.steps[mode], f'batch/loss/{mode}': loss_value}, 0, '')
+            self.steps[mode] += 1
+        unread.clear()
+        return loss_sum
+
     def run_epoch(self, loader: DataLoader, opt: torch.optim.Optimizer | None, model: MaskedAutoencoder, prefix: str = "", lr_scheduler: torch.optim.lr_scheduler.LRScheduler | None = None) -> dict[str, float]:
         logger.progress_start(total=len(loader) * loader.batch_size, desc=prefix, leave=True)
 
         loss_sum = 0
         loss_weight_sum = 0
         cnt = 0
+        unread = []
 
         mode = "train" if "TRAIN" in prefix else "val" if "VAL" in prefix else "test"
 
@@ -174,22 +186,16 @@ class MaskedAutoencoderTrainer:
                 opt.step()
 
             cnt += 1
-            curr_loss = float(loss.item())
-            batch_loss_weight = int(y_true.shape[0])
-            loss_sum += curr_loss * batch_loss_weight
-            loss_weight_sum += batch_loss_weight
-
-            step = self.steps[mode]
-            logger.metrics({f'batch_{mode}_step': step, f'batch/loss/{mode}': curr_loss}, 0, '')
-
-            desc = f"{prefix:<12} {loss_sum/loss_weight_sum:2.4f}"
-
-            self.steps[mode] += 1
-            logger.progress_status(desc)
+            loss_weight_sum += y_true.shape[0]
+            unread.append((loss.detach(), y_true.shape[0]))
+            if len(unread) == BATCHES_PER_READ:
+                loss_sum += self.read_batches(unread, mode)
+                logger.progress_status(f"{prefix:<12} {loss_sum/loss_weight_sum:2.4f}")
             logger.progress_advance(loader.batch_size or 1)
             if lr_scheduler is not None:
                 lr_scheduler.step()
 
+        loss_sum += self.read_batches(unread, mode)
         logger.progress_close()
         if opt is not None and cnt == 0:
             raise ValueError("Training epoch produced no valid batches.")

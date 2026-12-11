@@ -49,7 +49,7 @@ class RobustScaler(Preprocessor):
 
             # Initialize tensors to store 5 markers (for the P² algorithm) for each feature
             self.marker_heights = torch.zeros(num_features, 5,device=device)
-            self.marker_positions = torch.arange(5).expand(num_features, 5).float().to(device)
+            self.marker_positions = torch.arange(5, device=device, dtype=torch.float32).repeat(num_features, 1)
             self.desired_positions = torch.zeros(num_features, 5,device=device)
 
             self.initialized = torch.zeros(num_features, dtype=torch.bool,device=device)

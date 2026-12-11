@@ -115,7 +115,7 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
         }
 
     def random_mask(self, B: int, N: int, device: torch.device | str) -> tuple[Int[torch.Tensor, "batch masked"], Int[torch.Tensor, "batch kept"]]:
-        rand_indices = torch.stack([torch.randperm(N) for _ in range(B)], 0).to(device)
+        rand_indices = torch.rand(B, N, device=device).argsort(dim=1)  # a random order per sample
         n_reconstruct = int((1 - self.mask_fraction) * N)
         ids_reconstruct = rand_indices[:, :n_reconstruct]
         ids_skip = rand_indices[:, n_reconstruct:]

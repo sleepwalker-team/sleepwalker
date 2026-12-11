@@ -217,8 +217,8 @@ def load_dataframe(fpath: str, annotator: str = "s1", start_date: pd.Timestamp |
             df = pd.read_excel(os.path.join(os.path.dirname(fpath), fname), engine='openpyxl', header=None, names=["Epoch", "Stage"] + [None] * 100)[["Epoch", "Stage"]].dropna()
 
         df = df.rename(columns={"Stage":"Label"})
-        df["Starttime"] = df.apply(lambda row : start_date + pd.to_timedelta(f"{row['Epoch']*30} s"),axis=1)
-        df["Endtime"] = df.apply(lambda row : start_date + pd.to_timedelta(f"{row['Epoch']*30} s") + pd.to_timedelta("30s"),axis=1)
+        df["Starttime"] = start_date + pd.to_timedelta(df["Epoch"] * 30, unit="s")
+        df["Endtime"] = df["Starttime"] + pd.to_timedelta("30s")
         return df[["Label", "Starttime", "Endtime"]].dropna()
     except Exception as e:
         logger.warning(f"Error reading {fpath}. Error was {traceback.format_exc()}")

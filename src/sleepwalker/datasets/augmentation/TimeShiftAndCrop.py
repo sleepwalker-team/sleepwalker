@@ -1,14 +1,14 @@
-import random
 from typing import Literal
 
-import numpy as np
 import pandas as pd
+import torch
+from jaxtyping import Float
 
 
 class TimeShiftAndCrop:
     """Randomly time-shift a signal and crop a fixed-duration segment.
 
-    The frame is shifted by a random whole-sample offset up to ``max_shift``
+    Each window is shifted by a random whole-sample offset up to ``max_shift``
     (edges filled with the nearest value), then a segment of duration
     ``output_size`` is cropped at ``crop_pos``.
 
@@ -45,42 +45,16 @@ class TimeShiftAndCrop:
         self.crop_pos = crop_pos
         self.len = int(self.output_size.total_seconds() * self.sampling_frequency)
 
+        if crop_pos not in {"left", "middle", "right"}:
+            raise ValueError(f"Invalid crop location: {crop_pos}")
         if fill != "closest":
             raise ValueError(f"Unknown fill received. Received {fill}, but support only {{closest}}")
 
-    def __call__(self, data: pd.DataFrame) -> pd.DataFrame:
-        X = data.copy()
-        T, D = X.shape
-        shift = random.randint(-self._max_shift_samples, self._max_shift_samples)
-
-        if shift != 0:
-            shifted = np.empty_like(X.values)
-
-            if shift > 0:
-                # shift right
-                shifted[shift:, :] = X.values[:-shift, :]
-                shifted[:shift, :] = X.values[0:1, :].repeat(shift, axis=0)
-            else:
-                # shift left
-                shifted[:shift, :] = X.values[-shift:, :]
-                shifted[shift:, :] = X.values[-1:, :].repeat(-shift, axis=0)
-
-            X = pd.DataFrame(shifted, index=X.index, columns=X.columns)
-
-        # --- Crop ---
-        L = self.len
-        if L > T:
-            raise ValueError(f"Requested crop length {L} exceeds input length {T}.")
-
-        if self.crop_pos == "middle":
-            start = (T - L) // 2
-        elif self.crop_pos == "left":
-            start = 0
-        elif self.crop_pos == "right":
-            start = T - L
-        else:
-            raise ValueError(f"Invalid crop location: {self.crop_pos}")
-
-        end = start + L
-        return X.iloc[start:end].copy()
-
+    def __call__(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch cropped channels"]:
+        batch, length, channels = x.shape
+        if self.len > length:
+            raise ValueError(f"Requested crop length {self.len} exceeds input length {length}.")
+        start = {"left": 0, "middle": (length - self.len) // 2, "right": length - self.len}[self.crop_pos]
+        shift = torch.randint(-self._max_shift_samples, self._max_shift_samples + 1, (batch, 1), device=x.device)
+        source = (torch.arange(start, start + self.len, device=x.device) - shift).clamp(0, length - 1)
+        return x.gather(1, source[..., None].expand(-1, -1, channels))

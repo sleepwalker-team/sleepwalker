@@ -3,7 +3,8 @@
 from typing import Any
 
 import numpy as np
-from jaxtyping import Float, Int
+import torch
+from jaxtyping import Bool, Float, Int
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 
@@ -43,6 +44,17 @@ def probability_metrics(targets: list[int] | Int[np.ndarray, " samples"] | Float
         result[f"{field}_defined_classes"] = defined
         result[f"{field}_macro_reason"] = None if defined == len(values) else "one_or_more_classes_undefined"
     return result
+
+
+def count_confusions(target: Int[torch.Tensor, "*shape"], prediction: Int[torch.Tensor, "*shape"], n_classes: int, *, valid: Bool[torch.Tensor, "*shape"] | None = None) -> Int[torch.Tensor, "{n_classes} {n_classes}"]:
+    """Confusion matrix (rows are targets) on the device of its inputs, without waiting for the GPU."""
+    cell = target * n_classes + prediction
+    if valid is not None:
+        cell = torch.where(valid, cell, n_classes**2)  # one extra cell, dropped below
+    cell = cell.flatten()
+    # torch.bincount would wait for the GPU to learn the size of its result.
+    counts = torch.zeros(n_classes**2 + 1, dtype=torch.int64, device=cell.device).scatter_add_(0, cell, torch.ones_like(cell))
+    return counts[:-1].reshape(n_classes, n_classes)
 
 
 def validate_confusion_matrix(confusion_matrix: Int[np.ndarray, "classes classes"]) -> Int[np.ndarray, "classes classes"]:

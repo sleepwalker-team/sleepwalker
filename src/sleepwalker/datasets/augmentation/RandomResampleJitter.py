@@ -1,5 +1,13 @@
-import numpy as np
-import pandas as pd
+import torch
+from jaxtyping import Float, Int
+
+
+def interpolate(x: Float[torch.Tensor, "batch time channels"], position: Float[torch.Tensor, "batch time"]) -> Float[torch.Tensor, "batch time channels"]:
+    """Read ``x`` at fractional time positions."""
+    before = position.floor().long().clamp(0, x.shape[1] - 2)
+    weight = (position - before)[..., None].to(x.dtype)
+    index = before[..., None].expand(-1, -1, x.shape[2])
+    return torch.lerp(x.gather(1, index), x.gather(1, index + 1), weight)
 
 
 class RandomResampleJitter:
@@ -19,29 +27,23 @@ class RandomResampleJitter:
         self.p = p
         self.scale = scale
 
-    def __call__(self, X: pd.DataFrame) -> pd.DataFrame:
-        if np.random.rand() > self.p:
-            return X  # no-op
+    def __call__(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch time channels"]:
+        batch, length, channels = x.shape
+        alpha = torch.rand(batch, 1, device=x.device) * 2 * self.scale + 1 - self.scale
+        warped = self.resample(x, (length * alpha).long().clamp(min=2))
+        applied = torch.rand(batch, 1, 1, device=x.device) < self.p
+        return torch.where(applied, warped, x)
 
-        # original timeline
-        orig_index = X.index
-        t = np.linspace(0, 1, len(X))
-
-        # sample resampling factor α
-        alpha = np.random.uniform(1 - self.scale, 1 + self.scale)
-        new_t = np.linspace(0, 1, int(len(X) * alpha))
-
-        # resample each column
-        X_new = np.vstack([
-            np.interp(new_t, t, X[col].to_numpy())
-            for col in X.columns
-        ]).T
-
-        # convert back to original number of samples
-        # by interpolating to original timestamps
-        X_back = np.vstack([
-            np.interp(t, new_t, X_new[:, i])
-            for i in range(X_new.shape[1])
-        ]).T
-
-        return pd.DataFrame(X_back, index=orig_index, columns=X.columns)
+    def resample(self, x: Float[torch.Tensor, "batch time channels"], new_length: Int[torch.Tensor, "batch 1"]) -> Float[torch.Tensor, "batch time channels"]:
+        """Interpolate each window to its new length and back."""
+        length = x.shape[1]
+        # Where each output sample lies between two samples of the resampled window.
+        position = torch.arange(length, device=x.device, dtype=torch.float64) * (new_length - 1) / (length - 1)
+        before = torch.minimum(position.floor(), new_length - 2)
+        # Where those two samples lie in the original window.
+        step = (length - 1) / (new_length - 1)
+        return torch.lerp(
+            interpolate(x, before * step),
+            interpolate(x, (before + 1) * step),
+            (position - before)[..., None].to(x.dtype),
+        )

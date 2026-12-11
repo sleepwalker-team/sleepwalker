@@ -146,7 +146,7 @@ class MaskedAutoencoder(nn.Module):
 
     # TODO: At the moment, we concatenate the channel dimension to the batch dimension, meaning we cut out different timesteps per channel
     def random_mask(self, B: int, N: int, device: torch.device | str) -> tuple[Int[torch.Tensor, "batch kept"], Int[torch.Tensor, "batch masked"]]:
-        rand_indices = torch.stack([torch.randperm(N) for _ in range(B)], 0).to(device)
+        rand_indices = torch.rand(B, N, device=device).argsort(dim=1)  # a random order per sample
         to_keep = int((1-self.mask_fraction)*N)
         ids_keep = rand_indices[:, :to_keep]
         ids_discard = rand_indices[:, to_keep:]
@@ -190,7 +190,7 @@ class MaskedAutoencoder(nn.Module):
 
         # Create mask (for later)
         _Bb = torch.arange(B)[:, None]
-        mask = torch.zeros((B, N)).to(x.device)
+        mask = torch.zeros((B, N), device=x.device)
         mask[_Bb, ids_discard] = 1
 
         z = self.encoder(x)
@@ -198,7 +198,7 @@ class MaskedAutoencoder(nn.Module):
         dec_keep = self.enc_to_dec_projection(z)
 
         # Create full tokens again, filling dropped-out tokens with masking token
-        dec_tokens = torch.zeros(B*D, N, self.dec_dim).to(z.device)
+        dec_tokens = torch.zeros(B*D, N, self.dec_dim, device=z.device)
         dec_tokens[_B, ids_keep_bd] = dec_keep
         dec_tokens[_B, ids_discard_bd] = self.mask_token.expand(B*D, ids_discard_bd.shape[-1], -1)
 

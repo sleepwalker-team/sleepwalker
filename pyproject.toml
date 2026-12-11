@@ -58,6 +58,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+filterwarnings = ["error:Creating a tensor from a list of numpy.ndarrays"]  # 1000 times slower than np.stack
 
 [tool.ruff]
 include = ["src/**/*.py", "tests/**/*.py"]
@@ -83,6 +84,7 @@ select = [
   "S113",                             # downloads need a timeout
   "T20",                              # use the logger, not print
   "PLR0917", "FBT003",                # name arguments in calls: at most 5 positional, never a bare True
+  "PERF101", "PERF102", "PERF401", "PERF402", "PERF403",  # no needless loops
   "C901",                             # functions that branch too much
   "RUF100", "PGH",                    # no needless or blanket suppressions
 ]

@@ -123,6 +123,6 @@ class SVUH_UCD(BaseDataset):
 
         df = pd.concat([df_sleep, df_resp])
 
-        df["Label"] = df.apply(lambda row: None if row.Label is None else row.Label.lower().strip(), axis=1)
+        df["Label"] = df["Label"].map(lambda label: None if label is None else label.lower().strip())
         df = df.dropna()
         return decode_event_labels(df, mapping=SVUH_UCD_EVENT_LABELS)

@@ -145,6 +145,62 @@ def __init__(self, sigma: float = 0.1): ...            # good: raises a TypeErro
 
 Passing `**kwargs` on to another function is fine. *Checked by `house_rules.py`.*
 
+## Fast code
+
+One night has millions of samples and a run has millions of windows, so a slow line in the wrong place costs days. Elsewhere, prefer the code that is easier to read. The speedups below were measured on one CPU and are only meant as a rough guide.
+
+### Compute on whole columns
+
+```python
+df.apply(lambda row: start + pd.to_timedelta(f"{row.Epoch * 30} s"), axis=1)  # bad
+start + pd.to_timedelta(df["Epoch"] * 30, unit="s")                           # good, 77x faster
+```
+
+If a loop is easier to read, use `itertuples`, which is 35x faster than `iterrows`. *Checked by `house_rules.py`.*
+
+### Collect in a list, join once
+
+`np.append` and `pd.concat` copy everything they already hold.
+
+```python
+for night in nights:
+    table = pd.concat([table, read(night)])              # bad
+table = pd.concat([read(night) for night in nights])     # good
+```
+
+*Checked by `house_rules.py` and, for lists built with `append`, by Ruff `PERF`.*
+
+### Stack arrays before making a tensor
+
+```python
+torch.tensor(list_of_arrays)                # bad
+torch.from_numpy(np.stack(list_of_arrays))  # good, over 1000x faster
+```
+
+*Checked in the tests: PyTorch's warning about this is an error there.*
+
+### Create a tensor where it is needed
+
+```python
+torch.zeros(n).to(x.device)        # bad: built on the CPU, then copied
+torch.zeros(n, device=x.device)    # good
+```
+
+*Checked by `house_rules.py`.*
+
+### Do not wait for the GPU in every batch
+
+Python normally runs ahead of the GPU. `.item()`, `.cpu()`, `.numpy()` and `.tolist()` make it stop until the GPU is done.
+
+```python
+for batch in loader:
+    loss.backward()
+    total += loss.item()              # bad
+    unread.append(loss.detach())      # good: read_batches() reads 50 of them at once
+```
+
+*Checked by `house_rules.py` in loops that call `backward`.* `if tensor.any():` and `x[mask]` wait too, but no tool finds them.
+
 ## Comments and docstrings
 
 ### No docstring is better than a wrong one

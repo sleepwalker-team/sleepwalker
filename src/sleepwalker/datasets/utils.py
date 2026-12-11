@@ -273,13 +273,9 @@ def get_edf_files_in_repo(root: str|os.PathLike, recursive: bool = True, ending:
     edfs: list[str] = []
     if recursive:
         for dirpath, _, files in os.walk(root):
-            for f in files:
-                if f.endswith(f"{ending}"):
-                    edfs.append(os.path.join(dirpath, f))
+            edfs.extend(os.path.join(dirpath, f) for f in files if f.endswith(f"{ending}"))
     else:
-        for f in os.listdir(root):
-            if f.endswith(f"{ending}"):
-                edfs.append(os.path.join(root, f))
+        edfs.extend(os.path.join(root, f) for f in os.listdir(root) if f.endswith(f"{ending}"))
 
     if len(edfs) == 0:
         logger.warning(f"No EDF files found in {root}. Is this expected?")
@@ -450,9 +446,7 @@ def export_batch_collate(batch: Sequence[Mapping[str, Any] | None], extra_keys: 
     ignore_list = list(keep_ignored)
 
     if items:
-        for key in items[0]:
-            if key not in keep_stacked and key not in keep_ignored:
-                ignore_list.append(key)
+        ignore_list.extend(key for key in items[0] if key not in keep_stacked and key not in keep_ignored)
 
     return batch_collate(items, ignore_list=ignore_list)
 

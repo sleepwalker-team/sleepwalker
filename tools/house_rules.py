@@ -35,6 +35,8 @@ METHOD_ORDER = {
     "BaseDataset": ["identify_patient", "__init__", "has_extra_target", "get_extra_event_df", "supported_events", "get_event_df"],
 }
 
+NEW_TENSOR = {f"torch.{name}" for name in ("arange", "empty", "eye", "full", "linspace", "ones", "rand", "randint", "randn", "randperm", "stack", "tensor", "zeros")}
+
 
 def find_layer(module: str) -> int | None:
     """Return the layer of a module such as ``sleepwalker.trainer.Run``."""
@@ -99,6 +101,49 @@ def check_function(node: ast.FunctionDef) -> str | None:
     return f"{node.name}() ignores **{node.args.kwarg.arg}, so a misspelled argument goes unnoticed; remove it"
 
 
+def check_speed(node: ast.Call) -> str | None:
+    """Reject calls that loop over a table, grow an array, or build a tensor on the wrong device."""
+    if not isinstance(node.func, ast.Attribute):
+        return None
+    if node.func.attr == "iterrows" or (node.func.attr == "apply" and any(keyword.arg == "axis" and ast.unparse(keyword.value) in {"1", "'columns'"} for keyword in node.keywords)):
+        return "compute on whole columns instead of row by row, or loop with itertuples"
+    if ast.unparse(node.func) == "np.append":
+        return "np.append copies everything; collect the parts in a list and join them once"
+    if node.func.attr in {"to", "cuda"}:
+        # `.to(torch.float32)` and `.to(dtype=...)` change the type, not the device.
+        if node.func.attr == "to" and all(ast.unparse(value).startswith("torch.") for value in node.args) and not any(keyword.arg == "device" for keyword in node.keywords):
+            return None
+        root = node.func.value
+        while True:
+            if isinstance(root, ast.Call) and ast.unparse(root.func) in NEW_TENSOR:
+                return "create the tensor where it is needed: torch.zeros(..., device=x.device)"
+            if isinstance(root, ast.BinOp):
+                root = root.left
+            elif isinstance(root, ast.Call) and isinstance(root.func, ast.Attribute):
+                root = root.func.value
+            else:
+                break
+    return None
+
+
+def check_loop(node: ast.For) -> list[tuple[int, str]]:
+    """Reject growing a table in a loop, and waiting for the GPU in a training loop."""
+    problems = []
+    children = list(ast.walk(node))
+    calls = [child for child in children if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute)]
+    if any(call.func.attr == "backward" for call in calls):
+        for call in calls:
+            if call.func.attr in {"item", "cpu", "numpy", "tolist"}:
+                problems.append((call.lineno, f".{call.func.attr}() makes every batch wait for the GPU; collect results and read them every BATCHES_PER_READ batches"))
+    for child in children:
+        if isinstance(child, ast.Assign) and isinstance(child.value, ast.Call) and ast.unparse(child.value.func) in {"pd.concat", "np.concatenate", "np.vstack", "np.hstack"} and child.value.args:
+            parts = child.value.args[0]
+            targets = {ast.unparse(target) for target in child.targets}
+            if isinstance(parts, (ast.List, ast.Tuple)) and any(ast.unparse(part) in targets for part in parts.elts):
+                problems.append((child.lineno, "collect the parts in a list and join them once after the loop"))
+    return problems
+
+
 def check_call(node: ast.Call) -> str | None:
     """Reject x.permute(...).reshape(...), which can hide a wrong axis order."""
     if not isinstance(node.func, ast.Attribute) or node.func.attr not in {"reshape", "view", "flatten"}:
@@ -130,10 +175,12 @@ def find_problems() -> list[str]:
             if isinstance(node, ast.FunctionDef):
                 message = check_function(node)
             elif isinstance(node, ast.Call):
-                message = check_call(node)
+                message = check_call(node) or check_speed(node)
+            elif isinstance(node, ast.For):
+                problems.extend(f"{path}:{line}: {text}" for line, text in check_loop(node))
             if message:
                 problems.append(f"{path}:{node.lineno}: {message}")
-    return problems
+    return list(dict.fromkeys(problems))  # nested loops report twice
 
 
 problems = find_problems()

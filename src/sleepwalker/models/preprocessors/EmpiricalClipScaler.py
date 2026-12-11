@@ -37,9 +37,9 @@ class EmpiricalClipScaler(Preprocessor):
         _x = x.reshape(-1, n_features)
 
         if self.mins is None:
-            self.mins = (torch.ones(n_features)*1e10).to(x.device)
+            self.mins = torch.full((n_features,), 1e10, device=x.device)
         if self.maxs is None:
-            self.maxs = (torch.ones(n_features)*1e-10).to(x.device)
+            self.maxs = torch.full((n_features,), 1e-10, device=x.device)
 
         emp_mins = torch.quantile(_x, dim=0, q=1-self.q) * 1/self.scale
         emp_maxs = torch.quantile(_x, dim=0, q=self.q) * self.scale

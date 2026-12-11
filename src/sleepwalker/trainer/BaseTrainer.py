@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import pandas as pd
 import torch
+from jaxtyping import Float
 from torch.optim.lr_scheduler import CyclicLR, OneCycleLR
 from torch.utils.data import DataLoader
 
@@ -80,6 +80,11 @@ def build_lr_scheduler(lr_scheduler_fn: Callable[..., torch.optim.lr_scheduler.L
 
     scheduler = lr_scheduler_fn(optimizer, **arguments)
     return scheduler, isinstance(scheduler, (OneCycleLR, CyclicLR))
+
+
+# Reading a result from the GPU makes Python wait for it, so trainers read and log
+# the results of this many batches at once.
+BATCHES_PER_READ = 50
 
 
 class BaseTrainer(ABC):
@@ -174,27 +179,11 @@ class BaseTrainer(ABC):
             raise TypeError(f"Expected a {cls.__name__} checkpoint, got {type(trainer).__name__}.")
         return trainer, model
 
-    def apply_train_transform(self, x: torch.Tensor) -> torch.Tensor:
-        """Apply per-sample augmentation transforms to a batch tensor.
-
-        Args:
-            x: Input tensor shaped ``[B, T, C]``.
-
-        Returns:
-            A tensor with the same shape and dtype after sequentially applying
-            the configured ``train_transform`` callables.
-        """
-        if self.train_transform is None or len(self.train_transform) == 0:
-            return x
-
-        x_device = x.device
-        out = []
-        for sample in x:
-            sample_df = pd.DataFrame(sample.detach().cpu().numpy())
-            for transform in self.train_transform:
-                sample_df = transform(sample_df)
-            out.append(torch.from_numpy(sample_df.to_numpy()).to(x_device, dtype=x.dtype))
-        return torch.stack(out, dim=0)
+    def apply_train_transform(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch new_time channels"]:
+        """Apply the configured augmentations, one after another, to a batch."""
+        for transform in self.train_transform or []:
+            x = transform(x)
+        return x
 
     def warmup_preprocessor(self, model: torch.nn.Module, data_loader: DataLoader, device: str = "cuda") -> torch.nn.Module:
         """Warm up model preprocessing steps that need streaming statistics.

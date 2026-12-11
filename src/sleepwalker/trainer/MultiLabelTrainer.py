@@ -19,9 +19,10 @@ from sleepwalker.contract import validate_output_contract
 from sleepwalker.metrics import (
     accuracy_from_confusion_matrix,
     cohen_kappa_from_confusion_matrix,
+    count_confusions,
     f1_score_from_confusion_matrix,
 )
-from sleepwalker.trainer.BaseTrainer import BaseTrainer
+from sleepwalker.trainer.BaseTrainer import BATCHES_PER_READ, BaseTrainer
 from sleepwalker.trainer.losses import (
     build_multilabel_task_masks,
     class_weights_for_loss,
@@ -159,7 +160,7 @@ class MultiLabelTrainer(BaseTrainer):
         """Reuse/estimate training counts, configure losses and bind balancing."""
         tasks_needing_counts = [
             task
-            for task, cfg in self.task_losses.items()
+            for task in self.task_losses
             if self.balance_batches or (self.task_losses[task].get("loss_mode", "none") or "none") != "none"
         ]
         class_cnts = {
@@ -256,6 +257,36 @@ class MultiLabelTrainer(BaseTrainer):
         if len(blocks) > 0:
             logger.info(render_confusion_table_grid(blocks, header=f"{mode.upper()} confusion matrices"))
 
+    def read_batches(self, unread: list[tuple[torch.Tensor, int, dict[str, tuple[torch.Tensor, torch.Tensor]]]], task_loss_sums: dict[str, float], epoch_cms: dict[str, np.ndarray], mode: str) -> float:
+        """Read the results of finished batches from the GPU and log them.
+
+        Adds to ``task_loss_sums`` and ``epoch_cms``.
+
+        Returns:
+            The batch losses, weighted by batch size and summed.
+        """
+        loss_sum = 0.0
+        for loss, batch_size, task_results in unread:
+            loss_value = loss.item()
+            loss_sum += loss_value * batch_size
+            batch_cms = {}
+            for task, (task_loss, cm) in task_results.items():
+                batch_cms[task] = cm.cpu().numpy()
+                epoch_cms[task] += batch_cms[task]
+                task_loss_sums[task] += task_loss.item() * int(batch_cms[task].sum())
+            if self.log_batches:
+                self.log_from_cms(batch_cms, loss_value, mode=mode, scope="batch", step=self.steps[mode])
+            self.steps[mode] += 1
+        unread.clear()
+        return loss_sum
+
+    def describe_progress(self, prefix: str, loss: float, task_loss_sums: dict[str, float], epoch_cms: dict[str, np.ndarray]) -> str:
+        parts = []
+        for task, cm in epoch_cms.items():
+            count = cm.sum()
+            parts.append(f"{task[:5]}: {task_loss_sums[task] / count:2.4f} - {np.trace(cm) / count * 100:2.2f}" if count else f"{task[:5]}: n/a")
+        return f"{prefix:<12} loss {loss:2.4f} {' '.join(parts)}"
+
     def run_epoch(self, loader: DataLoader, opt: torch.optim.Optimizer | None, model: torch.nn.Module, prefix: str = "", lr_scheduler: torch.optim.lr_scheduler.LRScheduler | None = None) -> tuple[float, dict[str, Int[np.ndarray, "_ _"]]]:  # noqa: C901
         """Run one train, validation, or test epoch for a multitask model.
 
@@ -284,15 +315,10 @@ class MultiLabelTrainer(BaseTrainer):
 
         loss_sum = 0.0
         loss_weight_sum = 0
-        epoch_cms = {
-            task: torch.zeros((len(cfg["classes"]), len(cfg["classes"])), dtype=torch.int64, device=self.device)
-            for task, cfg in self.task_config.items()
-        }
+        epoch_cms = {task: np.zeros((len(cfg["classes"]), len(cfg["classes"])), dtype=np.int64) for task, cfg in self.task_config.items()}
+        task_loss_sums = dict.fromkeys(self.task_config, 0.0)
+        unread = []
         mode = "train" if "TRAIN" in prefix else "val" if "VAL" in prefix else "test"
-        per_task_losses = [0.0 for _ in range(len(self.task_config))]
-        per_task_loss_weights = [0 for _ in range(len(self.task_config))]
-        per_task_correct = [0 for _ in range(len(self.task_config))]
-        per_task_counts = [0 for _ in range(len(self.task_config))]
         for batch in loader:
             if batch is None:
                 continue
@@ -302,10 +328,11 @@ class MultiLabelTrainer(BaseTrainer):
 
             x = {key: value.to(self.device, non_blocking=True) for key, value in batch["data"].items()} if isinstance(batch["data"], dict) else batch["data"].to(self.device, non_blocking=True)
             logits = model(x)
-            y = batch["target"].to(self.device, non_blocking=True)
+            # Targets are checked and masked on the CPU, where this does not wait for the GPU.
+            y = batch["target"]
             if "target_mask" not in batch:
                 raise ValueError("Multitask batches must contain target_mask.")
-            target_mask = batch["target_mask"].to(self.device, dtype=torch.bool, non_blocking=True)
+            target_mask = batch["target_mask"].to(dtype=torch.bool)
 
             task_masks = build_multilabel_task_masks(
                 y,
@@ -319,7 +346,7 @@ class MultiLabelTrainer(BaseTrainer):
                 conditioned_tasks=list(self.conditioned_tasks) if self.condition_task is not None else None,
             )
             losses = []
-            batch_cms = {} if self.log_batches else None
+            task_results = {}
             for task_idx, (task, cfg) in enumerate(self.task_config.items()):
                 n_classes = len(cfg["classes"])
                 n_steps = cfg["sequence_len"]
@@ -339,32 +366,19 @@ class MultiLabelTrainer(BaseTrainer):
                 if not step_mask.any():
                     continue
 
-                logits_selected = logits_task[step_mask]
                 y_selected = y_task[step_mask]
                 if not torch.allclose(y_selected.sum(dim=-1), torch.ones(y_selected.shape[0], device=y_selected.device), atol=1e-5):
                     raise ValueError(f"Task '{task}' valid targets must sum to one.")
 
+                y_selected = y_selected.to(self.device, non_blocking=True)
+                valid_steps = step_mask.flatten().nonzero()[:, 0].to(self.device, non_blocking=True)
+                logits_selected = logits_task.flatten(0, 1)[valid_steps]
+
                 loss_task = self.task_loss_functions[task](logits_selected, y_selected)
                 loss_task = self.task_loss_weights[task] * loss_task
-                pred_selected = logits_selected.argmax(dim=-1)
-                pred_flat = pred_selected.reshape(-1)
-                y_flat = y_selected.argmax(dim=-1).reshape(-1)
-
-                task_loss_weight = int(y_flat.numel())
-                per_task_losses[task_idx] += float(loss_task.item()) * task_loss_weight
-                per_task_loss_weights[task_idx] += task_loss_weight
-                per_task_correct[task_idx] += int((pred_flat == y_flat).sum().item())
-                per_task_counts[task_idx] += int(y_flat.numel())
+                task_results[task] = (loss_task.detach(), count_confusions(y_selected.argmax(dim=-1), logits_selected.argmax(dim=-1), n_classes))
                 if opt is None or loss_task.requires_grad:
                     losses.append(loss_task)
-
-                counts = torch.bincount(
-                    y_flat.to(dtype=torch.int64) * n_classes + pred_flat.to(dtype=torch.int64),
-                    minlength=n_classes * n_classes,
-                ).reshape(n_classes, n_classes)
-                epoch_cms[task] += counts
-                if self.log_batches and batch_cms is not None:
-                    batch_cms[task] = counts.detach().cpu().numpy()
 
             if len(losses) == 0:
                 continue
@@ -374,37 +388,20 @@ class MultiLabelTrainer(BaseTrainer):
                 loss.backward()
                 opt.step()
 
-            batch_loss_weight = int(y.shape[0])
-            loss_sum += float(loss.item()) * batch_loss_weight
-            loss_weight_sum += batch_loss_weight
-
-            if self.log_batches and batch_cms:
-                self.log_from_cms(batch_cms, float(loss.item()), mode=mode, scope="batch", step=self.steps[mode])
-
-            task_desc_parts = []
-            for task_idx, task in enumerate(self.task_config):
-                if per_task_loss_weights[task_idx] == 0 or per_task_counts[task_idx] == 0:
-                    task_desc_parts.append(f"{task[:5]}: n/a")
-                    continue
-                task_loss = per_task_losses[task_idx] / per_task_loss_weights[task_idx]
-                task_acc = per_task_correct[task_idx] / per_task_counts[task_idx] * 100.0
-                task_desc_parts.append(f"{task[:5]}: {task_loss:2.4f} - {task_acc:2.2f}")
-            task_desc = " ".join(task_desc_parts)
-            desc = f"{prefix:<12} loss {loss_sum/loss_weight_sum:2.4f} {task_desc}"
-
-            self.steps[mode] += 1
-            logger.progress_status(desc)
+            loss_weight_sum += y.shape[0]
+            unread.append((loss.detach(), y.shape[0], task_results))
+            if len(unread) == BATCHES_PER_READ:
+                loss_sum += self.read_batches(unread, task_loss_sums, epoch_cms, mode)
+                logger.progress_status(self.describe_progress(prefix, loss_sum / loss_weight_sum, task_loss_sums, epoch_cms))
             logger.progress_advance(loader.batch_size or 1)
             if lr_scheduler is not None:
                 lr_scheduler.step()
 
-        logger.progress_close()
+        loss_sum += self.read_batches(unread, task_loss_sums, epoch_cms, mode)
         epoch_loss = loss_sum / max(loss_weight_sum, 1)
-        epoch_cms_np = {
-            task: cm.detach().cpu().numpy()
-            for task, cm in epoch_cms.items()
-        }
-        self.log_from_cms(epoch_cms_np, epoch_loss, mode=mode, scope="epoch", step=self.epoch_step)
-        self.log_confusion_tables(mode, epoch_cms_np)
+        logger.progress_status(self.describe_progress(prefix, epoch_loss, task_loss_sums, epoch_cms))
+        logger.progress_close()
+        self.log_from_cms(epoch_cms, epoch_loss, mode=mode, scope="epoch", step=self.epoch_step)
+        self.log_confusion_tables(mode, epoch_cms)
 
-        return epoch_loss, epoch_cms_np
+        return epoch_loss, epoch_cms

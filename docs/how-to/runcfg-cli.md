@@ -166,7 +166,7 @@ trainer:
   loss_function: torch.nn.functional.cross_entropy
 ```
 
-**Dataset entries.** Keys consumed by the CLI itself are `files`, `num_workers`, `strict`, `label`, `output_classes`, and `patient_filter`; everything else goes to the dataset constructor. `files` names a generated path manifest. A `patient_filter` may only *remove* paths from a partition, never add or move them.
+**Dataset entries.** Keys consumed by the CLI itself are `files`, `num_workers`, `strict`, `label`, and `patient_filter`; everything else goes to the dataset constructor. `files` names a generated path manifest. A `patient_filter` may only *remove* paths from a partition, never add or move them.
 
 !!! note "Cached datasets"
     For cached datasets such as `NumpyDataset`, the adapter skips EDF initialization because the constructor already loads the arrays. It verifies that cached patients belong to the configured partition; use a separate cache for each partition.
@@ -182,9 +182,9 @@ mutually exclusive, with no global/task fallback or field precedence.
 For independent systems, `data.datasets` provides each task's complete labelled
 dataset; each package evaluates its own entry, without a reference dataset.
 
-Each specification names `channels`, `sample_frequency`, `total_input`, `stride`,
+Each specification names `channels`, `sample_frequency`, `offset_left`, `offset_right`, `stride`,
 `resample_type`
-and explicit `annotation_labels` / `prepare_events`. Each channel declares its logical name, physical aliases,
+and explicit `annotation_labels` / `prepare_annotations`. Each channel declares its logical name, physical aliases,
 `read_mode` and `preprocessors` explicitly. Optional callbacks remain normal constructor
 arguments. YAML anchors may reuse definitions explicitly within a file.
 Older evaluation configs that relied on package inheritance must supply these

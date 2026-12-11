@@ -15,6 +15,8 @@ configuration = RunCfg(
     train_datasets=[train_dataset],
     val_datasets=[validation_dataset],
     test_datasets=[("sleep-edfx", test_dataset)],
+    output_contract=output_contract,
+    deployment_dataset=train_dataset,
     batch_size=32,
     n_samples=4096,
     n_samples_test=1024,
@@ -25,81 +27,9 @@ configuration = RunCfg(
 )
 ```
 
-The equivalent YAML replaces every constructed object with a mapping whose `name` is the fully qualified import path and whose remaining keys are the constructor arguments. The Python `make_dataset()` factory becomes the `data:` section, the `AttnSleep(...)` call becomes `model:`, and the `MulticlassTrainer(...)` call becomes `trainer:`:
+The equivalent YAML replaces every constructed object with a mapping whose `name` is the fully qualified import path and whose remaining keys are the constructor arguments. The Python `make_dataset()` factory becomes the `data:` section, the `AttnSleep(...)` call becomes `model:`, and the `MulticlassTrainer(...)` call becomes `trainer:`.
 
-```yaml
-seed: 17
-data:
-  name: sleepwalker.datasets.SleepEDFx.SleepEDFx
-  channels:
-  - logical_name: eeg
-    physical_names:
-    - EEG Fpz-Cz
-    preprocessors:
-    - name: sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit
-      target: uV
-    - name: sleepwalker.datasets.normalizer.EEGFilterNormalizer.EEGFilterNormalizer
-      fs: 100
-  sample_frequency: 100
-  annotation_labels:
-  - wake
-  - n1
-  - n2
-  - n3
-  - rem
-  prepare_events:
-    name: sleepwalker.training.callbacks.map_events
-    mapping:
-      wake: wake
-      n1: n1
-      n2: n2
-      n3: n3
-      rem: rem
-    remove_unmapped: true
-  total_input: 30s
-  stride: 30s
-  prepare_target:
-    name: sleepwalker.trainer.utils.targets.prepare_target
-  patient_filter:
-    name: sleepwalker.training.files.filter_edf_files
-  files: splits/sleep-edfx.yml
-  label: sleep-edfx
-  num_workers: 2
-model:
-  name: sleepwalker.models.AttnSleep.AttnSleep
-trainer:
-  name: sleepwalker.trainer.MulticlassTrainer.MulticlassTrainer
-  epochs: 5
-  optimizer:
-    name: torch.optim.Adam
-    lr: 0.001
-  loss_function: torch.nn.functional.cross_entropy
-  early_stopping: 3
-  device: cpu
-run:
-  experiment_name: sleep-edfx-attnsleep
-  model_name: attnsleep
-  batch_size: 32
-  n_samples: 4096
-  n_samples_test: 1024
-  num_workers_dataloader: 2
-  test_repeats:
-  - 1
-  use_mlflow: false
-  log_path: results/tutorial
-  expert_task: sleep
-output_contract:
-  type: single-head-multiclass
-  classes:
-  - wake
-  - n1
-  - n2
-  - n3
-  - rem
-  sequence_len: 1
-  step: 0 days 00:00:30
-  offset: 0s
-```
+See [`configs/examples/sleep_edfx_tutorial.yml`](https://github.com/sleepwalker-team/sleepwalker/blob/main/configs/examples/sleep_edfx_tutorial.yml) for the complete file.
 
 Three things the CLI does for you that the Python version did by hand:
 

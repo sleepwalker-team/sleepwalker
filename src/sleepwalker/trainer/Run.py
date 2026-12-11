@@ -18,6 +18,7 @@ from torchinfo import summary
 
 from sleepwalker.deployment import save_packaged_model
 from sleepwalker.deployment.contract import validate_output_contract
+from sleepwalker.models.BaseModel import ClassifierModel
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.models.ProbabilityCompositionModel import ProbabilityCompositionModel
 from sleepwalker.trainer.BatchTrainer import BatchTrainer
@@ -162,6 +163,8 @@ def run(cfg: RunCfg) -> RunResult:
             raise ValueError("RunCfg and trainer must use the same output_contract.")
     if cfg.export_package and cfg.deployment_dataset is None:
         raise ValueError("RunCfg.deployment_dataset must select the deployment input template.")
+    if cfg.export_package and isinstance(cfg.model, ClassifierModel) and cfg.output_contract is None:
+        raise ValueError("Exporting a classifier requires RunCfg.output_contract; pass the trainer's contract.")
     checkpoint_metadata = {
         "config": cfg.meta_data,
         "input_template": cfg.deployment_dataset.to_unlabelled() if isinstance(cfg.deployment_dataset, PairedDataset) else None,

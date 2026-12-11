@@ -15,7 +15,7 @@ print(manifest["dataset_class"])
 print(manifest["input_channels"])
 print(manifest["capabilities"])
 print(manifest["output_contract"])
-print(manifest["git_commit"])
+print(manifest["sleepwalker_commit"])
 ```
 
 The checksum detects changes to `model.pt`; it does not prove who created the package. Do not load an untrusted payload.

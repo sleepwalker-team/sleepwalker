@@ -6,7 +6,7 @@
 import pandas as pd
 import torch
 
-from sleepwalker.datasets import batch_collate
+from sleepwalker.datasets.Basedataset import batch_collate
 from sleepwalker.deployment import PackagedModel
 from sleepwalker.models.BaseModel import EmbeddingModel
 from sleepwalker.training.loader import build_loader
@@ -54,7 +54,7 @@ embeddings = embed_patient("artifacts/embedding-model", "recordings/night.edf", 
 embeddings.to_parquet("night-embeddings.parquet", index=False)
 ```
 
-Each row describes one input window. `time` is the start time of that window. The `embedding_*` columns follow the order returned by the model; the package does not attach names or physical meanings to individual dimensions.
+Each row describes one input window. `time` is the window's anchor, which is its start unless the dataset sets `offset_left`. The `embedding_*` columns follow the order returned by the model; the package does not attach names or physical meanings to individual dimensions.
 
 `model.features()` also applies preprocessors stored on the model. Pass the dataset's `data` tensor directly, as shown above, instead of calling a preprocessor separately.
 

@@ -71,7 +71,7 @@ The trainer executes the training lifecycle through `fit(model, train_loader, va
 !!! warning "Validation runs on multiples of `eval_every` only"
     Validation, best-epoch tracking, and the early-stopping check all happen only when the 1-based epoch number is a multiple of `eval_every`, which defaults to 10. A run with `epochs=5` and the default `eval_every` therefore never validates: no `VAL` progress line appears, no best weights are recorded, and `early_stopping` has no effect — as in the short example at the end of this page, which shows only `TRAIN` and `TEST` lines. Set `eval_every=1` if a short run should validate and early-stop every epoch.
 
-Within an epoch, the trainer validates the shapes it receives: logits and targets must both be `[B, sequence_len, K]`, and a model that declares `epoch_len_s` is checked against `target_resolution / sequence_len` (see [From windows to class labels](#from-windows-to-class-labels)).
+Within an epoch, the trainer validates the shapes it receives: logits and targets must both be `[B, sequence_len, K]`, and a model that declares `epoch_len_s` is checked against the contract's `step` (see [From windows to class labels](#from-windows-to-class-labels)).
 
 ### The epoch loss is a per-step mean
 
@@ -117,17 +117,13 @@ where \(B\) is the batch size, \(S\) is the number of steps and \(K\) is the num
     where \(m_{b,s} \in \{0, 1\}\) is the mask value for step \(s\) of sample \(b\). Masked steps contribute neither to the loss nor to the metrics.
 
 
-The trainer also needs to know how much real time one prediction covers. `target_resolution` is the duration covered by all predictions of one input window, and `sequence_len` is the number of steps, so one step covers `target_resolution / sequence_len` seconds. Models that declare a native step length are checked against it:
+The output contract also states how much real time one prediction covers: `step` is the duration of one prediction and `sequence_len` the number of predictions per window. Models that declare a native step length (`epoch_len_s`) are checked against `step`.
 
-$$
-\frac{\texttt{target\_resolution}}{S} = \texttt{epoch\_len\_s}.
-$$
-
-Note that the trainer does not *select* the supervised interval inside the input window; that stays in `prepare_target` (see the note on target placement in [Load some data](data.md)).
+The same contract drives `prepare_target`, so labels and predictions always describe the same intervals (see [Where labels start](data.md#loading-data-with-labels)).
 
 
 !!! important "The `classes` list is the label order everywhere"
-    `target_classes` in [`prepare_multiclass_target()`](../reference/api.md#prepare-multiclass-target), `classes` in the model, and `classes` in the trainer describe the same order. Index \(k\) in a one-hot target is the \(k\)-th entry of that list, and the confusion matrix rows and columns use it as well. A reordered list silently changes the meaning of every prediction.
+    `classes` in the output contract and `classes` in the model must have the same order. Index \(k\) in a one-hot target is the \(k\)-th entry of that list, and the confusion matrix rows and columns use it as well. A reordered list silently changes the meaning of every prediction.
 
 ## Three filters, three costs
 
@@ -135,56 +131,42 @@ A [`BaseDataset`](../reference/api.md#base-dataset) provides the following hooks
 
 | Hook | Runs | Sees | Can drop | Typical use |
 | --- | --- | --- | --- | --- |
-| `prepare_patient` | once per patient during `initialize()` | mapped annotation table, no signal | a whole patient, or label ranges | trim leading/trailing wake, drop patients with too little sleep |
+| `prepare_annotations` | once per recording during `initialize()` | annotation tables, no signal | a whole recording, or label ranges | map labels, trim leading/trailing wake, drop recordings with too little sleep |
 | `prepare_target` | once per candidate window, *before* the signal is read | label activity in the input window | one window | coverage thresholds, one-hot target construction |
 | `prepare_sample` | once per window, *after* the signal is read, resampled and normalized | signal tensor plus target | one window | NaN, flatline, or quality-channel checks |
 
-The default `prepare_sample` is [`prepare_tensor_sample()`](../reference/api.md#prepare-tensor-sample), which converts the window to a `torch.Tensor` and already implements the common signal-quality rejections through `max_nan_fraction`, `min_std`, `valid_ranges`, and `quality_max_mean`. The default `prepare_patient` and `prepare_target` are `None`, that is: no patient-level trimming and raw label activity as the target.
+The default `prepare_sample` is [`prepare_tensor_sample()`](../reference/api.md#prepare-tensor-sample), which converts the window to a `torch.Tensor` and already implements the common signal-quality rejections through `max_nan_fraction`, `min_std`, `valid_ranges`, and `quality_max_mean`. The default `prepare_annotations` and `prepare_target` are `None`, that is: reader annotations unchanged and raw label activity as the target.
 
-`prepare_patient` receives the mapped annotation table and returns a `(label_df, label_extra_df)` pair. Sleep staging normally wants the night, not the hour of quiet wakefulness before the first sleep epoch:
+`prepare_annotations` receives both annotation tables and the recording path, and returns a `(label_df, label_extra_df)` pair. Sleep staging normally wants the night, not the hour of quiet wakefulness before the first sleep epoch. Chain several steps with `chain_annotations`, or list them in YAML:
 
 ```python
 from functools import partial
 
-from sleepwalker.training.callbacks import prepare_patient_events
+from sleepwalker.datasets.events import chain_annotations
+from sleepwalker.training.callbacks import filter_and_trim_events, map_events
 
 dataset = SleepEDFx(
     ...,
-    prepare_patient=partial(prepare_patient_events, keep_events=["n1", "n2", "n3", "rem"]),
+    prepare_annotations=partial(chain_annotations, steps=[
+        partial(map_events, mapping={label: label for label in classes}),
+        partial(filter_and_trim_events, keep_events=["n1", "n2", "n3", "rem"]),
+    ]),
 )
 ```
 
-After `prepare_patient` returns, `initialize()` no longer treats the recording as one continuous usable region. It scans the retained intervals for gaps and builds a per-patient list of window offsets that lie inside the connected blocks of retained labels. A night whose annotations stop after the last sleep epoch therefore yields windows only around the actual sleep period, and the gaps between annotation blocks are never sampled. Use [`prepare_patient`](../reference/api.md#patient-callbacks) for this; its optional `min_seconds` and `labels` settings also filter short events before trimming.
+`initialize()` then scans the retained intervals for gaps and indexes only windows that overlap them, so gaps between annotation blocks are never sampled. Returning `None`, or an empty primary table, excludes the recording. Invalid tables and undeclared labels raise errors.
 
-!!! note "`prepare_patient` rejects annotations, not patients"
-    Returning `None` from `prepare_patient` drops that patient during initialization. An empty retained primary table also excludes the patient because it cannot produce a labelled window. Invalid schemas and undeclared labels raise errors. Recording bounds and observed labels are computed after this callback. Cohort-level decisions that compare patients to each other ("drop the shortest sleepers") do not belong in this hook either: they need statistics over all patients, which is what `get_patient_stats(...)` and the configured `patient_filter` in a training config are for. Split-level filters may only *remove* paths from an existing partition, never add new ones.
+Decisions that compare patients to each other ("drop the shortest sleepers") need statistics over all patients. Use `get_patient_stats(...)` or a configured `patient_filter`, which may only *remove* paths from an existing partition.
 
-`prepare_target` runs per candidate window and is the cheapest place to reject data because no signal has been touched yet. `prepare_multiclass_target()` is the standard implementation; it also performs the coverage rejection described in [Load some data](data.md). A custom version can add task logic around it. The dataset calls the callback with `target`, `target_extra`, `patient`, and `time`, and expects a dictionary (or `None` to reject), so a wrapper fixes the target arguments with `partial` and adds its own test:
+`prepare_target` runs per candidate window and is the cheapest place to reject individual windows, because no signal has been read yet. To require sleep, add a filter to the contract instead of writing a callback:
 
 ```python
-from sleepwalker.trainer.utils.targets import prepare_multiclass_target
-
-CLASSES = ["wake", "n1", "n2", "n3", "rem"]
-SLEEP = ["n1", "n2", "n3", "rem"]
-
-
-def prepare_sleeping_window(target, target_extra=None, patient=None, time=None, **kwargs):
-    if target is None or target[SLEEP].to_numpy().sum() == 0:
-        return None
-    return prepare_multiclass_target(target, target_extra=target_extra, **kwargs)
-
-
-dataset = SleepEDFx(
-    ...,
-    prepare_target=partial(
-        prepare_sleeping_window,
-        target_classes=CLASSES,
-        target_resolution="30s",
-    ),
-)
+output_contract = {
+    "type": "single-head-multiclass", "classes": classes,
+    "sequence_len": 1, "step": "30s", "offset": "0s",
+    "filters": [{"columns": ["n1", "n2", "n3", "rem"], "percentage": 0.5, "mode": "min"}],
+}
 ```
-
-This wrapper rejects every window that contains no sleep at all, which on recording SC4001E0 keeps 62 of 241 evenly spaced candidate windows: the annotated pre-sleep wake period drops out, and the accepted items carry `data`, `target`, `patient`, and `time` with a target of shape `[1, 5]`. Note that the wrapper returns whatever `prepare_multiclass_target()` produced, one dict entry `target` and, if `step_mask` was requested, `target_mask` — those entries replace the raw activity table under the same keys, and the trainer reads them.
 
 `prepare_sample` is the last chance to drop a window and the only one that sees the signal:
 
@@ -227,7 +209,7 @@ Fallbacks buy yield with work. If a fraction \(r\) of candidates is rejected, th
 
 Same work per accepted sample, seven times the yield, about seven times the time. Two consequences matter in practice:
 
-1. **Filter where the information is.** A label-only rule in `prepare_target` costs about \(0.45\) ms per window in this setup; reading, resampling and normalizing that window costs about \(1.7\) ms. Moving a rule that needs no signal from `prepare_sample` to `prepare_target` therefore saves the I/O, and moving it to `prepare_patient` removes whole regions from the index so they are never even drawn.
+1. **Filter where the information is.** A label-only rule in `prepare_target` costs about \(0.45\) ms per window in this setup; reading, resampling and normalizing that window costs about \(1.7\) ms. Moving a rule that needs no signal from `prepare_sample` to `prepare_target` therefore saves the I/O, and moving it to `prepare_annotations` removes whole regions from the index so they are never even drawn.
 2. **`n_samples` counts candidates, not samples.** A training loader requests `n_samples` candidate indices per epoch. With `rejection_strategy="none"`, rejected candidates simply do not appear, so an epoch sees roughly \((1-r)\cdot\) `n_samples` samples. With fallbacks the epoch is full but pays the retries.
 
 !!! warning "Rejected samples also shrink batches"
@@ -253,9 +235,6 @@ p_\text{keep} = \min\!\left(1, \left(\frac{p_{c^*}}{p_{y}}\right)^{\gamma}\right
 $$
 
 where \(p_c\) is the relative frequency of class \(c\), \(c^*\) the rarest class, \(y\) the candidate target, and \(\gamma=\) `balance_gamma`. \(\gamma=1\) matches the raw frequency ratio, larger \(\gamma\) balances harder.
-
-!!! warning "`balance_batches` does not reach persistent DataLoader workers"
-    Balancing is implemented by wrapping the dataset `prepare_target` callback *after* the class counts have been estimated, that is after the loader and its workers already exist. With `num_workers > 0` the workers hold their own dataset copies and keep using the unwrapped callback, so the balancing silently has no effect. The code marks this as an open issue; see the [roadmap](../roadmap.md#make-batch-balancing-work-in-dataloader-workers).
 
 ## RunCfg and the runner
 
@@ -285,90 +264,9 @@ Training scripts assemble the experiment; the runner executes it. [`RunCfg`](../
 
 ## A complete example
 
-`configs/examples/sleep_edfx_multiclass.yml` puts the pieces together: a dataset with its channels, label mapping, and callbacks; a model; a trainer; and the run options. It is the configuration of this guide, run exactly as written below.
+[`configs/examples/sleep_edfx_multiclass.yml`](https://github.com/sleepwalker-team/sleepwalker/blob/main/configs/examples/sleep_edfx_multiclass.yml) puts the pieces together: a dataset with its channels, label mapping, and callbacks; a model; a trainer; the run options; and the output contract.
 
-```yaml
-seed: 17
-data:
-  name: sleepwalker.datasets.SleepEDFx.SleepEDFx
-  channels:
-  - logical_name: eeg
-    physical_names:
-    - EEG Fpz-Cz
-    preprocessors:
-    - name: sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit
-      target: uV
-    - name: sleepwalker.datasets.normalizer.EEGFilterNormalizer.EEGFilterNormalizer
-      fs: 100
-  sample_frequency: 100
-  annotation_labels:
-  - wake
-  - n1
-  - n2
-  - n3
-  - rem
-  prepare_events:
-    name: sleepwalker.training.callbacks.map_events
-    mapping:
-      wake: wake
-      n1: n1
-      n2: n2
-      n3: n3
-      rem: rem
-    remove_unmapped: true
-  total_input: 30s
-  stride: 30s
-  prepare_patient:
-    name: sleepwalker.training.callbacks.prepare_patient_events
-    keep_events:
-    - n1
-    - n2
-    - n3
-    - rem
-  prepare_target:
-    name: sleepwalker.trainer.utils.targets.prepare_target
-  patient_filter:
-    name: sleepwalker.training.files.filter_edf_files
-  files: splits/sleep-edfx.yml
-  label: sleep-edfx
-  num_workers: 2
-model:
-  name: sleepwalker.models.AttnSleep.AttnSleep
-trainer:
-  name: sleepwalker.trainer.MulticlassTrainer.MulticlassTrainer
-  epochs: 5
-  optimizer:
-    name: torch.optim.Adam
-    lr: 0.001
-  loss_function: torch.nn.functional.cross_entropy
-  early_stopping: 3
-  device: cpu
-run:
-  experiment_name: sleep-edfx-attnsleep-multiclass
-  model_name: attnsleep
-  batch_size: 32
-  n_samples: 4096
-  n_samples_test: 1024
-  num_workers_dataloader: 2
-  test_repeats:
-  - 1
-  use_mlflow: false
-  log_path: results/tutorial
-  expert_task: sleep
-output_contract:
-  type: single-head-multiclass
-  classes:
-  - wake
-  - n1
-  - n2
-  - n3
-  - rem
-  sequence_len: 1
-  step: 0 days 00:00:30
-  offset: 0s
-```
-
-Every component is named by its fully qualified import path and its constructor arguments sit beside the name. `output_classes` fixes the shared class order once and `&classes` reuses it for the target builder. `n_channels`, `ts_len`, `sampling_frequency`, and `sequence_len` are injected into the model from the dataset, so the model cannot disagree with the data it is trained on. `device` is the trainer's compute target, and trainers default to `cuda:0`, so an example that must also run without a GPU sets it explicitly. Start with the dry run, then train:
+Every component is named by its fully qualified import path and its constructor arguments sit beside the name. `output_contract` fixes the class order and timing once; the CLI passes it to the target builder and the trainer. `n_channels`, `ts_len`, `sampling_frequency`, and `sequence_len` are injected into the model from the dataset, so the model cannot disagree with the data it is trained on. `device` is the trainer's compute target, and trainers default to `cuda:0`, so an example that must also run without a GPU sets it explicitly. Start with the dry run, then train:
 
 ```bash
 sleepwalker dry configs/examples/sleep_edfx_multiclass.yml    # one epoch, capped patients and samples
@@ -384,7 +282,7 @@ Model parameters: 466,645 trainable / 466,645 total
 Input data is 3000 x 1
 ```
 
-These lines carry information. `get_edf_files_in_repo` returns every EDF in the directory, including the hypnograms, and `filter_edf_files` keeps the ones that carry the required signal channels. The initialization line reports the size of the candidate index after the annotation-based windowing described above; the `1/2` is a patient that `prepare_patient` or the loader could not use, here a recording whose hypnogram is missing from the checkout. Then five epochs run on 4096 candidate windows and the final numbers appear:
+These lines carry information. `get_edf_files_in_repo` returns every EDF in the directory, including the hypnograms, and `filter_edf_files` keeps the ones that carry the required signal channels. The initialization line reports the size of the candidate index after the annotation-based windowing described above; the `1/2` is a patient that `prepare_annotations` or the loader could not use, here a recording whose hypnogram is missing from the checkout. Then five epochs run on 4096 candidate windows and the final numbers appear:
 
 ```text
 TRAIN [5/5]  0.0475 acc 98.511 f1 (mi/ma) 0.9851/0.9837 κ 0.980: 100%|██████████| 4096/4096

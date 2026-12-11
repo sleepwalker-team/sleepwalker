@@ -114,19 +114,19 @@ Random transforms applied to a sample during training and never at inference. Ea
     options:
       show_root_heading: false
 
-## Sample and patient callbacks
+## Annotation callbacks
 
-Callbacks hook into dataset preparation. `prepare_patient` runs once per patient at initialization; `prepare_target` runs per window. See [Load and prepare data](../how-to/data.md).
+Callbacks hook into dataset preparation. `prepare_annotations` runs once per recording at initialization; `prepare_target` runs per window. See [Load and prepare data](../how-to/data.md).
 
-### `prepare_sleep_events()` {#prepare-events}
+### `prepare_sleep_events()` {#prepare-sleep-events}
 
 ::: sleepwalker.training.callbacks.prepare_sleep_events
     options:
       show_root_heading: false
 
-### `prepare_patient_events()` {#prepare-patient}
+### `filter_and_trim_events()` {#filter-and-trim-events}
 
-::: sleepwalker.training.callbacks.prepare_patient_events
+::: sleepwalker.training.callbacks.filter_and_trim_events
     options:
       show_root_heading: false
 

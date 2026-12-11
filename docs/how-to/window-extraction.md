@@ -41,12 +41,8 @@ For example, the centre 30 seconds of the first requested MRA window are 0–30
 seconds, even though the available signal starts at 0 rather than −5 seconds.
 
 Dataset clones, paired inputs and NumPy caches carry the extraction offsets.
-Replace dataset `total_input` configuration with both offsets; use a zero left
-offset to preserve a previous window starting at its anchor. Stride now defaults
-to 30 seconds, independently of input length. NumPy caches must be regenerated;
-packages must be re-exported using format v3.
+Stride defaults to 30 seconds, independently of input length.
 
-This extraction review retains the existing `output_contract` schema. Its output
-offsets remain relative to the requested input start; package formatting and
-expert scheduling account for the dataset's left extent. The deferred contract
-refactor will be reviewed separately.
+The [output contract](../reference/package-manifest.md#output-contracts)'s
+`offset` also counts from the anchor, so changing the extraction extents never
+moves labels or predictions.

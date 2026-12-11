@@ -145,7 +145,7 @@ class MyStager(BaseModel, EmbeddingModel, ClassifierModel):
         return (1, ts_len, n_channels), {"layout": "BTC", "ts_len": ts_len, "n_channels": n_channels}
 ```
 
-Keep the class order identical to the dataset's `output_classes` / `target_classes` — index \(k\) of your logits must be the \(k\)-th class everywhere, as warned in [Train a multiclass model](train-multiclass.md).
+Keep the class order identical to the output contract's `classes` — index \(k\) of your logits must be the \(k\)-th class everywhere, as warned in [Train a multiclass model](train-multiclass.md).
 
 !!! warning "MaskedAutoencoder is different"
     `MaskedAutoencoder` is a plain `nn.Module` with **modality-keyed** preprocessors and calls (`forward(x, modality)`, `embed(x, modality)`). It does not follow the `BaseModel` contract and is trained with `MaskedAutoencoderTrainer`, not the classification trainers.

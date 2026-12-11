@@ -46,15 +46,9 @@ This page records useful features discovered while writing and testing the docum
 
 ## Document multitask and overlapping-event targets {#document-multitask-targets}
 
-**Current state:** The [multilabel target guide](how-to/multilabel.md) now documents the task configuration, the padded target and mask tensor shapes, `prepare_multitask_target()`, and `MultiLabelTrainer`, and the trainer and target helpers are rendered in the [trainers reference](reference/trainers.md). What is still missing is a verified end-to-end example: no YAML in `configs/` trains `MultiLabelTrainer`, and `MultiTaskClassifierModel` and `ProbabilityCompositionModel` now return task dictionaries, but no end-to-end YAML example has been run against real data.
+**Current state:** The [multilabel target guide](how-to/multilabel.md) now documents the task configuration, the padded target and mask tensor shapes, `prepare_target()`, and `MultiLabelTrainer`, and the trainer and target helpers are rendered in the [trainers reference](reference/trainers.md). What is still missing is a verified end-to-end example: no YAML in `configs/` trains `MultiLabelTrainer`, and `MultiTaskClassifierModel` and `ProbabilityCompositionModel` now return task dictionaries, but no end-to-end YAML example has been run against real data.
 
 **Target:** Add one working configuration with overlapping annotations (dataset + two-head model + `MultiLabelTrainer`), verify it end to end, and link it from the guide.
-
-## Document target interval placement {#document-target-interval-placement}
-
-**Current state:** The annotation window handed to `prepare_target` spans the whole input window and `time` is the window start. Which sub-interval is supervised is chosen inside the callback through `target_resolution`, `target_position`, and `target_offset`; `BaseDataset` exposes no placement option, and the deployment contract does not record one.
-
-**Target:** Decide whether temporal placement belongs to the dataset configuration, the model/expert contract, or the callback, document the resulting invariant in one place, and state how packaged models describe the position of their outputs relative to the input window.
 
 ## Re-export dataset building blocks {#re-export-dataset-building-blocks}
 

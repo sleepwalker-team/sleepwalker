@@ -43,7 +43,7 @@ What happens inside:
 
 1. The dataset is converted to an **unlabelled inference template** (`UnlabelledDataset.from_dataset(...)`), so the package keeps the EDF preprocessing configuration — channels, units, resampling, normalizers, windowing — but never builds training targets. For a `MultiDataset`, select one representative constituent before exporting.
 2. `output_contract` and `config` are passed through a JSON-compatibility filter, so only serializable metadata lands in the manifest.
-3. `git_commit` defaults to the current `git rev-parse HEAD`, recording the source revision that produced the package.
+3. `sleepwalker_commit` records the Sleepwalker revision that produced the package, with a `-dirty` suffix for uncommitted changes. It is `null` when Sleepwalker does not run from its own Git checkout.
 4. `package.save(path)` writes `model.pt` (the whole `PackagedModel` pickled with cloudpickle) and `manifest.json` (with the SHA256 of `model.pt`).
 
 The constructor validates the combination before anything is written: the model must be a `torch.nn.Module` that declares itself a `ClassifierModel` or `EmbeddingModel`; a `ClassifierModel` **requires** a contract; a `single-head-multiclass` contract requires a `task` name and a positive per-prediction `step`; and the model's declared `input_spec()` must match the dataset's time length and channel count. A package that would misalign model and data cannot be created in the first place.

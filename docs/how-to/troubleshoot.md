@@ -52,7 +52,7 @@ A `ConvertUnit` step returns `None` when the source unit is unknown or incompati
 
 ## Unsupported package format or missing Python class
 
-Use a Sleepwalker checkout compatible with the package's `format_version`, `model_class`, and `dataset_class`. Read those fields from `manifest.json` without loading `model.pt`. The optional `git_commit` field identifies the exporting source revision when it was available.
+Use a Sleepwalker checkout compatible with the package's `format_version`, `model_class`, and `dataset_class`. Read those fields from `manifest.json` without loading `model.pt`. The `sleepwalker_commit` field identifies the exporting Sleepwalker revision when it was available.
 
 ## `predict_patient()` reports no classification output
 

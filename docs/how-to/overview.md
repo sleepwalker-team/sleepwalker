@@ -74,10 +74,10 @@ The single most important thing to internalize: **only `initialize()` is eager.*
 | Step | Lives in | Produces | Go deeper |
 | --- | --- | --- | --- |
 | `run()` / `RunCfg` | `trainer/Run.py` | assembles model, datasets, trainer, loaders | [RunCfg and the CLI](runcfg-cli.md) |
-| `initialize()` | `datasets/BaseDataset.py` | window grid + label index (no signal) | [Load some data](data.md) |
-| `dataset[idx]` (lazy) | `datasets/BaseDataset.py`, `EDFFile` | one window: read → unit convert → resample → normalize | [Windowing of EDF files](data.md#windowing-of-edf-files) |
-| `prepare_target` / `prepare_sample` | `trainer/utils/targets.py`, `training/callbacks` | label + quality checks; may reject the window | [Multilabel targets](multilabel.md) · [What rejection costs](train-multiclass.md#what-rejection-costs) |
-| `batch_collate` | `training/loader.py` | `[B, T, C]` batch | [Data loading reference](../reference/loading.md) |
+| `initialize()` | `datasets/Basedataset.py` | window grid + label index (no signal) | [Load some data](data.md) |
+| `dataset[idx]` (lazy) | `datasets/Basedataset.py`, `EDFFile` | one window: read → unit convert → resample → normalize | [Windowing of EDF files](data.md#windowing-of-edf-files) |
+| `prepare_target` / `prepare_sample` | `trainer/utils/targets.py`, `datasets/Basedataset.py` | label + quality checks; may reject the window | [Multilabel targets](multilabel.md) · [What rejection costs](train-multiclass.md#what-rejection-costs) |
+| `batch_collate` | `datasets/Basedataset.py` | `[B, T, C]` batch | [Python API](../reference/api.md) |
 | `forward()` | `models/BaseModel.py` | preprocessors + `compute` → logits `[B, S, K]` | [Models: classification and embeddings](models.md) |
 | loss + step | `trainer/BaseTrainer.py` | gradients, optimizer, metrics | [Train a multiclass model](train-multiclass.md) |
 | `save_packaged_model()` | `deployment/package.py` | reproducible inference package | [Import and export model packages](package-import-export.md) |
@@ -87,7 +87,7 @@ The single most important thing to internalize: **only `initialize()` is eager.*
 `RunCfg` is the input to the **SETUP** band above: every field is an already-built object or a plain value, and `run()` never inspects a loss function or optimizer because those live inside the trainer. A minimal run:
 
 ```python
-from sleepwalker.datasets import batch_collate
+from sleepwalker.datasets.Basedataset import batch_collate
 from sleepwalker.trainer.Run import RunCfg, run
 
 cfg = RunCfg(
@@ -98,6 +98,9 @@ cfg = RunCfg(
     train_datasets=[train_ds],
     val_datasets=[val_ds],
     test_datasets=[("heldout", test_ds)],
+    output_contract=trainer.output_contract,
+    deployment_dataset=train_ds,       # preparation saved in the package
+    expert_task="sleep",
     batch_size=32,
     n_samples=100_000,
     num_workers_dataloader=8,
@@ -126,9 +129,9 @@ The full field list, the `run()` execution order, and the YAML/CLI equivalent ar
 | Concern | Knob | Page |
 | --- | --- | --- |
 | Which EDF channels, units, filtering | `ChannelConfig`, normalizers | [Load some data](data.md) |
-| Window length, stride, rejection | `total_input`, `stride`, `rejection_strategy` | [Load some data](data.md) |
+| Window length, stride, rejection | `offset_left`, `offset_right`, `stride`, `rejection_strategy` | [Load some data](data.md) |
 | Loading performance and exposure | `num_workers`, thread caps, random or balanced sampling, `NumpyDataset` | [Performance](performance.md) |
 | Model input representation | model `preprocessors` | [Models](models.md) |
 | Loss, weighting, imbalance | trainer `loss_function`, `loss_mode`, `class_weights` | [Train a multiclass model](train-multiclass.md) |
-| Several overlapping label sets | `task_config`, `MultiLabelTrainer` | [Multilabel targets](multilabel.md) |
+| Several overlapping label sets | `output_contract`, `MultiLabelTrainer` | [Multilabel targets](multilabel.md) |
 | Reproducible deployment | `PackagedModel`, contracts | [Import and export model packages](package-import-export.md) |

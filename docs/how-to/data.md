@@ -355,11 +355,11 @@ from functools import partial
 from sleepwalker.training.callbacks import map_events
 
 classes = ["wake", "n1", "n2", "n3", "rem"]
-prepare_events = partial(map_events, mapping={label: label for label in classes})
-# Pass annotation_labels=classes and prepare_events=prepare_events to the dataset.
+prepare_annotations = partial(map_events, mapping={label: label for label in classes})
+# Pass annotation_labels=classes and prepare_annotations=prepare_annotations to the dataset.
 ```
 
-The callback maps each available annotator independently and drops unmatched labels by default. Set its `remove_unmapped=False` to retain unmatched labels, and declare those labels too. `prepare_events=None` means identity processing of loaded annotations. Disable annotation loading explicitly with `load_annotations=False`, or create an inference template with [`UnlabelledDataset.from_dataset(dataset)`](../reference/api.md#unlabelled-dataset). Unlabelled loading rejects annotation vocabularies and annotation-only callbacks.
+The callback maps each available annotator independently and drops unmatched labels by default. Set its `remove_unmapped=False` to retain unmatched labels, and declare those labels too. `prepare_annotations=None` means identity processing of loaded annotations. Disable annotation loading explicitly with `load_annotations=False`, or create an inference template with [`UnlabelledDataset.from_dataset(dataset)`](../reference/api.md#unlabelled-dataset). Unlabelled loading rejects annotation vocabularies and annotation-only callbacks.
 
 A dataset provides data preparation and target mapping, but does not know how to interpret these targets. In its most general form, sleep analysis is a group of multiple tasks, i.e. a multi-task, multi-label machine learning problem. For example, while a patient can only be in one of the five sleep stages ("wake", "n1", "n2", "n3", "rem"), she can also experience a leg movement and snoring in parallel. The label interpretation is up to the model and model [trainer](../reference/api.md#multiclass-trainer).
 
@@ -376,7 +376,7 @@ Sleep staging is regular: a standard epoch is 30 seconds and the label vocabular
 
 Rejected candidates are handled by the dataset's `rejection_strategy`: `"none"` returns no item for that index, while `"patient"`, `"global"`, and `"patient_then_global"` draw fallback candidates within the same patient or across the cohort.
 
-`target` always covers the complete input window. It is a time-indexed DataFrame with one column per declared `annotation_labels` entry, and one row per sample of `sample_frequency`. For the 30-second window at 100 Hz used below, `target` therefore has \(30\cdot100=3000\) rows and `target["n2"].mean()` is the fraction of the window that is scored `n2`.
+`target` covers the part of the input window that lies inside the recording. It is a time-indexed DataFrame with one column per declared `annotation_labels` entry, and one row per sample of `sample_frequency`. For the 30-second window at 100 Hz used below, `target` therefore has \(30\cdot100=3000\) rows and `target["n2"].mean()` is the fraction of the window that is scored `n2`.
 
 The optional second argument `target_extra` carries a second annotation timeline for the same window in the same format. It is only populated by adapters that declare an additional annotation source through `has_extra_target()` and `get_extra_event_df()`: `ABC` and `MROS` (alternate annotation source), `ISRUC` (second scorer when `merge=False`), `Ruhrlandklinik` with `return_nox=True`, `NumpyDataset` shards written with a `target_extra` array, and `MultiDataset` when every component dataset provides one. For [Sleep-EDFx](../how-to/sleep-edfx.md) it is always `None`. A missing or ambiguous `target_extra` does not reject an otherwise valid primary target.
 
@@ -402,26 +402,29 @@ def prepare_n2_coverage(
     return {"target": torch.tensor([n2_coverage], dtype=torch.float32)}
 ```
 
-You don't need to write your own callbacks for most tasks. For single multiclass classification problems you can use [prepare_multiclass_target](../reference/api.md#prepare-multiclass-target). For multi-task problems in which labels from different tasks can overlap, use [prepare_multitask_target](../reference/api.md#prepare-multitask-target). The following example adds the stage mapping and converts each 30-second annotation interval into a five-class target. 
+You don't need to write your own callbacks for most tasks. [`prepare_target`](../reference/api.md#prepare-target) builds single- and multi-task targets from the same output contract that defines the model's predictions:
 
 ```python
-prepare_target=partial(
-    prepare_multiclass_target,
-    target_classes=classes,
-    target_resolution="30s",
-    percentage=0.5,
-)
+output_contract = {
+    "type": "single-head-multiclass",
+    "classes": classes,
+    "sequence_len": 1,
+    "step": "30s",
+    "offset": "0s",
+    "percentage": 0.5,
+}
+dataset_target = partial(prepare_target, output_contract=output_contract)
 ```
 
-`prepare_multiclass_target` returns a one-hot tensor in the order given by `target_classes` and rejects an interval if it cannot resolve exactly one class which covers more than 50% of the interval. The three arguments in the example define that conversion. `target_classes=classes` fixes both the available classes and their order in the returned tensor. `target_resolution="30s"` selects a 30-second annotation interval from the input window. `percentage=0.5` requires a class to cover at least half of each target interval. More formally, for class \(c\), its coverage in window \(W_k\) is the total duration of mapped annotation intervals that intersect the window:
+This returns a one-hot tensor in the order of `classes`. `step` is the duration of one prediction and `sequence_len` the number of predictions. `percentage=0.5` requires a class to cover at least half of each step; a window is rejected unless exactly one class reaches that threshold. More formally, for class \(c\), its coverage in interval \(W_k\) is the total duration of mapped annotation intervals that intersect it:
 
 $$
 d_{k,c} = \left|W_k \cap \bigcup_{j:\,m(r_j)=c}[s_j,e_j)\right|.
 $$
 
-Here, \(m\) denotes the configured event-preparation label transformation. The union collects every annotation interval that maps to class \(c\), the intersection keeps only the portions inside \(W_k\), and the outer bars measure their combined duration. The equation therefore answers a concrete question: *for how many seconds was class \(c\) active inside this target interval?* Taking the union also prevents overlapping annotations of the same class from being counted twice.
+Here, \(m\) denotes the configured label mapping. The union collects every annotation interval that maps to class \(c\), the intersection keeps only the portions inside \(W_k\), and the outer bars measure their combined duration. The equation therefore answers a concrete question: *for how many seconds was class \(c\) active inside this target interval?* Taking the union also prevents overlapping annotations of the same class from being counted twice.
 
-`prepare_multiclass_target(..., percentage=0.5)` requires a class to cover at least half of each target interval. In a 30-second interval, the threshold is therefore
+In a 30-second interval, the threshold is therefore
 
 $$
 30\,\mathrm{s} \cdot 0.5 = 15\,\mathrm{s}.
@@ -433,8 +436,8 @@ If `n2` covers 18 seconds and `n3` covers 12 seconds, only `n2` reaches the thre
 
 *These two constructed examples show the thresholding rule; they are not excerpts from Sleep-EDFx.*
 
-!!! note
-    The annotation timeline that `prepare_target` receives covers the available part of the input. `time` is the stride anchor; `window_start` and `window_end` describe the complete requested input. Custom callbacks use those timestamps to select targets for partial windows. Which part of that window is actually supervised is decided by the callback: [`prepare_multiclass_target()`](../reference/api.md#prepare-multiclass-target) selects an interval of `target_resolution` and places it with `target_position`, which is `"center"` by default, or `"last"`, or at an explicit `target_offset`. A 30 s target inside a 90 s input therefore starts 30 s after the window start, and a `target_resolution` larger than the input window is rejected. `BaseDataset` itself has no option that changes this placement. <!-- TODO: decide whether the temporal placement of the supervised interval should become part of the dataset or expert contract instead of a callback argument. See the [roadmap](../roadmap.md#document-target-interval-placement). -->
+!!! note "Where labels start"
+    The contract's `offset` is where the first prediction starts, counted from the window anchor `time`. The dataset's `offset_left` and `offset_right` only choose the signal around that anchor. Adding signal context therefore never moves the labels: with `offset_left="5s"`, `offset_right="35s"` and `offset: 0s`, the model sees 40 s of signal and predicts the 30 s that follow the anchor. Labels outside the signal window raise an error. Windows whose labels are not fully annotated are rejected in training and masked in evaluation.
 
 !!! note "Annotations can overlap"
 
@@ -449,11 +452,12 @@ from sleepwalker.datasets.SleepEDFx import SleepEDFx
 from sleepwalker.datasets.normalizer import ConvertUnit, EEGFilterNormalizer
 from sleepwalker.datasets.utils import get_edf_files_in_repo
 from sleepwalker.training.callbacks import map_events
-from sleepwalker.trainer.utils.targets import prepare_multiclass_target
+from sleepwalker.trainer.utils.targets import prepare_target
 from sleepwalker.training.loader import build_loader
 
 
 classes = ["wake", "n1", "n2", "n3", "rem"]
+output_contract = {"type": "single-head-multiclass", "classes": classes, "sequence_len": 1, "step": "30s", "offset": "0s"}
 
 labelled_dataset = SleepEDFx(
     channels=[
@@ -468,13 +472,8 @@ labelled_dataset = SleepEDFx(
     stride="30s",
     group_sampling_strategy="first",
     annotation_labels=classes,
-    prepare_events=partial(map_events, mapping={label: label for label in classes}),
-    prepare_target=partial(
-        prepare_multiclass_target,
-        target_classes=classes,
-        target_resolution="30s",
-        percentage=0.5,
-    ),
+    prepare_annotations=partial(map_events, mapping={label: label for label in classes}),
+    prepare_target=partial(prepare_target, output_contract=output_contract),
 )
 
 data_root = "data/sleep-edfx/SC"
@@ -499,4 +498,4 @@ for batch in loader:
     print(batch["target"].shape)  # [batch, 1, 5]
 ```
 
-The target has shape `[batch, sequence_len, 5]`. The middle dimension is the number of consecutive categorical targets requested from `prepare_multiclass_target` (`sequence_len=1` here, i.e. one label per window) and the last dimension follows the order of `target_classes`.
+The target has shape `[batch, sequence_len, 5]`. The middle dimension is the contract's `sequence_len` (one label per window here) and the last follows the order of `classes`.

@@ -594,19 +594,19 @@ class BaseDataset(WindowedDataset, ABC):
     - filtering in `prepare_target` is cheap and usually preferable
     - filtering in `prepare_sample` is more expensive because signal I/O has
       already happened
-    - `prepare_patient` is annotation-only; use
+    - `prepare_annotations` sees no signal; use
       `get_patient_stats(...)` for explicit full-signal cohort analysis
 
     Sparse window indexing
     ----------------------
-    After `prepare_patient` returns its possibly filtered `label_df`,
+    After `prepare_annotations` returns its possibly filtered `label_df`,
     `BaseDataset` no longer assumes that valid windows form one continuous
     `[start, end]` region. Instead, it scans the remaining label intervals for
     timestamp discontinuities and builds a sparse per-patient index of valid
     stride offsets.
 
     This means user code can trim labels down to several disjoint retained
-    regions and the dataset will sample only windows fully contained in those
+    regions and the dataset will sample only windows overlapping those
     connected components, instead of densely sampling the gaps in between.
 
     Preparation hooks
@@ -614,10 +614,11 @@ class BaseDataset(WindowedDataset, ABC):
     Annotation preparation, target preparation, channel mapping, and sample
     assembly have separate hooks. Place each operation at its required stage.
 
-    `prepare_patient`
-        Runs once per patient after metadata and mapped labels have been loaded.
+    `prepare_annotations`
+        Runs once per recording, before any signal is loaded.
 
-        Use this for whole-patient logic such as:
+        Use this for whole-recording logic such as:
+        - mapping and merging reader labels
         - trimming leading/trailing wake
         - rejecting patients with too few valid labels
 
@@ -658,7 +659,7 @@ class BaseDataset(WindowedDataset, ABC):
 
     Which hook should I use?
     ------------------------
-    Use `prepare_patient` when the decision depends on the full annotation set.
+    Use `prepare_annotations` when the decision depends on the full annotation set.
 
     Example:
     - trim wake at the start/end of the night

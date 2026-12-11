@@ -16,8 +16,10 @@ import yaml
 import sleepwalker.datasets.HSP as hsp_dataset
 import sleepwalker.cli.train as train_tool
 from sleepwalker.datasets.normalizer import ConvertUnit
-from sleepwalker.datasets.Basedataset import ChannelConfig
+from sleepwalker.datasets.Basedataset import ChannelConfig, batch_collate
 from sleepwalker.datasets.NumpyDataset import NumpyDataset
+from sleepwalker.models.AttnSleep import AttnSleep
+from sleepwalker.trainer.Run import RunCfg, run
 from sleepwalker.training.callbacks import filter_and_trim_events
 from sleepwalker.training import files as training_files
 
@@ -472,3 +474,9 @@ def test_hsp_annotation_filter_only_checks_mapped_label_presence(tmp_path):
     selected = hsp_dataset.filter_hsp_annotation_labels([str(short_edf), str(valid_edf)], required_labels=["rem"], num_workers=1)
 
     assert selected == [str(short_edf), str(valid_edf)]
+
+
+def test_exporting_a_classifier_without_a_contract_fails_before_training(tmp_path):
+    cfg = RunCfg(experiment_name="x", model_name="x", model=AttnSleep(n_channels=1, ts_len=3000, classes=["a", "b"]), trainer=None, train_datasets=[], val_datasets=[], test_datasets=[], batch_size=1, n_samples=1, num_workers_dataloader=0, collate_fn=batch_collate, log_path=str(tmp_path), deployment_dataset=object())
+    with pytest.raises(ValueError, match="requires RunCfg.output_contract"):
+        run(cfg)

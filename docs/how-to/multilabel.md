@@ -43,8 +43,8 @@ trainer:
 ```
 
 `step` is per prediction: the breathing output covers 8 × 5 s = 40 s.
-`offset` is explicit, so the sleep prediction covers [5 s, 35 s). The dataset
-must supply annotations covering these intervals. There is no automatic
+`offset` counts from the window anchor, so the sleep prediction covers [5 s, 35 s)
+after it. These intervals must lie inside the dataset's signal window. There is no automatic
 centering or normalization pass that changes these declarations.
 
 The CLI supplies `output_contract` to the trainer and target callback. Python
@@ -74,8 +74,7 @@ retaining the model's output geometry.
 Targets are padded to `[batch, tasks, max_steps, max_classes]`, with a
 `target_mask` of shape `[batch, tasks, max_steps]`. Task order follows the contract.
 Ambiguous training samples are rejected; evaluation retains invalid steps with
-false mask entries. Lower-level `build_multitask_target()` and
-`prepare_multitask_target()` accept the contract's `tasks` mapping directly.
+false mask entries.
 
 ## Loss settings and learned state
 
@@ -89,5 +88,3 @@ can restrict loss computation using another task's labels.
 
 The model must return the declared task names, class order, and sequence lengths.
 `ProbabilityCompositionModel` provides this interface for composed experts.
-The joint configuration under `literature/foundation/sleepwalker/configs/`
-shows the full configuration flow.

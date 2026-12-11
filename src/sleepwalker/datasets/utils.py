@@ -275,7 +275,7 @@ def get_edf_files_in_repo(root: str|os.PathLike, recursive: bool = True, ending:
     - root: base directory containing EDF files
     - recursive: if True, traverse subdirectories
     - ending: Ending of the file. Typically .edf, but legacy use .rec
-    Returns a list of absolute filepaths ending with ".edf" (or .ending).
+    Returns paths that start with root, unsorted.
     """
     edfs: list[str] = []
     if recursive:

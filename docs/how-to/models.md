@@ -10,7 +10,7 @@ $$
 x \in \mathbb{R}^{B \times T \times C},
 $$
 
-ordered **batch–time–channel** (the `"BTC"` layout). \(T\) is fixed by the dataset: \(T = \operatorname{round}(\texttt{total\_input} \cdot f_s)\), e.g. 3000 for a 30 s window at 100 Hz. \(C\) is the number of *logical* channels from the dataset's `ChannelConfig`s — the model never sees raw EDF channel names.
+ordered **batch–time–channel** (the `"BTC"` layout). \(T\) is fixed by the dataset: \(T = \operatorname{round}(\texttt{window\_size} \cdot f_s)\), e.g. 3000 for a 30 s window at 100 Hz. \(C\) is the number of *logical* channels from the dataset's `ChannelConfig`s — the model never sees raw EDF channel names.
 
 Each model declares this contract through `input_spec()`, which returns `(shape, meta)` with the full shape including the batch dimension and metadata like `layout`, `ts_len`, and `n_channels`. The CLI checks the declaration against the dataset before training starts and fails with a clear error if the model expects a different time length, channel count, or layout — so a model and a dataset cannot silently disagree.
 
@@ -29,7 +29,7 @@ flowchart LR
 
 ### Classification: `ClassifierModel`
 
-A model that mixes in [`ClassifierModel`](../reference/models.md#classifier-model) promises that its normal `forward()` output is classification logits of shape `[B, S, K]`: \(S =\) `sequence_len` steps and \(K =\) the number of classes. `sequence_len=1` gives one label per window; \(S>1\) gives several center-aligned steps per window, which state-of-the-art staging models use to capture context between epochs. The loss and masking semantics for these tensors are in [From windows to class labels](train-multiclass.md#from-windows-to-class-labels).
+A model that mixes in [`ClassifierModel`](../reference/models.md#classifier-model) promises that its normal `forward()` output is classification logits of shape `[B, S, K]`: \(S =\) `sequence_len` steps and \(K =\) the number of classes. `sequence_len=1` gives one label per window; \(S>1\) gives several steps per window, which state-of-the-art staging models use to capture context between epochs. The loss and masking semantics for these tensors are in [From windows to class labels](train-multiclass.md#from-windows-to-class-labels).
 
 ### Embeddings: `EmbeddingModel`
 
@@ -40,10 +40,10 @@ import torch
 
 from sleepwalker.models.TinySleepNet import TinySleepNet
 
-model = TinySleepNet(ts_len=3000, n_channels=1, seq_len=3, sampling_frequency=100)
-x = torch.randn(8, 3000, 1)
+model = TinySleepNet(ts_len=9000, n_channels=1, seq_len=3, sequence_len=3, sampling_frequency=100, classes=["wake", "n1", "n2", "n3", "rem"])
+x = torch.randn(8, 9000, 1)
 
-logits = model(x)          # [8, sequence_len, classes]  (needs classes=...)
+logits = model(x)          # [8, 3, 5]
 features = model.features(x)  # [8, D] — D = model.feature_dim()
 ```
 
@@ -117,33 +117,35 @@ model = WindowClassifierModel(
 Subclass `BaseModel`, add the capability markers, implement `compute()`, and declare `input_spec()`:
 
 ```python
-import torch
-import torch.nn as nn
+from typing import Any
+
+from jaxtyping import Float
+from torch import Tensor, nn
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 
 
 class MyStager(BaseModel, EmbeddingModel, ClassifierModel):
-    def __init__(self, ts_len, n_channels, classes, preprocessors=None):
+    def __init__(self, ts_len: int, n_channels: int, classes: list[str], preprocessors: list[nn.Module] | None = None) -> None:
         super().__init__(preprocessors=preprocessors)
-        self.classes = list(classes)
-        self.backbone = nn.Sequential(
-            nn.Conv1d(n_channels, 32, 64), nn.ReLU(), nn.AdaptiveAvgPool1d(1)
-        )
+        self.ts_len, self.n_channels, self.classes = ts_len, n_channels, list(classes)
+        self.backbone = nn.Sequential(nn.Conv1d(n_channels, 32, 64), nn.ReLU(), nn.AdaptiveAvgPool1d(1))
         self.head = nn.Linear(32, len(self.classes))
 
-    def encode(self, x):                      # x already preprocessed [B, T, C]
-        return self.backbone(x.transpose(1, 2))  # [B, 32, 1]
+    def encode(self, x: Float[Tensor, "batch time channels"]) -> Float[Tensor, "batch features"]:
+        return self.backbone(x.transpose(1, 2)).flatten(1)
 
-    def feature_dim(self):
+    def feature_dim(self) -> int:
         return 32
 
-    def compute(self, x):                    # called by forward() after preprocessors
-        return self.head(self.encode(x).flatten(1)).unsqueeze(1)  # [B, 1, K]
+    def compute(self, x: Float[Tensor, "batch time channels"]) -> Float[Tensor, "batch steps classes"]:
+        return self.head(self.encode(x)).unsqueeze(1)  # one step per window
 
-    def input_spec(self):
-        return (1, ts_len, n_channels), {"layout": "BTC", "ts_len": ts_len, "n_channels": n_channels}
+    def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
+        return (1, self.ts_len, self.n_channels), {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels}
 ```
+
+`forward()` applies the preprocessors and calls `compute()`; `features()` applies them and calls `encode()`. Add the model to `tests/test_models.py`: running it there also checks the shapes you annotated.
 
 Keep the class order identical to the output contract's `classes` — index \(k\) of your logits must be the \(k\)-th class everywhere, as warned in [Train a multiclass model](train-multiclass.md).
 

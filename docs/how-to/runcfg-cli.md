@@ -80,6 +80,7 @@ The `sleepwalker` command dispatches to subcommands:
 
 | Command | Arguments | What it does |
 | --- | --- | --- |
+| `check` | `CONFIG [...]` | Validate training or evaluation configurations without opening recordings. |
 | `train` | `CONFIG [--fold FOLD]` | Full run from a YAML config. |
 | `dry` | `CONFIG [--fold FOLD]` | One-epoch smoke test: caps patients (≤30/10/10), batch ≤16, tiny sample budgets, no MLflow, no package export, temp log dir. |
 | `resume` | `CHECKPOINT` | Continue a run from `checkpoint.pt`. |
@@ -88,7 +89,7 @@ The `sleepwalker` command dispatches to subcommands:
 | `evaluate-system` | `[--overwrite] CONFIG` | Evaluate a dependency-aware system of packaged classifiers. |
 | `mirror-edf` | `SOURCE DEST CONFIG [...]` | Copy an EDF repo keeping only the channels/rate a config needs. |
 
-There is **no `sleepwalker predict` command**; prediction from the CLI goes through `evaluate`, and single-recording prediction is a Python call (`package.predict_patient`, see [Predict sleep stages](predict-patient.md)). <!-- TODO: add a `sleepwalker predict` command. See the [roadmap](../roadmap.md#stabilize-command-line-prediction-and-evaluation). -->
+There is **no `sleepwalker predict` command**; prediction from the CLI goes through `evaluate`, and single-recording prediction is a Python call (`package.predict_patient`, see [Predict sleep stages](predict-patient.md)).
 
 ### External runtimes
 

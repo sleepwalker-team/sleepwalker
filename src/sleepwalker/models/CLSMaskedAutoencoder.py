@@ -126,7 +126,7 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
         return self.window_size // 2 + 1
 
     def encode(self, x: Float[torch.Tensor, "batch freq tokens channels"]) -> Float[torch.Tensor, "batch tokens+1 width channels"]:
-        """Full unmasked encoder pass. Returns (B, N+1, enc_dim, D) — same shape as MaskedAutoencoder.embed()."""
+        """Full unmasked encoder pass. The first token is the CLS token."""
         B, _, N, D = x.shape
         x = rearrange(x, 'B F N D -> (B D) N F')
         x = self.input_projection(x)

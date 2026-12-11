@@ -35,7 +35,9 @@ The suite is small on purpose. Add a test only when a mistake would change resul
 
 # Style
 
-Annotate every function. Do not add `# noqa` or `# pyright: ignore` to silence a real error; the existing ones mark old code.
+Annotate every function. Do not add `# noqa` or `# pyright: ignore` to silence a real error.
+Give tensors and arrays a shape where they cross a function boundary (models, losses, targets, metrics): `Float[torch.Tensor, "batch steps classes"]`, with `Int` or `Bool` for other types. The same name means the same size within one call. Start a single name with a space (`" batch"`) so Ruff reads it as text.
+The tests check all annotations while they run; training does not. So code no test runs is unchecked: add a new model to `tests/test_models.py`. A shape cannot tell a wrong `reshape` from a right `permute`; check the values too.
 
 This is a repository for research code. As such, the main goals are
 - Flexible and easy-to-understand code

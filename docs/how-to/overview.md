@@ -39,7 +39,7 @@ sequenceDiagram
             DS->>CB: prepare_target(labels)
             Note over DS,CB: cheap reject before any signal is read
             DS->>EDF: readSignal(start, n)
-            EDF-->>DS: raw int16 samples
+            EDF-->>DS: samples at the native rate
             DS->>DS: unit convert + resample
             DS->>NZ: normalize(window)
             NZ-->>DS: scaled window

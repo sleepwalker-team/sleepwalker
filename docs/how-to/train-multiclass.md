@@ -94,7 +94,7 @@ TRAIN [5/5]  0.0475 acc 98.511 f1 (mi/ma) 0.9851/0.9837 κ 0.980
 with the running epoch loss, accuracy, micro- and macro-averaged F1, and Cohen's \(\kappa\); for single-label targets the micro-F1 equals the accuracy. At the end of the epoch the trainer logs the complete confusion matrix as a figure, and the runner stores it in `results.json`.
 
 !!! note "No per-sample predictions from `fit()` or `test()`"
-    The trainer reports losses and confusion matrices only. To inspect the predicted label of every window, run the trained model through a loader yourself or use the exported package through [`predict_patient()`](../reference/api.md#predict-patient) (see [Predict sleep stages](predict-patient.md)). <!-- TODO: the API reference lists a `predict` member of `MulticlassTrainer` that the code does not implement. See the [roadmap](../roadmap.md#expose-trainer-predictions). -->
+    The trainer reports losses and confusion matrices only. To inspect the predicted label of every window, run the trained model through a loader yourself or use the exported package through [`predict_patient()`](../reference/api.md#predict-patient) (see [Predict sleep stages](predict-patient.md)).
 
 ## From windows to class labels
 
@@ -324,5 +324,3 @@ sleepwalker train configs/examples/sleep_edfx_multiclass.yml --fold holdout
 - Write the same run as plain Python and add your own callbacks or model: [Train and export a sleep-staging model](train-sleep-staging.md).
 - Overlapping events and several labels per window instead of one class: [Multilabel targets](multilabel.md).
 - Evaluate an existing package on a new recording: [Predict sleep stages](predict-patient.md).
-
-<!-- TODO: The runner still performs test evaluation inside `run()` and marks this as an open design question, so a training run cannot be executed without a test dataset. See the [roadmap](../roadmap.md#separate-test-evaluation-from-the-training-runner). -->

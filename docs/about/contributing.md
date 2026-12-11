@@ -118,7 +118,13 @@ make check
 
 This runs Ruff (style, imports, annotations, swallowed exceptions; no formatting or line length), Pyright, `sleepwalker check` on the example configurations, and the tests. Each part also runs alone: `make lint`, `make types`, `make configs`, `make test`.
 
-New functions need type annotations, which Pyright checks at every call. Older functions without them carry a `# noqa`; remove it when you annotate one. Pyright's noisiest pandas and torch rules are off. If one line is a false alarm, mark that line with `# pyright: ignore[rule]` instead of turning a rule off.
+Every function needs type annotations, which Pyright checks at every call. Tensors that cross a function boundary also name their shape, using [jaxtyping](https://docs.kidger.site/jaxtyping/):
+
+```python
+def forward(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps classes"]:
+```
+
+The tests check these types and shapes on every call; nothing is checked during training. Pyright's noisiest pandas and torch rules are off. If one line is a false alarm, mark that line with `# pyright: ignore[rule]` instead of turning a rule off.
 
 ## What to test
 

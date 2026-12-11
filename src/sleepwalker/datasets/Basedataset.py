@@ -33,6 +33,7 @@ from torch.utils.data import Dataset, default_collate
 
 from sleepwalker.utils import logger
 from sleepwalker.core.signal import read_edf_native, resample_native_signals
+from sleepwalker.datasets.window import fill_signal
 from sleepwalker.datasets.EDFCache import EDFCache
 from sleepwalker.datasets.events import EVENT_COLUMNS, validate_event_labels, validate_event_table
 from sleepwalker.datasets.normalizer import SignalFilterNormalizer
@@ -45,7 +46,10 @@ def prepare_tensor_sample(
     target_extra=None,
     patient=None,
     time=None,
+    window_start=None,
+    window_end=None,
     *,
+    fill="edge",
     max_nan_fraction: float | None = None,
     quality_max_mean: Mapping[str, float] | None = None,
     valid_ranges: Mapping[str, Sequence[float]] | None = None,
@@ -54,6 +58,14 @@ def prepare_tensor_sample(
     **item,
 ):
     """Build the standard tensor sample with optional signal-quality checks."""
+    if window_start is not None and window_end is not None:
+        data = fill_signal(data, window_start, window_end, fill=fill)
+        if data is None:
+            return None
+        if quality_data is not None:
+            quality_data = fill_signal(quality_data, window_start, window_end, fill=fill)
+            if quality_data is None:
+                return None
     if max_nan_fraction is not None and float(data.isna().mean().mean()) > float(max_nan_fraction):
         return None
 
@@ -632,13 +644,17 @@ class BaseDataset(Dataset, ABC):
         are aligned to `sample_frequency`. `"nearest"` is the default;
         `"polyphase"` applies an antialiasing filter for model inputs.
 
-    total_input
-        Length of the signal window returned for each item. Accepts values such
-        as `"30s"`, `"5min"`, or a `pd.Timedelta`.
-
     stride
-        Time between consecutive sampled windows. Defaults to `total_input`.
-        Set `stride < total_input` to sample overlapping windows.
+        Spacing of anchors on the recording timeline, default 30 seconds.
+
+    offset_left, offset_right
+        Nonnegative signal extents around each anchor. The requested interval
+        is [anchor - offset_left, anchor + offset_right). Their sum determines
+        the tensor length; neither setting describes target labels.
+
+    allow_partial_window
+        Defaults to False. When True, index boundary requests with incomplete
+        context. The sample callback must fill the available signal or reject.
 
     annotation_labels
         Ordered, unique allowed labels after event preparation, including masks.
@@ -725,7 +741,7 @@ class BaseDataset(Dataset, ABC):
     Convert signals to tensors and reject bad windows:
 
     ```python
-    def prepare_sample(data, target, target_extra=None, patient=None, time=None):
+    def prepare_sample(data, target, target_extra=None, patient=None, time=None, **window_bounds):
         if data.isna().mean().mean() > 0.1:
             return None
         item = {
@@ -750,8 +766,10 @@ class BaseDataset(Dataset, ABC):
         channels: Sequence[ChannelConfig],
         sample_frequency: float,
         resample_type: str = "nearest",
-        total_input: str | pd.Timedelta = "30s",
-        stride: Optional[str | pd.Timedelta] = None,
+        stride: str | pd.Timedelta = "30s",
+        offset_left: str | pd.Timedelta = "0s",
+        offset_right: str | pd.Timedelta = "30s",
+        allow_partial_window: bool = False,
         annotation_labels: Optional[Sequence[str]] = None,
         load_annotations: bool = True,
         prepare_events: Optional[Callable] = None,
@@ -784,14 +802,15 @@ class BaseDataset(Dataset, ABC):
                 raise TypeError(f"{name} must be callable.")
         self.sample_frequency = sample_frequency
         self.resample_type = resample_type
-        self.total_input = pd.to_timedelta(total_input)
-        if self.total_input <= pd.Timedelta(0):
-            raise ValueError("total_input must be positive.")
-        self.stride = pd.to_timedelta(stride) if stride is not None else self.total_input
-        if self.stride <= pd.Timedelta(0):
-            raise ValueError("stride must be positive.")
-        if self.stride > self.total_input:
-            raise ValueError("stride must be smaller than or equal to total_input.")
+        self.offset_left = pd.to_timedelta(offset_left)
+        self.offset_right = pd.to_timedelta(offset_right)
+        self.stride = pd.to_timedelta(stride)
+        self.window_size = self.offset_left + self.offset_right
+        if any(pd.isna(value) for value in (self.offset_left, self.offset_right, self.stride)) or self.offset_left < pd.Timedelta(0) or self.offset_right < pd.Timedelta(0) or self.window_size <= pd.Timedelta(0) or self.stride <= pd.Timedelta(0):
+            raise ValueError("Extraction requires nonnegative extents, a positive total duration and a positive stride.")
+        if not isinstance(allow_partial_window, bool):
+            raise TypeError("allow_partial_window must be a bool.")
+        self.allow_partial_window = allow_partial_window
         self.prepare_target_callback = prepare_target
         self.prepare_sample_callback = prepare_sample
         self.prepare_patient_callback = prepare_patient
@@ -879,7 +898,7 @@ class BaseDataset(Dataset, ABC):
 
     def get_timeseries_len(self) -> int:
         """Return the expected number of signal samples per item."""
-        return int(round(self.total_input.total_seconds() * float(self.sample_frequency)))
+        return int(round(self.window_size.total_seconds() * float(self.sample_frequency)))
 
     def get_n_patients(self) -> int:
         """Return the number of prepared patient recordings."""
@@ -954,8 +973,8 @@ class BaseDataset(Dataset, ABC):
         Keep input windows that overlap a retained segment. The target callback
         later decides which part of those raw annotations is supervised.
         """
-        earliest_valid_start = seg_start - self.total_input
-        latest_valid_start = seg_end
+        earliest_valid_start = seg_start - self.offset_right
+        latest_valid_start = seg_end + self.offset_left
         if latest_valid_start < earliest_valid_start:
             return np.empty(0, dtype=np.int64)
 
@@ -1044,7 +1063,7 @@ class BaseDataset(Dataset, ABC):
         return {"start": start, "end": end, "label_df": primary, "label_extra_df": alternate,
                 "classes": set(primary["Label"]), "extra_classes": set(alternate["Label"]) if alternate is not None else set()}
 
-    def read_channels(self, file, start, end, selected_channels, index=None):
+    def read_channels(self, file, start, end, selected_channels, index=None, origin=None):
         """Read all source modes onto one shared grid before channel processing."""
         names = {"physical": [], "digital": []}
         for cfg, name in selected_channels:
@@ -1062,7 +1081,7 @@ class BaseDataset(Dataset, ABC):
         # Keep mode in the column key: one EDF source can be used in both forms.
         # Resample together so the existing boundary fill also spans read modes.
         native = {frequency: pd.concat(frames, axis=1) for frequency, frames in native.items()}
-        aligned = resample_native_signals(native, requested, start, end, self.sample_frequency, self.resample_type, index=index)
+        aligned = resample_native_signals(native, requested, start, end, self.sample_frequency, self.resample_type, index=index, origin=origin)
         result = {}
         for mode, channels in names.items():
             if channels:
@@ -1105,8 +1124,8 @@ class BaseDataset(Dataset, ABC):
             yield selected_name, raw
             for name in alternatives:
                 source = self.read_channels(
-                    file, start_date, start_date + self.total_input,
-                    [(cfg, name)], index=window_index,
+                    file, max(start_date, file.start_date), min(start_date + self.window_size, file.end_date) if file.end_date is not None else start_date + self.window_size,
+                    [(cfg, name)], index=window_index, origin=start_date,
                 )
                 yield name, source
 
@@ -1127,7 +1146,10 @@ class BaseDataset(Dataset, ABC):
 
     def transform_window(self, file, start_date, selected_channels):
         """Read sources, process each channel, then map the declared model inputs."""
-        raw = self.read_channels(file, start_date, start_date + self.total_input, selected_channels)
+        end_date = start_date + self.window_size
+        read_start = max(start_date, file.start_date)
+        read_end = min(end_date, file.end_date) if file.end_date is not None else end_date
+        raw = self.read_channels(file, read_start, read_end, selected_channels, origin=start_date)
         channels, quality = [], {}
         for cfg, name in selected_channels:
             processed = self.transform_channel(file, cfg, name, start_date, raw)
@@ -1146,7 +1168,7 @@ class BaseDataset(Dataset, ABC):
             if prepared is None:
                 return None
             data = pd.DataFrame({name: np.asarray(prepared[name][0]).reshape(-1) for name in self.input_channels})
-            data.index = pd.date_range(start_date, periods=len(data), freq=pd.to_timedelta(1 / self.sample_frequency, unit="s"))
+            data.index = pd.date_range(channels[0][0].index[0], periods=len(data), freq=pd.to_timedelta(1 / self.sample_frequency, unit="s"))
         return data, pd.DataFrame(quality, index=data.index) if quality else None
 
     def prepare_recording_channels(self, file):
@@ -1166,21 +1188,22 @@ class BaseDataset(Dataset, ABC):
         file.channels = [name for name in file.channels if name in required]
         file.units = {name: file.units[name] for name in file.channels}
 
+    def window_available(self, start, end, file_start, file_end):
+        if self.allow_partial_window:
+            return (end > file_start) & (start < file_end)
+        return (start >= file_start) & (end <= file_end)
+
     def build_window_index(self, labels):
-        """Build offsets/count from labels and bounds, without normalization."""
+        """Keep stride anchors whose inputs fit, preserving annotation-gap filtering."""
         start, end = labels["start"], labels["end"]
-        label_df = labels["label_df"]
-        offsets = None
-        if label_df is not None and len(label_df) > 0:
-            offsets = self._build_start_offsets(base_start=start, label_df=label_df)
-            max_offset = int(np.floor((end - self.total_input - start) / self.stride))
-            offsets = offsets[offsets <= max_offset]
-            count = len(offsets)
-        else:
-            count = int((end - self.total_input - start) / self.stride)
-        if count <= 0:
-            raise ValueError(f"EDF has no complete windows between {start} and {end}.")
-        return offsets, count
+        anchors = pd.date_range(start, end, freq=self.stride, inclusive="left")
+        valid = self.window_available(anchors - self.offset_left, anchors + self.offset_right, start, end)
+        offsets = np.flatnonzero(valid)
+        if labels["label_df"] is not None and not labels["label_df"].empty:
+            offsets = np.intersect1d(offsets, self._build_start_offsets(start, labels["label_df"]))
+        if not len(offsets):
+            raise ValueError(f"EDF has no eligible windows between {start} and {end}.")
+        return offsets, len(offsets)
 
     def prepare_patient(self, edf_path, *, raise_errors: bool = False) -> Optional[EDFFile]:
         """Prepare one patient recording for lazy window sampling.
@@ -1400,116 +1423,52 @@ class BaseDataset(Dataset, ABC):
                 raise NotImplementedError('Cannot sample for group_sampling_strategy', self.group_sampling_strategy)
         return selected_channels
 
-    def run_build_sample(self, item: Dict[str, Any], x_df: pd.DataFrame, quality_df=None) -> Optional[Dict[str, Any]]:
-        """Format already processed logical columns. No signal transformations."""
-        return self.prepare_sample_callback(
-            data=x_df, quality_data=quality_df, target=item.get("target"),
-            target_extra=item.get("target_extra"), patient=item.get("patient"), time=item.get("time"),
-            **{k: v for k, v in item.items() if k not in {"data", "target", "target_extra", "patient", "time"}},
-        )
-
-    def get_target_item(self, file: EDFFile, start_date: pd.Timestamp):
-        """Build target and timestamp fields without loading signals."""
-        end_date = start_date + self.total_input
-        item: Dict[str, Any] = {"patient": file.path, "time": start_date}
-
+    def get_target_item(self, file: EDFFile, time: pd.Timestamp):
+        """Pass available timestamped labels and requested bounds to the callback."""
+        start, end = time - self.offset_left, time + self.offset_right
+        read_start = max(start, file.start_date)
+        read_end = min(end, file.end_date) if file.end_date is not None else end
+        item = {"patient": file.path, "time": time}
         if file.labels:
-            item["target"] = file.get_y(start_date, end_date, self.sample_frequency, self.label_classes)
+            item["target"] = file.get_y(read_start, read_end, self.sample_frequency, self.label_classes)
             if file.labels_extra:
-                item["target_extra"] = file.get_y_extra(start_date, end_date, self.sample_frequency, self.label_classes)
-
+                item["target_extra"] = file.get_y_extra(read_start, read_end, self.sample_frequency, self.label_classes)
         if self.prepare_target_callback is not None:
-            prepared_target = self.prepare_target_callback(target=item.get("target"), target_extra=item.get("target_extra"), patient=item.get("patient"), time=item.get("time"))
-            if prepared_target is None:
+            prepared = self.prepare_target_callback(target=item.get("target"), target_extra=item.get("target_extra"), patient=file.path, time=time, window_start=start, window_end=end)
+            if prepared is None:
                 return None
-            if not isinstance(prepared_target, dict):
-                raise ValueError(f"prepare_target must return dict or None, but received {type(prepared_target)}.")
+            if not isinstance(prepared, dict):
+                raise ValueError("prepare_target must return a dictionary or None.")
             item.pop("target", None)
             item.pop("target_extra", None)
-            item.update(prepared_target)
+            item.update(prepared)
         return item
 
-    def ensure_timeseries_length(self, data_df: pd.DataFrame, start_date: pd.Timestamp) -> pd.DataFrame:
-        """Pad or truncate a resampled window to the dataset input length."""
-        expected = self.get_timeseries_len()
-        if data_df.empty:
-            raise ValueError(f"EDF read returned no samples for window starting at {start_date}.")
-        if len(data_df) < expected:
-            missing = expected - len(data_df)
-            period = pd.to_timedelta(1.0 / self.sample_frequency, unit="s")
-            padding = pd.DataFrame([data_df.iloc[-1].values] * missing, columns=data_df.columns, index=pd.date_range(data_df.index[-1] + period, periods=missing, freq=period))
-            return pd.concat([data_df, padding])
-        if len(data_df) > expected:
-            return data_df.head(expected)
-        return data_df
+    def get_item(self, file: EDFFile, time: pd.Timestamp):
+        """Load one requested interval; the sample callback fills or rejects it."""
+        time = pd.Timestamp(time)
+        start, end = time - self.offset_left, time + self.offset_right
+        if not self.window_available(start, end, file.start_date, file.end_date if file.end_date is not None else end):
+            return None
+        item = self.get_target_item(file, time)
+        if item is None:
+            return None
+        processed = self.transform_window(file, start, self.select_channels(file.channels, eligible=file.preprocessors))
+        if processed is None:
+            return None
+        data, quality = processed
+        prepared = self.prepare_sample_callback(data=data, quality_data=quality, window_start=start, window_end=end, **item)
+        if prepared is None:
+            return None
+        values = prepared.get("data")
+        if not isinstance(values, torch.Tensor) or tuple(values.shape) != (self.get_timeseries_len(), len(data.columns)):
+            raise ValueError("prepare_sample must return data with the expected [samples, channels] shape, or None.")
+        item.update(prepared)
+        return item
 
-    def get_items(self, file: EDFFile, start_dates: Sequence[pd.Timestamp]) -> list[Optional[Dict[str, Any]]]:
-        """Build several model windows through the canonical EDF access path.
-
-        Args:
-            file: Prepared patient descriptor returned by :meth:`initialize`.
-            start_dates: Logical model-window starts. Every window has this
-                dataset's ``total_input`` duration and is returned in the same
-                order as the supplied timestamps.
-
-        Returns:
-            One prepared sample dictionary per requested timestamp. An entry
-            is ``None`` when ``prepare_target`` or ``prepare_sample`` rejects
-            that particular window.
-
-        Notes:
-            Target preparation and channel selection happen separately for
-            each request and before signal I/O. ``read_channels`` combines
-            native physical and digital samples before shared resampling.
-            ``EDFFile.get_native`` optionally serves the requested interval
-            from the native-sample cache.
-
-            ``PairedDataset`` uses this method to load the native calls needed
-            by one or more compatible packaged experts. Ordinary datasets use
-            the same implementation because :meth:`get_item` is a one-window
-            wrapper around this method.
-        """
-        start_dates = [pd.Timestamp(start_date) for start_date in start_dates]
-        if not start_dates:
-            raise ValueError("start_dates must not be empty.")
-
-        plans = []
-        for start_date in start_dates:
-            item = self.get_target_item(file, start_date)
-            if item is None:
-                plans.append(None)
-                continue
-            selected_channels = self.select_channels(file.channels, eligible=file.preprocessors)
-            plans.append((item, start_date, selected_channels))
-
-        if not any(plan is not None for plan in plans):
-            return [None] * len(plans)
-
-        results = []
-        for plan in plans:
-            if plan is None:
-                results.append(None)
-                continue
-            item, start_date, selected_channels = plan
-            processed = self.transform_window(file, start_date, selected_channels)
-            if processed is None:
-                results.append(None)
-                continue
-            data_df, quality_df = processed
-            data_df = self.ensure_timeseries_length(data_df, start_date)
-            if quality_df is not None:
-                quality_df = self.ensure_timeseries_length(quality_df, start_date)
-            transformed_item = self.run_build_sample(item, data_df, quality_df)
-            if transformed_item is None:
-                results.append(None)
-                continue
-            item.update(transformed_item)
-            results.append(item)
-        return results
-
-    def get_item(self, file: EDFFile, start_date: pd.Timestamp):
-        """Build one candidate item through the canonical multi-window path."""
-        return self.get_items(file, [start_date])[0]
+    def get_items(self, file: EDFFile, start_dates: Sequence[pd.Timestamp]):
+        """Load explicit stride anchors through the same single-item path."""
+        return [self.get_item(file, time) for time in start_dates]
 
     def candidate_indices(self, original_idx: int):
         """Yield the requested candidate followed by configured rejection fallbacks."""

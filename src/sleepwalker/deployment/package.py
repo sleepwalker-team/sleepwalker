@@ -28,7 +28,7 @@ from sleepwalker.training.loader import build_loader
 from sleepwalker.utils import logger
 
 
-FORMAT_VERSION = "sleepwalker-packaged-model-v2"
+FORMAT_VERSION = "sleepwalker-packaged-model-v3"
 
 
 def class_name(value: Any) -> str:
@@ -174,7 +174,9 @@ class PackagedModel:
                         received_windows.update(str(patient) for patient in batch["patient"])
                         data = {key: value.to(device, non_blocking=True) for key, value in batch["data"].items()} if isinstance(batch["data"], dict) else batch["data"].to(device, non_blocking=True)
                         outputs = execution_model(data)
-                        frame = format_prediction_batch(contract, batch, outputs, annotation_labels=annotation_labels)
+                        base = dataset.base if isinstance(dataset, PairedDataset) else dataset
+                        prediction_batch = {**batch, "time": [pd.Timestamp(time) - base.offset_left for time in batch["time"]]}
+                        frame = format_prediction_batch(contract, prediction_batch, outputs, annotation_labels=annotation_labels)
                         frames.append(frame)
                         patient_name = Path(str(batch["patient"][-1])).name
                     if progress:

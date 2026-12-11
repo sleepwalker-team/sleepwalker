@@ -105,7 +105,7 @@ def test_get_channels_grouped_keeps_candidates_but_exposes_grouped_inputs():
     dataset = Ruhrlandklinik(
         channels=channels,
         sample_frequency=100,
-        total_input="30s",
+        offset_right="30s",
         annotation_labels=["wake", "n1", "n2", "n3", "rem", "unscored", "other"],
 
     )

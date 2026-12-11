@@ -53,7 +53,7 @@ def make_package():
     dataset = UnlabelledDataset(
         channels=[ChannelConfig('EEG', ['source-eeg'], preprocessors=[ConvertUnit('uV')])],
         sample_frequency=100,
-        total_input="60s",
+        offset_right="60s",
         stride="5s",
     )
     return PackagedModel(name="package", task="event", model=MeanClassifier(2, ts_len=6000), dataset=dataset, output_contract={"type": "single-head-multiclass", "classes": ["event", "no event"], "sequence_len": 2, "step": str(pd.to_timedelta("20s") / (2)), 'offset': '0s'})
@@ -79,7 +79,7 @@ def test_dataset_uses_complete_yaml_specification(tmp_path, dataset_key):
             "annotation_labels": ['event', 'sleep'], "prepare_events": {"name": "sleepwalker.training.callbacks.map_events", "mapping": {'event': 'event', 'sleep': 'sleep'}},
             "channels": [{'logical_name': 'EEG', 'physical_names': ['external-eeg'], 'read_mode': 'physical', 'preprocessors': [{'name': 'sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit', 'target': 'uV'}]}],
             "sample_frequency": 100,
-            "total_input": "60s",
+            "offset_left": "0s", "offset_right": "60s",
             "stride": "5s",
             "resample_type": "nearest",
         },
@@ -91,7 +91,7 @@ def test_dataset_uses_complete_yaml_specification(tmp_path, dataset_key):
 
     assert isinstance(dataset, Stages)
     assert dataset.sample_frequency == 100
-    assert dataset.total_input == pd.Timedelta("60s")
+    assert dataset.window_size == pd.Timedelta("60s")
     assert dataset.stride == pd.Timedelta("5s")
     expected = [ChannelConfig('EEG', ['external-eeg'], preprocessors=[ConvertUnit('uV')])]
     assert dataset.channels[0].logical_name == expected[0].logical_name
@@ -244,7 +244,7 @@ def test_packaged_model_evaluates_to_jsonl(tmp_path, monkeypatch, telemetry_enab
     dataset = UnlabelledDataset(
         channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])],
         sample_frequency=10,
-        total_input="30s",
+        offset_right="30s",
         stride="30s",
     )
     package_path = PackagedModel(name="sleep", task="sleep", model=MeanClassifier(len(classes)), dataset=dataset, output_contract={"type": "single-head-multiclass", "classes": classes, "sequence_len": 1, "step": "30s", 'offset': '0s'}).save(tmp_path / "package")
@@ -260,7 +260,7 @@ def test_packaged_model_evaluates_to_jsonl(tmp_path, monkeypatch, telemetry_enab
                 "annotation_labels": list(classes),
                 "channels": [{'logical_name': 'EEG', 'physical_names': ['EEG'], 'read_mode': 'physical', 'preprocessors': [{'name': 'sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit', 'target': 'uV'}]}],
                 "sample_frequency": 10,
-                "total_input": "30s",
+                "offset_left": "0s", "offset_right": "30s",
                 "stride": "30s",
                 "resample_type": "nearest",
                 },

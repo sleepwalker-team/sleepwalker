@@ -89,7 +89,9 @@ class NumpyDataset:
 
         self.sample_frequency = float(meta["sample_frequency"])
         self.resample_type = str(meta["resample_type"])
-        self.total_input = pd.to_timedelta(meta["total_input"])
+        self.offset_left = pd.to_timedelta(meta["offset_left"])
+        self.offset_right = pd.to_timedelta(meta["offset_right"])
+        self.window_size = self.offset_left + self.offset_right
         self.stride = pd.to_timedelta(meta["stride"])
         self.classes = list(meta.get("classes", []))
         self.label_classes = list(self.classes)

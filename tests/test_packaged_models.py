@@ -31,7 +31,7 @@ def make_embedding_package():
     dataset = UnlabelledDataset(
         channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])],
         sample_frequency=2,
-        total_input="30s",
+        offset_right="30s",
         stride="10s",
     )
     return PackagedModel(name="embedding", model=WindowEmbedding(), dataset=dataset)
@@ -41,7 +41,7 @@ def test_dataset_sample_count_is_exact_at_256_hz():
     dataset = UnlabelledDataset(
         channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])],
         sample_frequency=256,
-        total_input="150s",
+        offset_right="150s",
     )
 
     assert dataset.get_timeseries_len() == 38400

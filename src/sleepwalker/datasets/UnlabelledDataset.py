@@ -23,7 +23,9 @@ class UnlabelledDataset(BaseDataset):
         channels: Signal channels to load.
         sample_frequency: Resampling frequency in Hz.
         resample_type: Signal resampling mode.
-        total_input: Input window duration.
+        offset_left: Signal extent before each stride anchor.
+        offset_right: Signal extent after each stride anchor.
+        allow_partial_window: Include requests with missing boundary context.
         stride: Time between consecutive inference windows.
         prepare_sample: Optional final sample callback reused from
             `BaseDataset`.
@@ -39,8 +41,10 @@ class UnlabelledDataset(BaseDataset):
         channels: Sequence[ChannelConfig],
         sample_frequency: float,
         resample_type: str = "nearest",
-        total_input: str | pd.Timedelta = "30s",
-        stride: str | pd.Timedelta | None = None,
+        stride: str | pd.Timedelta = "30s",
+        offset_left: str | pd.Timedelta = "0s",
+        offset_right: str | pd.Timedelta = "30s",
+        allow_partial_window: bool = False,
         prepare_sample: Callable = prepare_tensor_sample,
         online_max_tries: int = 128,
         rejection_strategy: str = "patient_then_global",
@@ -53,7 +57,9 @@ class UnlabelledDataset(BaseDataset):
             "channels": list(channels),
             "sample_frequency": sample_frequency,
             "resample_type": resample_type,
-            "total_input": total_input,
+            "offset_left": offset_left,
+            "offset_right": offset_right,
+            "allow_partial_window": allow_partial_window,
             "stride": stride,
             "prepare_sample": prepare_sample,
             "online_max_tries": online_max_tries,
@@ -76,7 +82,9 @@ class UnlabelledDataset(BaseDataset):
             channels=copy.deepcopy(dataset.channels),
             sample_frequency=dataset.sample_frequency,
             resample_type=dataset.resample_type,
-            total_input=dataset.total_input,
+            offset_left=dataset.offset_left,
+            offset_right=dataset.offset_right,
+            allow_partial_window=dataset.allow_partial_window,
             stride=dataset.stride,
             prepare_sample=dataset.prepare_sample_callback,
             online_max_tries=dataset.online_max_tries,

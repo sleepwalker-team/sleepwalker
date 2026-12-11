@@ -26,7 +26,8 @@ data:
       n3: n3
       rem: rem
     remove_unmapped: true
-  total_input: 30s
+  offset_left: 0s
+  offset_right: 30s
   stride: 30s
   prepare_patient:
     name: sleepwalker.training.callbacks.prepare_patient_events

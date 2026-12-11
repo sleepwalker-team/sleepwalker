@@ -520,12 +520,14 @@ def resample_native_signals(
     frequency: float,
     how: str = "nearest",
     index: Optional[pd.DatetimeIndex] = None,
+    origin: Optional[pd.Timestamp] = None,
 ) -> pd.DataFrame:
     """Slice one logical window from native signals and resample it.
 
     Slicing happens before resampling so the result is independent of other
     windows that happened to share the same native EDF read.
     ``index`` can keep a fallback source on the grid of the other channels.
+    ``origin`` keeps clipped boundary reads on the requested window grid.
     Exact model input length is handled after channel processing.
     """
     if how not in {"nearest", "mean", "max", "polyphase"}:
@@ -536,6 +538,7 @@ def resample_native_signals(
         raise ValueError(f"Signal interval must have positive duration, got [{start}, {end}).")
 
     resample_period = pd.to_timedelta(1.0 / frequency, unit="s")
+    origin = start if origin is None else pd.Timestamp(origin)
     frames = []
     for source_frequency, native in signals.items():
         selected = [channel for channel in channels if channel in native.columns]
@@ -547,15 +550,14 @@ def resample_native_signals(
         frame = native.iloc[first:stop][selected].copy()
         if frame.empty:
             continue
-        frame.index = pd.date_range(start=start, periods=len(frame), freq=pd.to_timedelta(1.0 / source_frequency, unit="s"))
         if how == "polyphase":
-            frame = polyphase_resample_frame(frame, source_frequency, frequency)
+            frame = polyphase_resample_frame(frame, source_frequency, frequency).resample(resample_period, origin=origin).nearest()
         elif how == "mean":
-            frame = frame.resample(resample_period).mean()
+            frame = frame.resample(resample_period, origin=origin).mean()
         elif how == "max":
-            frame = frame.resample(resample_period).max()
+            frame = frame.resample(resample_period, origin=origin).max()
         else:
-            frame = frame.resample(resample_period).nearest()
+            frame = frame.resample(resample_period, origin=origin).nearest()
         frames.append(frame)
 
     if not frames:
@@ -563,6 +565,7 @@ def resample_native_signals(
     output = frames[0] if len(frames) == 1 else pd.concat(frames, axis=1, join="outer").ffill().bfill()
     if index is not None:
         output = output.reindex(index, method="ffill")
+    output = output.loc[(output.index >= start) & (output.index < end)]
     return output[[channel for channel in channels if channel in output.columns]]
 
 

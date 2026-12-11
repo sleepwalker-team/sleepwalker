@@ -185,7 +185,7 @@ dataset = UnlabelledDataset(
     prepare_channels=reference,
     input_channels=["EEG"],
     sample_frequency=100,
-    total_input="30s",
+    offset_right="30s",
 )
 model = TinySleepNet(
     n_channels=len(dataset.get_input_channels()),  # one EEG output, two sources
@@ -227,37 +227,25 @@ The choice depends on the signal and experiment. `nearest`, for example, preserv
 
 ## Windowing of EDF files
 
-A typical night is around six hours of sleep, which easily leads to \(2,160,000\) datapoints if sampled at 100 Hz. Even with large amounts of VRAM and multiple GPUs, this is typically too much data to process a single EDF file in one forward pass. Hence, for training, EDF files are divided into windows. Let a recording cover \([t_0,t_0+T)\), let \(L\) be the input duration, and let \(S\) be the stride between consecutive windows. Window \(k\) is
+The dataset loads windows on a regular stride grid. For each anchor `time`, it
+requests `[time - offset_left, time + offset_right)`. The input duration,
+`window_size`, is the sum of these extents. For example, `stride="30s"`,
+`offset_left="5s"` and `offset_right="35s"` request −5–35, 25–65, and 55–95
+seconds relative to the retained recording start.
 
-$$
-W_k = \left[t_0+kS,\;t_0+kS+L\right).
-$$
+By default, only complete input windows are indexed. `allow_partial_window=True`
+allows requests with missing boundary context. `prepare_sample` receives the
+available signal and the two requested timestamps, and fills or rejects it.
+The standard callback supports `fill="edge"`, `"reflect"`, and `"reject"`.
+See [Window extraction](window-extraction.md) for the callback API and examples.
 
-In code, \(L\) is `total_input` and \(S\) is `stride`. Both accept strings such as `"30s"` or `"5min"` or a `pd.Timedelta`, and both must be positive. `stride` defaults to `total_input` and may not be larger than `total_input`; Sleepwalker does not currently allow windows that skip signal samples. See [`BaseDataset`](../reference/api.md#base-dataset) for the full parameter list.
+Every accepted sample contains `round(window_size_seconds * sample_frequency)`
+rows per channel. At 100 Hz, a 30-second input with one EEG channel has shape
+`[3000, 1]`; a batch of 16 has shape `[16, 3000, 1]`.
 
-For an uninterrupted recording, the number of complete windows is
-
-$$
-K = \left\lfloor\frac{T-L}{S}\right\rfloor + 1.
-$$
-
-When \(S=L\), adjacent windows do not overlap. When \(S<L\), consecutive windows share signal samples. Overlap increases the number of examples, but neighboring examples are strongly correlated and must not be treated as independent patients.
-
-![A continuous recording divided into fixed-duration overlapping windows](../assets/figures/data-windowing.png)
-*Thirty-second windows with a 15-second stride.*
-
-At target sampling frequency \(f_s\), every window contains
-
-$$
-N = \operatorname{round}(L f_s)
-$$
-
-time points per logical channel. With `total_input="30s"`, `sample_frequency=100`, and one EEG input, Sleepwalker returns `data` with shape `[3000, 1]`. A batch of 16 windows has shape `[16, 3000, 1]`, ordered as batch, time, channel.
-
-Window starts are multiples of `stride` counted from the first usable sample of the recording, so a `stride="15s"` produces windows starting at 0 s, 15 s, 30 s, and so on, and every window is dropped if it does not fit into the usable signal range. Once labels are available, `initialize()` does not keep every window in that grid: it keeps only the windows that overlap at least one retained annotation interval. Windows that fall entirely inside an unlabelled gap between two blocks of annotations are therefore never offered. See [what happens when a dataset is initialized](#what-happens-when-a-dataset-is-initialized).
-
-!!! important
-    Filters and window-dependent normalization receive the actual requested window. Filter boundary effects and window statistics can therefore differ between overlapping windows. During recording fitting, preceding filters receive the complete recording. The EDF cache stores native samples before resampling and processing; enabling it does not change this lifecycle.
+Channel processors run on available signal before boundary filling. Existing
+annotation-gap filtering is retained; target callbacks decide which labels to
+use within a requested input.
 
 ## What happens when a dataset is initialized
 
@@ -277,14 +265,14 @@ prepares the `dataset` for iteration on the given list of patients via `patient_
 6. calculate valid window start positions; and
 7. fit any processors that implement `fit` on the complete recording.
 
-Signal values are normally loaded lazily when `dataset[index]` is requested. The selected window is read, resampled, processed, and passed through the target and sample callbacks. The result normally contains:
+Signal values are normally loaded lazily when `dataset[index]` is requested. The target callback runs before signal I/O. Accepted requests are read, resampled and processed before the sample callback fills or rejects them. The result normally contains:
 
 ```python
 {
     "data": ...,     # torch.Tensor [time, channel]
     "target": ...,   # task-dependent tensor, if labels are available
     "patient": ...,  # source EDF path
-    "time": ...,     # input-window start
+    "time": ...,     # stride anchor
 }
 ```
 
@@ -320,7 +308,7 @@ eeg_channel_config = ChannelConfig(
 dataset = SleepEDFx(
     channels=[eeg_channel_config],
     sample_frequency=100,
-    total_input="30s",
+    offset_right="30s",
     stride="30s",
     group_sampling_strategy="first",
 )
@@ -398,6 +386,7 @@ def prepare_n2_coverage(
     target_extra: pd.DataFrame | None = None,
     patient: object | None = None,
     time: pd.Timestamp | None = None,
+    **window_bounds,
 ) -> dict[str, torch.Tensor] | None:
     if target is None or "n2" not in target.columns:
         return None
@@ -439,7 +428,7 @@ If `n2` covers 18 seconds and `n3` covers 12 seconds, only `n2` reaches the thre
 *These two constructed examples show the thresholding rule; they are not excerpts from Sleep-EDFx.*
 
 !!! note
-    The annotation timeline that `prepare_target` receives spans the complete input window and `time` is the window start. Which part of that window is actually supervised is decided by the callback: [`prepare_multiclass_target()`](../reference/api.md#prepare-multiclass-target) selects an interval of `target_resolution` and places it with `target_position`, which is `"center"` by default, or `"last"`, or at an explicit `target_offset`. A 30 s target inside a 90 s input therefore starts 30 s after the window start, and a `target_resolution` larger than the input window is rejected. `BaseDataset` itself has no option that changes this placement. <!-- TODO: decide whether the temporal placement of the supervised interval should become part of the dataset or expert contract instead of a callback argument. See the [roadmap](../roadmap.md#document-target-interval-placement). -->
+    The annotation timeline that `prepare_target` receives covers the available part of the input. `time` is the stride anchor; `window_start` and `window_end` describe the complete requested input. Custom callbacks use those timestamps to select targets for partial windows. Which part of that window is actually supervised is decided by the callback: [`prepare_multiclass_target()`](../reference/api.md#prepare-multiclass-target) selects an interval of `target_resolution` and places it with `target_position`, which is `"center"` by default, or `"last"`, or at an explicit `target_offset`. A 30 s target inside a 90 s input therefore starts 30 s after the window start, and a `target_resolution` larger than the input window is rejected. `BaseDataset` itself has no option that changes this placement. <!-- TODO: decide whether the temporal placement of the supervised interval should become part of the dataset or expert contract instead of a callback argument. See the [roadmap](../roadmap.md#document-target-interval-placement). -->
 
 !!! note "Annotations can overlap"
 
@@ -469,7 +458,7 @@ labelled_dataset = SleepEDFx(
         )
     ],
     sample_frequency=100,
-    total_input="30s",
+    offset_right="30s",
     stride="30s",
     group_sampling_strategy="first",
     annotation_labels=classes,

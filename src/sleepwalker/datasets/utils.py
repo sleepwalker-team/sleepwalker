@@ -581,7 +581,8 @@ def export_dataloader_to_numpy_dir(
     meta = {
         'sample_frequency': float(getattr(dataset, 'sample_frequency')),
         'resample_type': str(getattr(dataset, 'resample_type', 'cached')),
-        'total_input': str(getattr(dataset, 'total_input')),
+        'offset_left': str(dataset.offset_left),
+        'offset_right': str(dataset.offset_right),
         'classes': list(classes),
         'input_channels': list(input_channels),
         'all_patients': [str(p) for p in all_patients],

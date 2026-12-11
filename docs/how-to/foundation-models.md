@@ -91,7 +91,7 @@ channels = [ChannelConfig(name, [name]) for name in model.input_channels]
 dataset = UnlabelledDataset(
     channels=channels,
     sample_frequency=model.sampling_frequency,
-    total_input="30s",
+    offset_right="30s",
     stride="30s",
     resample_type="nearest",
     z_normalize=True,
@@ -104,7 +104,7 @@ with torch.inference_mode():
 
 Replace the EDF aliases in `ChannelConfig` with the names in your recordings.
 Prepare EEG and EOG montages before this step if the required leads are absent.
-For SleepFM's default window, use `SleepFM`, `total_input="300s"`,
+For SleepFM's default window, use `SleepFM`, `offset_right="300s"`,
 `stride="300s"`, and `resample_type="polyphase"`.
 
 These examples use Sleepwalker's EDF pipeline. For comparisons with published

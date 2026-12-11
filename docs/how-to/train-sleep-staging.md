@@ -34,7 +34,7 @@ def make_dataset():
         sample_frequency=100,
         annotation_labels=classes,
         prepare_events=partial(map_events, mapping={label: label for label in classes}),
-        total_input="30s",
+        offset_right="30s",
         stride="30s",
         prepare_target=partial(prepare_multiclass_target, target_classes=classes, target_resolution="30s"),
     )

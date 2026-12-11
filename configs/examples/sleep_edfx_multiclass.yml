@@ -17,8 +17,8 @@ data:
   - n2
   - n3
   - rem
-  prepare_events:
-    name: sleepwalker.training.callbacks.map_events
+  prepare_annotations:
+  - name: sleepwalker.training.callbacks.map_events
     mapping:
       wake: wake
       n1: n1
@@ -26,16 +26,15 @@ data:
       n3: n3
       rem: rem
     remove_unmapped: true
-  offset_left: 0s
-  offset_right: 30s
-  stride: 30s
-  prepare_patient:
-    name: sleepwalker.training.callbacks.prepare_patient_events
+  - name: sleepwalker.training.callbacks.filter_and_trim_events
     keep_events:
     - n1
     - n2
     - n3
     - rem
+  offset_left: 0s
+  offset_right: 30s
+  stride: 30s
   prepare_target:
     name: sleepwalker.trainer.utils.targets.prepare_target
   patient_filter:

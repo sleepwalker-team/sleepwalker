@@ -31,7 +31,7 @@ def _clip_to_intervals(
     return pd.DataFrame(clipped_rows, columns=df.columns)
 
 
-def prepare_patient(
+def keep_sleep_desaturations(
     label_df,
     label_extra_df,
     patient=None,

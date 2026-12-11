@@ -238,9 +238,10 @@ def test_native_gradient_then_batch_export_and_resume_without_source_package(tmp
         "channels": [{"logical_name": "signal", "physical_names": ["EEG"], "preprocessors": [{"name": "sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit", "target": "uV"}]}],
         "sample_frequency": 2, "offset_left": "0s", "offset_right": "1s", "stride": "1s", "annotation_labels": classes,
         "prepare_target": {"name": "sleepwalker.trainer.utils.targets.prepare_target"},
-        "files": {"train": [str(fixture / "signals_01.edf")], "validation": [str(fixture / "signals_02.edf")], "test": [str(fixture / "signals_03.edf")]},
+        "files": str(tmp_path / "files.yml"),
         "num_workers": 0, "strict": True,
     }
+    (tmp_path / "files.yml").write_text(yaml.safe_dump({"folds": {"holdout": {"train": [str(fixture / "signals_01.edf")], "validation": [str(fixture / "signals_02.edf")], "test": [str(fixture / "signals_03.edf")]}}}))
     neural = tmp_path / "neural"
     config = {"seed": 17, "data": data, "output_contract": {"type": "single-head-multiclass", "classes": classes, "sequence_len": 1, "step": "1s", "offset": "0s"},
         "model": {"name": "sleepwalker.models.UTime.UTime", "channel": [2, 4], "kernel": [3, 3], "maxpool": [2, 1], "mlp_size": 4, "sampling_frequency": 2},
@@ -250,9 +251,9 @@ def test_native_gradient_then_batch_export_and_resume_without_source_package(tmp
         monkeypatch.setattr(driven_module, "EfficientNetV2Branch", TinyTemporalBranch)
         classes = ["regular", "respiratory_event"]
         tasks = {name: {'classes': classes, 'default': 'regular', 'sequence_len': 1, 'step': '30s', 'percentage': 1 / 60, 'loss_function': 'torch.nn.functional.cross_entropy', 'offset': '0s'} for name in ["abd", "spo2_0", "spo2_10", "spo2_15", "spo2_20", "spo2_25"]}
-        data.update(sample_frequency=2, offset_right="55s", stride="15s", annotation_labels=["sleep", "respiratory_event"], output_classes=classes)
+        data.update(sample_frequency=2, offset_right="55s", stride="15s", annotation_labels=["sleep", "respiratory_event"])
         data["channels"].append({"logical_name": "spo2", "physical_names": ["EEG"]})
-        data["prepare_events"] = {"name": "sleepwalker.training.callbacks.map_events", "mapping": {"wake": "sleep", "n1": "sleep", "n2": "sleep", "n3": "sleep", "rem": "respiratory_event"}}
+        data["prepare_annotations"] = {"name": "sleepwalker.training.callbacks.map_events", "mapping": {"wake": "sleep", "n1": "sleep", "n2": "sleep", "n3": "sleep", "rem": "respiratory_event"}}
         data["prepare_target"] = {"name": "sleepwalker.trainer.utils.targets.prepare_target"}
         config["output_contract"] = {"type": "multitask", "tasks": {name: {key: value for key, value in spec.items() if key != "loss_function"} for name, spec in tasks.items()}}
         config["model"] = {"name": "sleepwalker.models.DRIVEN.DRIVEN"}

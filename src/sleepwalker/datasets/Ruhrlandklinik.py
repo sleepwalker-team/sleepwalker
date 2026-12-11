@@ -717,7 +717,7 @@ class Ruhrlandklinik(BaseDataset):
 
         Notes:
             This reader only decodes annotations and expands body-position
-            change markers. Merging and wake exclusion belong to prepare_events.
+            change markers. Merging and wake exclusion belong to prepare_annotations.
         """
         description_filepath = os.path.splitext(edf_path)[0] + "_MS"
         if os.path.exists(description_filepath + ".xls"):

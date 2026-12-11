@@ -74,7 +74,7 @@ def test_hsp_optional_drop_extraction_preserves_unmeasured_events(tmp_path):
     edf_path = tmp_path / "patient_task-psg_eeg.edf"
     pd.DataFrame({"event": ["Stage - N2", "Desaturation - min 91 % - drop 4.2 %", "Desaturation - min 91 %", "Respiratory Event - Hypopnea - desat 85 %"],
                   "time": ["00:00:00", "00:00:10", "00:00:20", "00:00:30"], "duration": [60, 10, 10, 10]}).to_csv(tmp_path / "patient_task-psg_annotations.csv", index=False)
-    reader = HSP(channels=[], sample_frequency=1, annotation_labels=["sleep", "event"], prepare_events=partial(map_events, mapping={"n2": "sleep", "desaturation": "event", "hypopnea": "event"}))
+    reader = HSP(channels=[], sample_frequency=1, annotation_labels=["sleep", "event"], prepare_annotations=partial(map_events, mapping={"n2": "sleep", "desaturation": "event", "hypopnea": "event"}))
     events = reader.get_event_df(str(edf_path), ORIGIN)
     validate_event_table(events, allowed_labels=reader.supported_events())
     assert events.Label.tolist() == ["n2", "desaturation", "desaturation", "hypopnea"]
@@ -133,28 +133,6 @@ def test_sleep_edfx_preserves_source_onsets_including_annotation_gaps(tmp_path, 
     assert events.Starttime.tolist() == [ORIGIN, ORIGIN + pd.Timedelta("60s")]
     assert events.Endtime.tolist() == [ORIGIN + pd.Timedelta("30s"), ORIGIN + pd.Timedelta("90s")]
     assert events.SourceLabel.tolist() == ["Sleep stage 1", "Sleep stage 4"]
-
-
-def test_yaml_annotation_order_is_preserved_separately_from_outputs():
-    spec = {
-        "name": "sleepwalker.datasets.HSP.HSP",
-        "channels": [],
-        "sample_frequency": 1,
-        "annotation_labels": ["arousal", "sleep"],
-        "output_classes": ["no_arousal", "arousal"],
-        "prepare_target": {
-            "name": "sleepwalker.trainer.utils.targets.prepare_multiclass_target",
-            "target_resolution": "1s",
-            "target_classes": ["no_arousal", "arousal"],
-        },
-    }
-    dataset = build_dataset(spec)
-    assert dataset.label_classes == spec["annotation_labels"]
-    assert dataset.get_classes() == ["no_arousal", "arousal"]
-    assert "sleep" in dataset.label_classes and "sleep" not in dataset.get_classes()
-    invalid = {**spec, "output_classes": ["arousal", "no_arousal"], "prepare_target": {**spec["prepare_target"], "target_classes": ["no_arousal", "arousal"]}}
-    with pytest.raises(ValueError, match="must match output_classes"):
-        build_dataset(invalid)
 
 
 def test_isruc_defaults_to_independent_annotators_and_preserves_missing_alternate(monkeypatch):

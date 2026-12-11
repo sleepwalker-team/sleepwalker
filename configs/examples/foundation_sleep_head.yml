@@ -103,7 +103,7 @@ data:
   - n2
   - n3
   - rem
-  prepare_events:
+  prepare_annotations:
     name: sleepwalker.training.callbacks.map_events
     mapping:
       wake: wake

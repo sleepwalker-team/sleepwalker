@@ -75,7 +75,7 @@ def execute(package_path: str | Path | PackagedModel, config: Mapping[str, Any])
                     "package_path": package_reference,
                     "task": package.task,
                     "output_contract": json_ready(package.output_contract),
-                    "git_commit": package.git_commit,
+                    "sleepwalker_commit": package.sleepwalker_commit,
                     "fold": package_fold(package),
                     "seed": seed,
                     "config": json_ready(config),

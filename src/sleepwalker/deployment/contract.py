@@ -4,7 +4,9 @@ A single-head contract has type='single-head-multiclass' plus classes,
 sequence_len, step, and offset. A multitask contract has type='multitask' and
 an ordered tasks mapping containing those same per-output fields.
 
-step is the duration of ONE prediction; offset is relative to the input anchor.
+step is the duration of ONE prediction. offset is where the first prediction
+starts, counted from the window anchor. It is independent of the dataset's
+offset_left and offset_right, which only choose the signal around that anchor.
 Optional default, percentage, soft_boundaries, step_mask, and filters describe
 annotation interpretation. They travel with the model. Losses and optimization
 settings are separate trainer arguments. Validation never changes the mapping.

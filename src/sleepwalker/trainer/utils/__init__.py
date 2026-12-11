@@ -3,7 +3,7 @@ from .disk import NumpyEncoder, append_to_jsonl, json_ready, read_jsonl, write_j
 from .filtering import trim_event
 from sleepwalker.metrics import accuracy_from_confusion_matrix, cohen_kappa_from_confusion_matrix, f1_per_class_from_confusion_matrix, f1_score_from_confusion_matrix, precision_from_confusion_matrix, recall_from_confusion_matrix, support_from_confusion_matrix
 from ...datasets.MultiDataset import combine_datasets
-from .targets import prepare_multiclass_target, resolve_multiclass_index
+from .targets import prepare_target
 
 __all__ = [
     "NumpyEncoder",
@@ -15,13 +15,12 @@ __all__ = [
     "f1_score_from_confusion_matrix",
     "f1_per_class_from_confusion_matrix",
     "json_ready",
-    "prepare_multiclass_target",
+    "prepare_target",
     "precision_from_confusion_matrix",
     "recall_from_confusion_matrix",
     "read_jsonl",
     "write_json",
     "render_confusion_table_grid",
-    "resolve_multiclass_index",
     "support_from_confusion_matrix",
     "trim_event",
 ]

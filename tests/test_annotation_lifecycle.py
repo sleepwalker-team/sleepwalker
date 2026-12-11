@@ -13,7 +13,8 @@ from sleepwalker.datasets.Basedataset import BaseDataset, EDFFile, EventIndex
 from sleepwalker.datasets.SyntheticDataset import SyntheticDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.datasets.utils import estimate_class_cnts
-from sleepwalker.datasets.events import validate_event_table
+from sleepwalker.config import build_callback
+from sleepwalker.datasets.events import chain_annotations, validate_event_table
 from sleepwalker.training.callbacks import map_events
 
 
@@ -62,7 +63,8 @@ def test_complete_metadata_is_available_once_per_preparation_for_both_annotators
     alternate["SourceLabel"] = ["N2", "A"]
     calls = []
 
-    def transform(label_df, label_extra_df):
+    def transform(label_df, label_extra_df, patient):
+        assert patient == "recording.edf"
         calls.append((label_df.copy(), label_extra_df.copy()))
         assert label_df.desaturation_drop_pp.iloc[1] == 4.2
         label_df.loc[:, "SourceLabel"] = "changed"
@@ -70,10 +72,10 @@ def test_complete_metadata_is_available_once_per_preparation_for_both_annotators
 
     def trim(label_df, label_extra_df, patient):
         assert patient == "recording.edf"
-        assert list(label_df) == ["Label", "Starttime", "Endtime"]
+        assert "desaturation_drop_pp" in label_df
         return label_df[label_df.Label == "event"], label_extra_df
 
-    dataset = AnnotationDataset(primary=primary, alternate=alternate, annotation_labels=["event", "sleep", "unknown"], prepare_events=transform, prepare_patient=trim)
+    dataset = AnnotationDataset(primary=primary, alternate=alternate, annotation_labels=["event", "sleep", "unknown"], prepare_annotations=partial(chain_annotations, steps=[transform, trim]))
     result = prepare(dataset)
     assert dataset.reads == ["primary", "alternate"]
     assert len(calls) == 1
@@ -101,14 +103,9 @@ def test_identity_loading_and_absent_labels_preserve_declared_order():
     assert dataset.get_classes() == []
 
 
-@pytest.mark.parametrize("callback", [lambda **kwargs: None, lambda label_df, label_extra_df: (label_df.iloc[:0], label_extra_df)])
+@pytest.mark.parametrize("callback", [lambda **kwargs: None, lambda label_df, label_extra_df, patient: (label_df.iloc[:0], label_extra_df)])
 def test_explicit_event_rejection_and_empty_primary_are_expected_exclusions(callback):
-    assert prepare(AnnotationDataset(annotation_labels=["n2"], prepare_events=callback)) is None
-
-
-def test_empty_patient_result_is_an_expected_exclusion():
-    dataset = AnnotationDataset(annotation_labels=["n2"], prepare_patient=lambda label_df, label_extra_df, patient: (label_df.iloc[:0], label_extra_df))
-    assert prepare(dataset) is None
+    assert prepare(AnnotationDataset(annotation_labels=["n2"], prepare_annotations=callback)) is None
 
 
 def test_empty_alternate_remains_available_without_fabricated_occurrences():
@@ -120,7 +117,7 @@ def test_empty_alternate_remains_available_without_fabricated_occurrences():
 
 
 def test_reader_capabilities_are_validated_before_mapping_can_drop_unsupported_labels():
-    dataset = AnnotationDataset(primary=annotations([("invalid_raw", 0, 10)]), annotation_labels=["n2"], prepare_events=partial(map_events, mapping={"n2": "n2"}))
+    dataset = AnnotationDataset(primary=annotations([("invalid_raw", 0, 10)]), annotation_labels=["n2"], prepare_annotations=partial(map_events, mapping={"n2": "n2"}))
     with pytest.raises(ValueError, match="recording.edf primary reader output.*invalid_raw"):
         prepare(dataset)
     for declaration in (["n2", "n2"], [""], [None]):
@@ -130,37 +127,36 @@ def test_reader_capabilities_are_validated_before_mapping_can_drop_unsupported_l
         assert invalid.reads == []
 
 
-@pytest.mark.parametrize("stage", ["events", "patient"])
-def test_undeclared_transformed_labels_fail_with_recording_context(stage):
+def test_undeclared_transformed_labels_fail_with_recording_context():
     def transform(label_df, label_extra_df, **kwargs):
         return label_df.assign(Label="undeclared"), label_extra_df
 
-    dataset = AnnotationDataset(annotation_labels=["n2"], **{f"prepare_{stage}": transform})
+    dataset = AnnotationDataset(annotation_labels=["n2"], prepare_annotations=transform)
     with pytest.raises(ValueError, match="recording.edf primary.*undeclared"):
         prepare(dataset)
 
 
 @pytest.mark.parametrize("alternate", [None, annotations([])])
 def test_callbacks_must_preserve_alternate_source_availability(alternate):
-    def transform(label_df, label_extra_df):
+    def transform(label_df, label_extra_df, patient):
         return label_df, annotations([]) if label_extra_df is None else None
 
     with pytest.raises(ValueError, match="alternate annotation availability"):
-        prepare(AnnotationDataset(alternate=alternate, annotation_labels=["n2"], prepare_events=transform))
+        prepare(AnnotationDataset(alternate=alternate, annotation_labels=["n2"], prepare_annotations=transform))
 
 
 def test_callback_exceptions_and_invalid_tables_are_errors():
-    def invalid_schema(label_df, label_extra_df):
+    def invalid_schema(label_df, label_extra_df, patient):
         return label_df.drop(columns="Endtime"), label_extra_df
 
     with pytest.raises(ValueError, match="recording.edf.*missing required"):
-        prepare(AnnotationDataset(annotation_labels=["n2"], prepare_events=invalid_schema))
+        prepare(AnnotationDataset(annotation_labels=["n2"], prepare_annotations=invalid_schema))
 
     def broken_callback(**kwargs):
         raise RuntimeError("missing desaturation_drop_pp in alternate")
 
-    with pytest.raises(ValueError, match="recording.edf prepare_events failed.*alternate"):
-        prepare(AnnotationDataset(annotation_labels=["n2"], prepare_events=broken_callback))
+    with pytest.raises(ValueError, match="recording.edf prepare_annotations failed.*alternate"):
+        prepare(AnnotationDataset(annotation_labels=["n2"], prepare_annotations=broken_callback))
 
 
 def test_annotation_errors_are_visible_in_initialization_and_cohort_statistics(monkeypatch):
@@ -175,7 +171,7 @@ def test_annotation_errors_are_visible_in_initialization_and_cohort_statistics(m
         dataset.get_patient_stats(["recording.edf"], summarize_patient=lambda **kwargs: {}, num_workers=0)
 
 
-@pytest.mark.parametrize("kwargs", [{"annotation_labels": ["n2"]}, {"prepare_events": lambda **kwargs: None}, {"prepare_patient": lambda **kwargs: None}, {"prepare_target": lambda **kwargs: None}])
+@pytest.mark.parametrize("kwargs", [{"annotation_labels": ["n2"]}, {"prepare_annotations": lambda **kwargs: None}, {"prepare_target": lambda **kwargs: None}])
 def test_unlabelled_mode_rejects_annotation_configuration(kwargs):
     with pytest.raises(ValueError, match="load_annotations=False"):
         AnnotationDataset(load_annotations=False, **kwargs)
@@ -185,10 +181,10 @@ def test_unlabelled_loading_skips_readers_and_cloning_omits_label_recipe():
     dataset = AnnotationDataset(load_annotations=False)
     result = prepare(dataset)
     assert dataset.reads == [] and result["label_df"] is None
-    labelled = AnnotationDataset(annotation_labels=["n2"], prepare_events=partial(map_events, mapping={"n2": "n2"}))
+    labelled = AnnotationDataset(annotation_labels=["n2"], prepare_annotations=partial(map_events, mapping={"n2": "n2"}))
     inference = UnlabelledDataset.from_dataset(labelled)
     assert inference.load_annotations is False and inference.label_classes == []
-    assert inference.prepare_events_callback is None and inference.prepare_patient_callback is None and inference.prepare_target_callback is None
+    assert inference.prepare_annotations_callback is None and inference.prepare_target_callback is None
     assert inference.supported_events() == []
     restored = cloudpickle.loads(cloudpickle.dumps(labelled))
     assert restored.label_classes == ["n2"]
@@ -211,3 +207,15 @@ def test_target_counts_use_explicit_outputs_and_masks_without_an_annotation_voca
         {"target": torch.tensor([[0., 1.], [0., 1.]]), "target_mask": torch.tensor([True, True])},
     ], batch_size=2)
     assert estimate_class_cnts(loader, classes=["regular", "event"]) == {"regular": 1., "event": 2.}
+
+
+def test_yaml_annotation_steps_run_in_order_and_stop_at_rejection():
+    callback = build_callback([
+        {"name": "sleepwalker.training.callbacks.map_events", "mapping": {"n2": "sleep", "arousal": "arousal"}},
+        {"name": "sleepwalker.training.callbacks.filter_and_trim_events", "keep_events": ["sleep"]},
+    ])
+    primary = annotations([("arousal", 0, 5), ("n2", 10, 60)])
+    result = prepare(AnnotationDataset(primary=primary, annotation_labels=["sleep", "arousal"], prepare_annotations=callback))
+    assert result["label_df"].Label.tolist() == ["sleep"]
+    no_sleep = annotations([("arousal", 0, 5)])
+    assert prepare(AnnotationDataset(primary=no_sleep, annotation_labels=["sleep", "arousal"], prepare_annotations=callback)) is None

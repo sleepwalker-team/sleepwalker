@@ -6,17 +6,12 @@ from collections.abc import Mapping, Sequence
 
 import pandas as pd
 
-from sleepwalker.datasets.Basedataset import prepare_tensor_sample
 from sleepwalker.datasets.events import exclude_events_on_wake, merge_event_intervals, validate_event_table
 from sleepwalker.models.preprocessors.RobustScaler import RobustScaler
 from sleepwalker.trainer.utils.filtering import trim_event
 
 
-# A small number of existing expert packages reference the former symbol.
-tensor_sample = prepare_tensor_sample
-
-
-def map_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, *, mapping: Mapping[str, str], remove_unmapped: bool = True) -> tuple[pd.DataFrame, pd.DataFrame | None]:
+def map_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, patient=None, *, mapping: Mapping[str, str], remove_unmapped: bool = True) -> tuple[pd.DataFrame, pd.DataFrame | None]:
     """Map both annotators independently, retaining intervals and all metadata.
 
     Unmatched labels are removed only when requested. This helper does not
@@ -43,7 +38,7 @@ def map_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, *, m
     return transform(label_df, "primary annotations"), transform(label_extra_df, "alternate annotations")
 
 
-def prepare_sleep_events(label_df, label_extra_df, *, mapping, merge_labels=(), exclude_on_wake=(), touching_counts_as_overlap=False, remove_unmapped=True):
+def prepare_sleep_events(label_df, label_extra_df, patient=None, *, mapping, merge_labels=(), exclude_on_wake=(), touching_counts_as_overlap=False, remove_unmapped=True):
     """Merge, exclude on wake, then map each annotator's own physiological events.
 
     The same configured policy applies to both sources; evidence is never
@@ -58,7 +53,7 @@ def prepare_sleep_events(label_df, label_extra_df, *, mapping, merge_labels=(), 
     return map_events(transform(label_df), transform(label_extra_df), mapping=mapping, remove_unmapped=remove_unmapped)
 
 
-def prepare_patient_events(
+def filter_and_trim_events(
     label_df,
     label_extra_df,
     patient=None,

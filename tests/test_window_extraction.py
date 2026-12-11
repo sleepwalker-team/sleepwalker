@@ -11,6 +11,7 @@ from sleepwalker.datasets.Basedataset import ChannelConfig, EDFFile, EventIndex,
 from sleepwalker.datasets.SyntheticDataset import SyntheticDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.deployment import PackagedModel
+from sleepwalker.trainer.utils.targets import prepare_target
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel
 
 
@@ -131,13 +132,20 @@ class WindowExpert(BaseModel, ClassifierModel):
         return self.bias.expand(data.shape[0], 1, 2)
 
 
-def test_package_preserves_extraction_and_timestamps_predictions_from_input_start(monkeypatch, tmp_path):
+def test_package_preserves_extraction_and_timestamps_predictions_from_the_anchor(monkeypatch, tmp_path):
     data, file, _ = recording(monkeypatch)
     file.labels = None
-    contract = {"type": "single-head-multiclass", "classes": ["wake", "n2"], "sequence_len": 1, "step": "30s", "offset": "5s"}
+    contract = {"type": "single-head-multiclass", "classes": ["wake", "n2"], "sequence_len": 1, "step": "30s", "offset": "0s"}
     package = PackagedModel(name="context", task="sleep", model=WindowExpert(), dataset=UnlabelledDataset.from_dataset(data), output_contract=contract)
     restored = PackagedModel.load(package.save(tmp_path / "package"))
     assert restored.dataset.offset_left == pd.Timedelta("5s")
     assert restored.dataset.allow_partial_window
     frame = restored.predict_dataset(data, batch_size=4, device="cpu", progress=False)
     assert frame.time.tolist() == list(pd.date_range(ORIGIN, periods=4, freq="30s"))
+
+
+def test_contract_labels_line_up_with_clipped_boundary_windows(monkeypatch):
+    contract = {"type": "single-head-multiclass", "classes": ["wake", "n2"], "sequence_len": 1, "step": "30s", "offset": "0s"}
+    data, file, _ = recording(monkeypatch, prepare_target=partial(prepare_target, output_contract=contract))
+    items = data.get_items(file, pd.date_range(ORIGIN, periods=4, freq="30s"))
+    assert [item["target"].argmax().item() for item in items] == [0, 1, 0, 1]

@@ -76,7 +76,7 @@ def test_dataset_uses_complete_yaml_specification(tmp_path, dataset_key):
         "files": str(manifest),
         "dataset": {
             "name": "sleepwalker.datasets.Stages.Stages",
-            "annotation_labels": ['event', 'sleep'], "prepare_events": {"name": "sleepwalker.training.callbacks.map_events", "mapping": {'event': 'event', 'sleep': 'sleep'}},
+            "annotation_labels": ['event', 'sleep'], "prepare_annotations": {"name": "sleepwalker.training.callbacks.map_events", "mapping": {'event': 'event', 'sleep': 'sleep'}},
             "channels": [{'logical_name': 'EEG', 'physical_names': ['external-eeg'], 'read_mode': 'physical', 'preprocessors': [{'name': 'sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit', 'target': 'uV'}]}],
             "sample_frequency": 100,
             "offset_left": "0s", "offset_right": "60s",

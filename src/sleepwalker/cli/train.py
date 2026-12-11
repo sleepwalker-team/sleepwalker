@@ -61,7 +61,7 @@ An optional ``patient_filter`` narrows each base partition for the current
 experiment before dataset initialization without reassigning any patient. Use
 ``--fold fold_0`` to train one fold from a cross-validation manifest.
 
-Callbacks remain ordinary Python functions.  ``prepare_patient``,
+Callbacks remain ordinary Python functions.  ``prepare_annotations``,
 ``prepare_target``, and ``prepare_sample`` are bound with ``functools.partial``;
 optimizers and schedulers are delayed until their dependency exists.
 
@@ -110,7 +110,6 @@ DATA_FIELDS = {
     "num_workers",
     "strict",
     "label",
-    "output_classes",
     "patient_filter",
 }
 DRY_RUN_PATIENTS = {"train": 30, "validation": 10, "test": 10}
@@ -121,7 +120,7 @@ def build_dataset(entry: Mapping[str, Any], output_contract=None):
     spec = {key: value for key, value in entry.items() if key not in DATA_FIELDS}
     if "channels" in spec:
         spec["channels"] = [build_channel(channel) for channel in spec["channels"]]
-    for callback_name in ("prepare_events", "prepare_patient", "prepare_target", "prepare_sample", "prepare_channels"):
+    for callback_name in ("prepare_annotations", "prepare_target", "prepare_sample", "prepare_channels"):
         if callback_name in spec:
             spec[callback_name] = build_callback(spec[callback_name], {"output_contract": output_contract, "annotation_labels": entry.get("annotation_labels", [])})
     dataset = build_component(spec)

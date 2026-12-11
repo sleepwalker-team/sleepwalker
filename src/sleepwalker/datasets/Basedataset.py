@@ -455,7 +455,88 @@ class EventIndex:
                 df[c] = pd.arrays.SparseArray(df[c], dtype=dtype)
         return df
 
-class BaseDataset(Dataset, ABC):
+REJECTION_STRATEGIES = {"none", "patient", "global", "patient_then_global"}
+
+
+class WindowedDataset(Dataset):
+    """Global window index over recordings, with fallbacks for rejected windows.
+
+    Subclasses provide edf_files, lower_bounds, upper_bounds, stride,
+    online_max_tries, initialized and get_item(file, time).
+    """
+
+    def set_rejection_strategy(self, strategy: str) -> None:
+        if strategy not in REJECTION_STRATEGIES:
+            raise ValueError(f"rejection_strategy must be one of {sorted(REJECTION_STRATEGIES)}.")
+        self.rejection_strategy = strategy
+
+    def set_n_views(self, n_views: int) -> None:
+        if int(n_views) < 1:
+            raise ValueError("n_views must be positive.")
+        self.n_views = int(n_views)
+
+    def get_classes(self) -> list[str]:
+        """Return explicitly configured classifier outputs, independently of annotation labels."""
+        return self.classes
+
+    def get_n_patients(self) -> int:
+        """Return the number of prepared patient recordings."""
+        return len(self.edf_files)
+
+    def get_patient_ranges(self) -> list[tuple[int, int]]:
+        """Return each prepared patient's half-open range in the global index."""
+        if not self.initialized:
+            raise ValueError(f"{type(self).__name__} is not initialized. Call initialize(...) before requesting patient ranges.")
+        return list(zip(self.lower_bounds, self.upper_bounds))
+
+    def location_from_index(self, index: int) -> tuple[EDFFile, pd.Timestamp]:
+        """Return the recording and window anchor belonging to a global index."""
+        patient_index = bisect.bisect_right(self.upper_bounds, index)
+        file = self.edf_files[patient_index]
+        offset = index - self.lower_bounds[patient_index]
+        if file.start_offsets is not None:
+            offset = int(file.start_offsets[offset])
+        return file, file.start_date + self.stride * offset
+
+    def candidate_indices(self, original_index: int):
+        """Yield the requested candidate followed by configured rejection fallbacks."""
+        patient_index = bisect.bisect_right(self.upper_bounds, original_index)
+        yield original_index
+        if self.rejection_strategy in {"patient", "patient_then_global"}:
+            for _ in range(max(0, self.online_max_tries - 1)):
+                yield int(np.random.randint(self.lower_bounds[patient_index], self.upper_bounds[patient_index]))
+        if self.rejection_strategy in {"global", "patient_then_global"}:
+            for _ in range(self.online_max_tries):
+                yield int(np.random.choice(len(self)))
+
+    def item_from_index(self, index: int) -> Optional[Dict[str, Any]]:
+        """Materialize one exact indexed candidate without fallback sampling."""
+        file, time = self.location_from_index(index)
+        views = []
+        for _ in range(self.n_views):
+            item = self.get_item(file, time)
+            if item is None:
+                return None
+            views.append(item)
+        return views[0] if self.n_views == 1 else stack_repeated_views(views)
+
+    def __getitem__(self, index: int) -> Optional[Dict[str, Any]]:
+        """Return one sample, or None when every configured fallback was rejected.
+
+        Exceptions raised while building a candidate are not rejections and propagate.
+        """
+        if not self.initialized:
+            raise ValueError(f"{type(self).__name__} is not initialized. Call initialize(...) before using __getitem__.")
+        if index < 0 or index >= len(self):
+            raise IndexError(index)
+        for candidate_index in self.candidate_indices(index):
+            item = self.item_from_index(candidate_index)
+            if item is not None:
+                return item
+        return None
+
+
+class BaseDataset(WindowedDataset, ABC):
     """
     Base class for EDF-backed datasets that turn raw patient recordings into
     model-ready training items.
@@ -637,15 +718,12 @@ class BaseDataset(Dataset, ABC):
         Whether to read and prepare annotations. False requires empty annotation
         labels and no annotation callbacks; signal/sample processing still runs.
 
-    prepare_events
-        Optional dataset-wide callback applied once to independent copies of both
-        complete reader tables, before trimming and optional-field projection.
-        Return (primary, alternate) or None to reject the recording.
-
-    prepare_patient
-        Optional callback for whole-patient annotation preparation. It receives
-        `label_df`, `label_extra_df`, and `patient`.
-        It should return `(label_df, label_extra_df)` or `None`.
+    prepare_annotations
+        Optional callback applied once per recording, before any signal is
+        loaded. It receives copies of both complete reader tables as `label_df`
+        and `label_extra_df`, plus `patient`. Map, merge, trim or filter events
+        here. Return `(label_df, label_extra_df)`, or `None` to reject the
+        recording. `chain_annotations` combines several callbacks.
 
     prepare_target
         Optional callback for per-item target preparation. It receives
@@ -691,24 +769,22 @@ class BaseDataset(Dataset, ABC):
     Trim wake once per patient:
 
     ```python
-    def prepare_patient(label_df, label_extra_df, patient=None):
-        trimmed = trim_event(label_df, label_extra_df)
-        if trimmed is None:
-            return None
-        return trimmed
+    def prepare_annotations(label_df, label_extra_df, patient):
+        return trim_event(label_df, label_extra_df)
     ```
 
     Build a multiclass target and reject low-sleep windows cheaply:
 
     ```python
     from functools import partial
-    from sleepwalker.trainer.utils.targets import prepare_multiclass_target
+    from sleepwalker.trainer.utils.targets import prepare_target
 
-    prepare_target = partial(
-        prepare_multiclass_target,
-        target_classes=["wake", "n1", "n2", "n3", "rem"],
-        filters=[{"columns": ["n1", "n2", "n3", "rem"], "percentage": 0.5, "mode": "min"}],
-    )
+    contract = {
+        "type": "single-head-multiclass", "classes": ["wake", "n1", "n2", "n3", "rem"],
+        "sequence_len": 1, "step": "30s", "offset": "0s",
+        "filters": [{"columns": ["n1", "n2", "n3", "rem"], "percentage": 0.5, "mode": "min"}],
+    }
+    prepare_target = partial(prepare_target, output_contract=contract)
     ```
 
     Convert signals to tensors and reject bad windows:
@@ -745,8 +821,7 @@ class BaseDataset(Dataset, ABC):
         allow_partial_window: bool = False,
         annotation_labels: Optional[Sequence[str]] = None,
         load_annotations: bool = True,
-        prepare_events: Optional[Callable] = None,
-        prepare_patient: Optional[Callable[..., Optional[tuple[Optional[pd.DataFrame], Optional[pd.DataFrame]]]]] = None,
+        prepare_annotations: Optional[Callable] = None,
         prepare_target: Optional[Callable] = None,
         prepare_sample: Callable = prepare_tensor_sample,
         online_max_tries:int = 16,
@@ -764,13 +839,13 @@ class BaseDataset(Dataset, ABC):
         if not isinstance(load_annotations, bool):
             raise TypeError("load_annotations must be a boolean.")
         self.load_annotations = load_annotations
-        self.prepare_events_callback = prepare_events
+        self.prepare_annotations_callback = prepare_annotations
         self.label_classes = validate_event_labels(annotation_labels if annotation_labels is not None else [], context="annotation_labels", allow_empty=not load_annotations)
         self.classes = []  # Classifier outputs are set explicitly by training recipes, never inferred from annotations.
         self.observed_labels = set()
-        if not load_annotations and (self.label_classes or any(callback is not None for callback in (prepare_events, prepare_patient, prepare_target))):
-            raise ValueError("load_annotations=False requires empty annotation_labels and no prepare_events, prepare_patient or prepare_target callbacks.")
-        for name, callback in (("prepare_events", prepare_events), ("prepare_patient", prepare_patient), ("prepare_target", prepare_target)):
+        if not load_annotations and (self.label_classes or any(callback is not None for callback in (prepare_annotations, prepare_target))):
+            raise ValueError("load_annotations=False requires empty annotation_labels and no prepare_annotations or prepare_target callbacks.")
+        for name, callback in (("prepare_annotations", prepare_annotations), ("prepare_target", prepare_target)):
             if callback is not None and not callable(callback):
                 raise TypeError(f"{name} must be callable.")
         self.sample_frequency = sample_frequency
@@ -786,17 +861,12 @@ class BaseDataset(Dataset, ABC):
         self.allow_partial_window = allow_partial_window
         self.prepare_target_callback = prepare_target
         self.prepare_sample_callback = prepare_sample
-        self.prepare_patient_callback = prepare_patient
         self.all_patients: list[str | os.PathLike] = []
         self.online_max_tries = int(online_max_tries)
         if self.online_max_tries < 0:
             raise ValueError("online_max_tries must not be negative.")
-        self.rejection_strategy = str(rejection_strategy)
-        if self.rejection_strategy not in {"none", "patient", "global", "patient_then_global"}:
-            raise ValueError("rejection_strategy must be 'none', 'patient', 'global', or 'patient_then_global'.")
-        self.n_views = int(n_views)
-        if self.n_views < 1:
-            raise ValueError("n_views must be positive.")
+        self.set_rejection_strategy(rejection_strategy)
+        self.set_n_views(n_views)
         self.initialized = False
         self.force_one_day = force_one_day
         self.prepare_channels_callback = prepare_channels
@@ -847,7 +917,7 @@ class BaseDataset(Dataset, ABC):
 
         Notes:
             Labels must belong to supported_events(), before any task mapping.
-            Optional standardized metadata remains available to prepare_events.
+            Optional standardized metadata remains available to prepare_annotations.
         """
         ...
 
@@ -864,35 +934,9 @@ class BaseDataset(Dataset, ABC):
         """Report whether this dataset exposes a secondary target timeline."""
         return False
 
-    def get_classes(self) -> list[str]:
-        """Return explicitly configured classifier outputs, independently of annotation labels."""
-        return self.classes
-
     def get_timeseries_len(self) -> int:
         """Return the expected number of signal samples per item."""
         return int(round(self.window_size.total_seconds() * float(self.sample_frequency)))
-
-    def get_n_patients(self) -> int:
-        """Return the number of prepared patient recordings."""
-        return len(self.edf_files)
-
-    def set_rejection_strategy(self, strategy: str) -> None:
-        strategy = str(strategy)
-        if strategy not in {"none", "patient", "global", "patient_then_global"}:
-            raise ValueError("rejection strategy must be 'none', 'patient', 'global', or 'patient_then_global'.")
-        self.rejection_strategy = strategy
-
-    def set_n_views(self, n_views: int) -> None:
-        n_views = int(n_views)
-        if n_views < 1:
-            raise ValueError("n_views must be positive.")
-        self.n_views = n_views
-
-    def get_patient_ranges(self) -> list[tuple[int, int]]:
-        """Return each prepared patient's half-open range in the global index."""
-        if not self.initialized:
-            raise ValueError(f"{self.__class__.__name__} is not initialized. Call initialize(...) before requesting patient ranges.")
-        return list(zip(self.lower_bounds, self.upper_bounds))
 
     def get_input_channels(self) -> list[str]:
         """Return configured model channel order without reading data."""
@@ -996,32 +1040,20 @@ class BaseDataset(Dataset, ABC):
 
         validate_tables(primary, alternate, supported, "reader output")
         primary, alternate = primary.copy(), alternate.copy() if alternate is not None else None
-        if self.prepare_events_callback is not None:
+        if self.prepare_annotations_callback is not None:
             try:
-                prepared = self.prepare_events_callback(label_df=primary, label_extra_df=alternate)
+                prepared = self.prepare_annotations_callback(label_df=primary, label_extra_df=alternate, patient=edf_path)
             except Exception as error:
-                raise ValueError(f"{edf_path} prepare_events failed: {error}") from error
+                raise ValueError(f"{edf_path} prepare_annotations failed: {error}") from error
             if prepared is None:
-                logger.info(f"Rejected {edf_path} in prepare_events.")
+                logger.info(f"Rejected {edf_path} in prepare_annotations.")
                 return None
             if not isinstance(prepared, tuple) or len(prepared) != 2:
-                raise ValueError(f"{edf_path} prepare_events must return (primary, alternate) or None.")
+                raise ValueError(f"{edf_path} prepare_annotations must return (primary, alternate) or None.")
             primary, alternate = prepared
-        validate_tables(primary, alternate, self.label_classes, "prepared events")
+        validate_tables(primary, alternate, self.label_classes, "prepared annotations")
         primary = primary[EVENT_COLUMNS].copy()
         alternate = alternate[EVENT_COLUMNS].copy() if alternate is not None else None
-        if self.prepare_patient_callback is not None:
-            try:
-                prepared = self.prepare_patient_callback(label_df=primary, label_extra_df=alternate, patient=edf_path)
-            except Exception as error:
-                raise ValueError(f"{edf_path} prepare_patient failed: {error}") from error
-            if prepared is None:
-                logger.info(f"Rejected {edf_path} in prepare_patient.")
-                return None
-            if not isinstance(prepared, tuple) or len(prepared) != 2:
-                raise ValueError(f"{edf_path} prepare_patient must return (primary, alternate) or None.")
-            primary, alternate = prepared
-        validate_tables(primary, alternate, self.label_classes, "retained events")
         if primary.empty:
             logger.info(f"Rejected {edf_path}: no retained primary annotations.")
             return None
@@ -1437,57 +1469,3 @@ class BaseDataset(Dataset, ABC):
     def get_items(self, file: EDFFile, start_dates: Sequence[pd.Timestamp]):
         """Load explicit stride anchors through the same single-item path."""
         return [self.get_item(file, time) for time in start_dates]
-
-    def candidate_indices(self, original_idx: int):
-        """Yield the requested candidate followed by configured rejection fallbacks."""
-        original_pidx = bisect.bisect_right(self.upper_bounds, original_idx)
-        yield original_idx
-        strategy = self.rejection_strategy
-        if strategy == "none":
-            return
-        if strategy in {"patient", "patient_then_global"}:
-            for _ in range(max(0, self.online_max_tries - 1)):
-                yield int(np.random.randint(self.lower_bounds[original_pidx], self.upper_bounds[original_pidx]))
-        if strategy in {"global", "patient_then_global"}:
-            for _ in range(self.online_max_tries):
-                yield int(np.random.choice(len(self)))
-
-    def item_from_index(self, idx: int) -> Optional[Dict[str, Any]]:
-        """Materialize one exact indexed candidate without fallback sampling."""
-        pidx = bisect.bisect_right(self.upper_bounds, idx)
-        file = self.edf_files[pidx]
-        new_idx = idx - self.lower_bounds[pidx]
-        if file.start_offsets is not None:
-            cur_date = file.start_date + self.stride * int(file.start_offsets[new_idx])
-        else:
-            cur_date = file.start_date + self.stride * new_idx
-        views = []
-        for _ in range(self.n_views):
-            item = self.get_item(file, cur_date)
-            if item is None:
-                return None
-            views.append(item)
-        return views[0] if self.n_views == 1 else stack_repeated_views(views)
-
-    def __getitem__(self, idx: int) -> Optional[Dict[str, Any]]:
-        """Return one logical sample, using configured fallbacks after rejection.
-
-        Args:
-            idx: Global window index into the prepared patient list.
-
-        Returns:
-            A sample dictionary produced by :meth:`get_item`.
-
-        Expected candidate rejection returns ``None`` after the configured
-        strategy is exhausted. Exceptions raised while constructing a
-        candidate are not rejection and propagate immediately.
-        """
-        if not self.initialized:
-            raise ValueError(f"{self.__class__.__name__} is not initialized. Call initialize(...) before using __getitem__.")
-        if idx < 0 or idx >= len(self):
-            raise IndexError(idx)
-        for candidate_idx in self.candidate_indices(idx):
-            item = self.item_from_index(candidate_idx)
-            if item is not None:
-                return item
-        return None

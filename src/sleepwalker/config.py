@@ -10,6 +10,7 @@ from typing import Any, Mapping
 import yaml
 
 from sleepwalker.datasets.Basedataset import ChannelConfig
+from sleepwalker.datasets.events import chain_annotations
 
 
 CONTEXT_FIELDS = {"output_contract", "outputs", "dataset", "classes", "input_channels", "n_channels", "ts_len", "sampling_frequency", "sequence_len"}
@@ -87,10 +88,12 @@ def build_component(spec: Mapping[str, Any], context: Mapping[str, Any] | None =
     return symbol(**arguments)
 
 
-def build_callback(spec: str | Mapping[str, Any] | None, context: Mapping[str, Any] | None = None) -> Any:
-    """Bind a configured callback without calling it."""
+def build_callback(spec: str | Mapping[str, Any] | list | None, context: Mapping[str, Any] | None = None) -> Any:
+    """Bind a configured callback without calling it. A list chains prepare_annotations steps."""
     if spec is None or callable(spec):
         return spec
+    if isinstance(spec, list):
+        return partial(chain_annotations, steps=[build_callback(step, context) for step in spec])
     if isinstance(spec, str):
         return import_name(spec)
     symbol = import_name(str(spec["name"]))

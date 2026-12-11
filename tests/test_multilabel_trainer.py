@@ -8,7 +8,7 @@ from sleepwalker.datasets.Basedataset import batch_collate
 from sleepwalker.trainer.MultiLabelTrainer import MultiLabelTrainer
 import sleepwalker.trainer.utils.targets as target_utils
 from sleepwalker.trainer.losses import class_weights_for_loss, estimate_multilabel_class_cnts
-from sleepwalker.trainer.utils.targets import build_multitask_target, prepare_multitask_target
+from sleepwalker.trainer.utils.targets import prepare_target
 
 
 class ConstantMultiTaskModel(torch.nn.Module):
@@ -64,6 +64,15 @@ def build_dataset(items):
     return MultiLabelBatchDataset(items)
 
 
+def prepare(target, tasks, **options):
+    return prepare_target(target, time=target.index[0], output_contract={"type": "multitask", "tasks": tasks}, **options)
+
+
+def build(target, tasks, **options):
+    item = prepare(target, tasks, **options)
+    return item["target"], item["target_mask"]
+
+
 def make_target_df():
     idx = pd.date_range("2024-01-01", periods=30, freq="1s")
     target = pd.DataFrame(0, index=idx, columns=["wake", "n1", "n2", "n3", "rem", "apnea", "hypopnea", "regular breathing"])
@@ -77,15 +86,13 @@ def make_target_df():
 def test_trainer_builds_task_metadata():
     trainer = build_trainer()
 
-    assert trainer.classes == ["wake", "n1", "n2", "n3", "rem", "apnea", "hypopnea", "regular breathing"]
     assert trainer.task_config["sleep staging"]["sequence_len"] == 1
     assert trainer.task_config["breathing"]["sequence_len"] == 3
-    assert trainer.max_task_steps == 3
 
 
 def test_build_multitask_target_uses_task_steps():
     trainer = build_trainer()
-    y, target_mask = build_multitask_target(make_target_df(), trainer.task_config)
+    y, target_mask = build(make_target_df(), trainer.task_config)
 
     assert y.shape == (2, 3, 5)
     assert y[0, :1, :5].argmax(dim=-1).tolist() == [2]
@@ -99,7 +106,7 @@ def test_prepare_target_normalizes_raw_task_config():
         "breathing": {'classes': ['apnea', 'hypopnea', 'regular breathing'], 'default': 'regular breathing', 'step': '10s', 'sequence_len': 3, 'offset': '0 days 00:00:00'},
     }
 
-    prepared = prepare_multitask_target(make_target_df(), task_config=task_config)
+    prepared = prepare(make_target_df(), task_config)
 
     assert prepared["target"].shape == (2, 3, 5)
     assert prepared["target_mask"].tolist() == [[True, False, False], [True, True, True]]
@@ -109,7 +116,7 @@ def test_prepare_multitask_target_can_include_aligned_annotation_coverage():
     trainer = build_trainer()
     labels = list(make_target_df().columns)
 
-    prepared = prepare_multitask_target(make_target_df(), task_config=trainer.task_config, annotation_labels=labels)
+    prepared = prepare(make_target_df(), trainer.task_config, annotation_labels=labels)
 
     assert prepared["annotation"].shape == (2, 3, len(labels))
     assert prepared["annotation"][0, 0, labels.index("n2")] == 1.0
@@ -117,21 +124,12 @@ def test_prepare_multitask_target_can_include_aligned_annotation_coverage():
     assert prepared["annotation"][1, :, labels.index("apnea")].tolist() == [1.0, 0.0, 0.0]
 
 
-def test_build_multitask_target_rejects_multiple_active_labels_within_step():
+def test_ambiguous_task_rejects_the_window():
     trainer = build_trainer()
     target = make_target_df()
     target.loc[target.index[:10], "hypopnea"] = 1
 
-    with pytest.raises(ValueError, match="task 'breathing'"):
-        build_multitask_target(target, trainer.task_config)
-
-
-def test_build_multitask_target_returns_none_when_raise_error_is_false():
-    trainer = build_trainer()
-    target = make_target_df()
-    target.loc[target.index[:10], "hypopnea"] = 1
-
-    assert build_multitask_target(target, trainer.task_config, raise_error=False) is None
+    assert prepare(target, trainer.task_config) is None
 
 
 def test_build_multitask_target_can_mask_only_an_invalid_task():
@@ -139,7 +137,7 @@ def test_build_multitask_target_can_mask_only_an_invalid_task():
     target = make_target_df()
     target.loc[target.index[:10], "hypopnea"] = 1
 
-    values, target_mask = build_multitask_target(target, trainer.task_config, raise_error=False, allow_partial=True)
+    values, target_mask = build(target, trainer.task_config, allow_invalid=True)
 
     assert values[0, :1, :5].argmax(dim=-1).tolist() == [2]
     assert target_mask[0].tolist() == [True, False, False]
@@ -158,7 +156,7 @@ def test_build_multitask_target_uses_task_specific_percentage():
     target.loc[idx[:3], "apnea"] = 1
     target.loc[idx[10:11], "apnea"] = 1
 
-    y, target_mask = build_multitask_target(target, task_config)
+    y, target_mask = build(target, task_config)
 
     assert y[0, :1, :2].argmax(dim=-1).tolist() == [1]
     assert y[1, :2, :2].argmax(dim=-1).tolist() == [0, 1]
@@ -172,9 +170,8 @@ def test_build_multitask_target_centers_explicit_spans_and_builds_soft_step_mask
     target.loc[index[4:12], "n2"] = 1
     target.loc[index[0], "event"] = 1
 
-    values, target_mask = build_multitask_target(target, task_config)
+    values, target_mask = build(target, task_config)
 
-    assert task_config["sleep"]["offset"] == pd.Timedelta("2s")
     assert values[0, :2, :2].argmax(dim=-1).tolist() == [1, 1]
     assert torch.allclose(values[1, 0, :2], torch.tensor([0.5, 0.5]))
     assert target_mask[0].tolist() == [True, True, False, False, False, False, False, False]
@@ -350,27 +347,14 @@ def test_task_config_rejects_incomplete_class_counts():
 def test_prepare_target_respects_task_specific_class_counts(monkeypatch):
     task_config = {'sleep': {'classes': ['wake', 'n2'], 'default': None, 'step': '30s', 'sequence_len': 1, 'offset': '0 days 00:00:00'}, 'breathing': {'classes': ['apnea', 'regular'], 'default': 'regular', 'step': '10s', 'sequence_len': 3, 'offset': '0 days 00:00:00'}}
     prepared = make_multitask_item(task_config, {"sleep": [1], "breathing": [0, 1, 0]})
-    monkeypatch.setattr(target_utils, "build_multitask_target", lambda targets, task_config, raise_error=False: (prepared["target"], prepared["target_mask"]))
+    monkeypatch.setattr(target_utils, "build_multitask_target", lambda *args: (prepared["target"], prepared["target_mask"]))
 
     random_values = iter([0.1, 0.3])
     monkeypatch.setattr(target_utils.random, "random", lambda: next(random_values))
 
-    keep = prepare_multitask_target(
-        target=pd.DataFrame(),
-        task_config=task_config,
-        class_cnts={
-            "sleep": {"wake": 8.0, "n2": 2.0},
-            "breathing": {"apnea": 1.0, "regular": 9.0},
-        },
-    )
-    drop = prepare_multitask_target(
-        target=pd.DataFrame(),
-        task_config=task_config,
-        class_cnts={
-            "sleep": {"wake": 8.0, "n2": 2.0},
-            "breathing": {"apnea": 1.0, "regular": 9.0},
-        },
-    )
+    counts = {"sleep": {"wake": 8.0, "n2": 2.0}, "breathing": {"apnea": 1.0, "regular": 9.0}}
+    keep = prepare(make_target_df(), task_config, class_cnts=counts)
+    drop = prepare(make_target_df(), task_config, class_cnts=counts)
 
     assert keep is not None
     assert drop is None

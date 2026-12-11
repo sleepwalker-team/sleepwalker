@@ -34,7 +34,7 @@ from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.datasets.NumpyDataset import NumpyDataset
 from sleepwalker.datasets.utils import export_batch_collate, export_dataloader_to_numpy_dir, get_edf_files_in_repo
 from sleepwalker.trainer.MulticlassTrainer import MulticlassTrainer
-from sleepwalker.trainer.utils.targets import prepare_multitask_target, slice_target_interval
+from sleepwalker.trainer.utils.targets import prepare_target
 from sleepwalker.training.execution import RepeatedViewModel
 from sleepwalker.training.loader import build_loader
 from dotenv import load_dotenv
@@ -46,7 +46,7 @@ load_dotenv()
 
 # TODO: READ NUM_PATIENTS FROM ENVIRONMENT VARIABLE
 
-def build_dataset(dataset_clazz,channel_name, edf_path, num_patients = 5, ending="edf", mapping = None, annotation_labels=None, prepare_events=None):
+def build_dataset(dataset_clazz,channel_name, edf_path, num_patients = 5, ending="edf", mapping = None, annotation_labels=None, prepare_annotations=None):
     edf_files = get_edf_files_in_repo(edf_path, recursive=True, ending=ending)
     assert len(edf_files) > 0
     edf_files = edf_files[:num_patients]
@@ -55,9 +55,9 @@ def build_dataset(dataset_clazz,channel_name, edf_path, num_patients = 5, ending
     reader = dataset_clazz(**kwargs, load_annotations=False)
     if annotation_labels is None:
         annotation_labels = reader.supported_events() if mapping is None else list(dict.fromkeys(mapping.values()))
-    if prepare_events is None and mapping is not None:
-        prepare_events = partial(map_events, mapping=mapping, remove_unmapped=False)
-    dataset = dataset_clazz(**kwargs, annotation_labels=annotation_labels, prepare_events=prepare_events)
+    if prepare_annotations is None and mapping is not None:
+        prepare_annotations = partial(map_events, mapping=mapping, remove_unmapped=False)
+    dataset = dataset_clazz(**kwargs, annotation_labels=annotation_labels, prepare_annotations=prepare_annotations)
     dataset.initialize(edf_files)
 
     return dataset
@@ -69,7 +69,7 @@ def run_test(dataset_clazz, channel_name, edf_path, num_batches, batch_size = 12
 
 class DummyDataset(BaseDataset):
     def __init__(self, **kwargs):
-        if "annotation_labels" not in kwargs and not any(kwargs.get(name) is not None for name in ("prepare_target", "prepare_patient", "prepare_events")):
+        if "annotation_labels" not in kwargs and not any(kwargs.get(name) is not None for name in ("prepare_target", "prepare_annotations")):
             kwargs.setdefault("load_annotations", False)
         super().__init__(**kwargs)
 
@@ -139,15 +139,8 @@ def test_get_item_rejects_before_loading_signal():
         channels=[ChannelConfig("EEG", ["EEG"])],
         sample_frequency=1,
         offset_right="30s",
-        annotation_labels=['wake'], prepare_events=partial(map_events, mapping={'wake': 'wake'}, remove_unmapped=True),
-        prepare_target=lambda target, target_extra=None, patient=None, time=None, **window_bounds: prepare_multitask_target(
-            target=target,
-            target_extra=target_extra,
-            patient=patient,
-            time=time,
-            class_cnts={"task": {"n1": 1.0, "wake": 100.0}},
-            task_config=task_config,
-        ),
+        annotation_labels=['wake'], prepare_annotations=partial(map_events, mapping={'wake': 'wake'}, remove_unmapped=True),
+        prepare_target=partial(prepare_target, output_contract={"type": "multitask", "tasks": task_config}, class_cnts={"task": {"n1": 1.0, "wake": 100.0}}),
     )
     file = create_dummy_file()
     file.get_native = Mock(side_effect=AssertionError("signal should not be loaded"))
@@ -169,14 +162,8 @@ def test_get_item_loads_signal_after_label_precheck():
         channels=[ChannelConfig("EEG", ["EEG"])],
         sample_frequency=1,
         offset_right="30s",
-        annotation_labels=['wake'], prepare_events=partial(map_events, mapping={'wake': 'wake'}, remove_unmapped=True),
-        prepare_target=lambda target, target_extra=None, patient=None, time=None, **window_bounds: prepare_multitask_target(
-            target=target,
-            target_extra=target_extra,
-            patient=patient,
-            time=time,
-            task_config=task_config,
-        ),
+        annotation_labels=['wake'], prepare_annotations=partial(map_events, mapping={'wake': 'wake'}, remove_unmapped=True),
+        prepare_target=partial(prepare_target, output_contract={"type": "multitask", "tasks": task_config}),
     )
     file = create_dummy_file()
     signal = pd.DataFrame(
@@ -199,7 +186,7 @@ def test_get_item_timestamp_is_input_window_start():
         channels=[ChannelConfig("EEG", ["EEG"])],
         sample_frequency=1,
         offset_right="60s",
-        annotation_labels=['wake'], prepare_events=partial(map_events, mapping={'wake': 'wake'}, remove_unmapped=True),
+        annotation_labels=['wake'], prepare_annotations=partial(map_events, mapping={'wake': 'wake'}, remove_unmapped=True),
     )
     file = create_dummy_file()
     signal = pd.DataFrame(
@@ -213,28 +200,6 @@ def test_get_item_timestamp_is_input_window_start():
 
     assert item["time"] == file.start_date
     file.get_y.assert_called_once_with(file.start_date, file.start_date + pd.Timedelta("60s"), 1, ["wake"])
-
-
-def test_target_callback_selects_an_explicit_interval_from_input_annotations():
-    start = pd.Timestamp("2024-01-01")
-    target = pd.DataFrame({"wake": np.ones(60)}, index=pd.date_range(start, periods=60, freq="1s"))
-
-    selected = slice_target_interval(target, target_resolution="20s", target_offset="30s")
-
-    assert len(selected) == 20
-    assert selected.index[0] == start + pd.Timedelta("30s")
-    assert selected.index[-1] == start + pd.Timedelta("49s")
-
-
-def test_target_callback_selects_the_last_interval_from_input_annotations():
-    start = pd.Timestamp("2024-01-01")
-    target = pd.DataFrame({"wake": np.ones(60)}, index=pd.date_range(start, periods=60, freq="1s"))
-
-    selected = slice_target_interval(target, target_resolution="20s", target_position="last")
-
-    assert len(selected) == 20
-    assert selected.index[0] == start + pd.Timedelta("40s")
-    assert selected.index[-1] == start + pd.Timedelta("59s")
 
 
 def test_grouped_channel_selection_returns_one_channel_per_group():
@@ -453,10 +418,10 @@ def test_recording_fitting_uses_source_processors_and_final_mapping_runs_only_on
     assert dataset.get_input_channels() == ["referenced"]
 
 
-def test_prepare_patient_callback_is_label_only():
+def test_prepare_annotations_callback_is_label_only():
     calls = []
 
-    def prepare_patient(label_df, label_extra_df, patient=None):
+    def prepare_annotations(label_df, label_extra_df, patient):
         calls.append((label_df, label_extra_df, patient))
         return label_df, label_extra_df
 
@@ -465,7 +430,7 @@ def test_prepare_patient_callback_is_label_only():
         sample_frequency=100,
         annotation_labels=["wake", "n1", "n2", "n3", "rem", "unscored", "other"],
 
-        prepare_patient=prepare_patient,
+        prepare_annotations=prepare_annotations,
     )
     edf_path = Path(__file__).parent / "data" / "signals_01.edf"
 
@@ -956,14 +921,14 @@ def test_multi_dataset():
         SyntheticDataset, 
         "EEG", 
         edf_data_dir,
-        annotation_labels=['n1', 'n2', 'n3', 'rem', 'wake'], prepare_events=partial(map_events, mapping={'n1': 'n1', 'n2': 'n2', 'n3': 'n3', 'rem': 'rem', 'wake': 'wake'}, remove_unmapped=True)
+        annotation_labels=['n1', 'n2', 'n3', 'rem', 'wake'], prepare_annotations=partial(map_events, mapping={'n1': 'n1', 'n2': 'n2', 'n3': 'n3', 'rem': 'rem', 'wake': 'wake'}, remove_unmapped=True)
     )
 
     ds2 = build_dataset(
         CAP, 
         "Fp2-F4", 
         CAP_PATH, 
-        annotation_labels=['n1', 'n2', 'n3', 'rem', 'wake'], prepare_events=partial(map_events, mapping={'n1': 'n1', 'n2': 'n2', 'n3': 'n3', 'rem': 'rem', 'wake': 'wake'}, remove_unmapped=True)
+        annotation_labels=['n1', 'n2', 'n3', 'rem', 'wake'], prepare_annotations=partial(map_events, mapping={'n1': 'n1', 'n2': 'n2', 'n3': 'n3', 'rem': 'rem', 'wake': 'wake'}, remove_unmapped=True)
     )
 
     ds = MultiDataset([ds1,ds2])

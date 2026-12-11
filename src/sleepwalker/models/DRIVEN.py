@@ -188,7 +188,7 @@ def associate_hypopneas(events, *, desaturation_min_drop_pp=3.0, desaturation_af
     return result
 
 
-def prepare_events(label_df, label_extra_df, *, mapping, remove_unmapped=True, on_missing_field="error", **association_options):
+def map_associated_events(label_df, label_extra_df, patient=None, *, mapping, remove_unmapped=True, on_missing_field="error", **association_options):
     """Associate and map each annotator independently, retaining unknown intervals."""
     if on_missing_field not in {"error", "reject"}:
         raise ValueError("on_missing_field must be 'error' or 'reject'.")

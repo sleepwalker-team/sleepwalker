@@ -34,7 +34,7 @@ def format_task_predictions(task, contract, batch, outputs, selection, annotatio
     patients = [str(patient) for patient in batch["patient"]]
     times = list(batch["time"])
     step_resolution = pd.to_timedelta(contract["step"])
-    target_offset = pd.to_timedelta(contract.get("offset", "0s"))
+    target_offset = pd.to_timedelta(contract["offset"])
     prediction_indices = probabilities.argmax(dim=-1).reshape(-1).tolist()
     frame = pd.DataFrame({
         "patient": [patient for patient in patients for _ in range(sequence_len)],

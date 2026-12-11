@@ -10,20 +10,20 @@ from sleepwalker.datasets.Basedataset import batch_collate
 from sleepwalker.trainer.BaseTrainer import BaseTrainer
 from sleepwalker.trainer.MulticlassTrainer import MulticlassTrainer
 from sleepwalker.trainer.MultiLabelTrainer import MultiLabelTrainer
-from sleepwalker.trainer.utils.targets import prepare_multiclass_target, prepare_multitask_target
+from sleepwalker.trainer.utils.targets import prepare_target
 from sleepwalker.training.loader import build_loader
 
 
 class WindowDataset(Dataset):
-    def __init__(self, task_config=None):
-        self.prepare_target_callback = partial(prepare_multiclass_target, target_classes=["regular", "event"], target_resolution="1s") if task_config is None else partial(prepare_multitask_target, task_config=task_config)
+    def __init__(self, contract):
+        self.prepare_target_callback = partial(prepare_target, output_contract=contract)
 
     def __len__(self):
         return 100
 
     def __getitem__(self, index):
         target = pd.DataFrame({"event": [float(index >= 90)]}, index=pd.date_range("2025-01-01", periods=1, freq="1s"))
-        prepared = self.prepare_target_callback(target=target)
+        prepared = self.prepare_target_callback(target=target, time=target.index[0])
         return None if prepared is None else {"data": torch.zeros(1, 1), **prepared}
 
 
@@ -70,12 +70,14 @@ def loader(dataset):
 @pytest.mark.parametrize("multitask", [False, True])
 def test_parallel_warmup_configures_workers_and_resume_reuses_counts(tmp_path, monkeypatch, multitask):
     options = dict(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), device="cpu", warmup_device="cpu", balance_batches=True, save_every=0, eval_every=0)
-    tasks = {"breathing": {'classes': ['regular', 'event'], 'default': 'regular', 'sequence_len': 1, 'step': '1s', 'loss_function': torch.nn.functional.cross_entropy, 'offset': '0 days 00:00:00'}}
-    trainer = ObserveMultitask(task_config=tasks, **options) if multitask else ObserveMulticlass(classes=["regular", "event"], target_resolution="1s", loss_function=torch.nn.functional.cross_entropy, **options)
+    spec = {"classes": ["regular", "event"], "default": "regular", "sequence_len": 1, "step": "1s", "offset": "0s"}
+    contract = {"type": "multitask", "tasks": {"breathing": spec}} if multitask else {"type": "single-head-multiclass", **spec}
+    loss = torch.nn.functional.cross_entropy
+    trainer = ObserveMultitask(output_contract=contract, task_losses={"breathing": {"loss_function": loss}}, **options) if multitask else ObserveMulticlass(output_contract=contract, loss_function=loss, **options)
     model = ProbeModel()
-    train_loader = loader(WindowDataset(tasks if multitask else None))
+    train_loader = loader(WindowDataset(contract))
     trainer.fit(model, train_loader)
-    counts = trainer.task_config["breathing"]["class_counts"] if multitask else trainer.class_counts
+    counts = trainer.estimated_class_counts["breathing"] if multitask else trainer.estimated_class_counts
     assert counts == {"regular": 90, "event": 10}
     assert 10 <= model.warmup_rows < 50
     assert trainer.observations[-1][1] == 10
@@ -90,7 +92,7 @@ def test_parallel_warmup_configures_workers_and_resume_reuses_counts(tmp_path, m
 
     module = "sleepwalker.trainer.MultiLabelTrainer.estimate_multilabel_class_cnts" if multitask else "sleepwalker.trainer.MulticlassTrainer.estimate_class_cnts"
     monkeypatch.setattr(module, unexpected_count_pass)
-    restored.fit(model, loader(WindowDataset(tasks if multitask else None)))
+    restored.fit(model, loader(WindowDataset(contract)))
     assert model.warmup_calls == 1
     assert restored.observations[-1][1] == 10
     assert restored.observations[-1][0] < 40

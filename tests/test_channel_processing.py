@@ -183,7 +183,7 @@ class AnnotatedDataset(BaseDataset):
 def test_annotation_callback_sets_retained_bounds_before_recording_fitting(recording):
     means = []
     for label in ("keep", "drop"):
-        data = AnnotatedDataset(channels=[ChannelConfig("signal", ["A"], preprocessors=[RecordingZScore()])], sample_frequency=40, offset_right="5s", stride="1s", annotation_labels=['keep', 'drop'], prepare_events=partial(map_events, mapping={'keep': 'keep', 'drop': 'drop'}, remove_unmapped=True), prepare_patient=lambda label_df, label_extra_df, patient: (label_df[label_df.Label == label], label_extra_df))
+        data = AnnotatedDataset(channels=[ChannelConfig("signal", ["A"], preprocessors=[RecordingZScore()])], sample_frequency=40, offset_right="5s", stride="1s", annotation_labels=['keep', 'drop'], prepare_annotations=lambda label_df, label_extra_df, patient: (label_df[label_df.Label == label], label_extra_df))
         file = data.prepare_patient(recording, raise_errors=True)
         means.append(file.preprocessors[("signal", "A")][0].mean)
     assert not np.isclose(means[0], means[1])
@@ -495,7 +495,7 @@ def test_sparse_annotation_gaps_do_not_change_loaded_data_or_fitting(tmp_path):
         def get_event_df(self, edf_path, start_datetime):
             return pd.DataFrame({"Label": ["keep", "keep"], "Starttime": [start_datetime, start_datetime + pd.Timedelta("55s")], "Endtime": [start_datetime + pd.Timedelta("5s"), start_datetime + pd.Timedelta("60s")]})
 
-    data = SparseDataset(channels=[ChannelConfig("signal", ["A"], preprocessors=[RecordingZScore()])], sample_frequency=40, offset_right="5s", stride="1s", annotation_labels=['keep'], prepare_events=partial(map_events, mapping={'keep': 'keep'}, remove_unmapped=True))
+    data = SparseDataset(channels=[ChannelConfig("signal", ["A"], preprocessors=[RecordingZScore()])], sample_frequency=40, offset_right="5s", stride="1s", annotation_labels=['keep'], prepare_annotations=partial(map_events, mapping={'keep': 'keep'}, remove_unmapped=True))
     file = data.prepare_patient(path, raise_errors=True)
     raw = file.get_x(file.start_date, file.end_date, 40, "nearest")
     scaler = file.preprocessors[("signal", "A")][0]

@@ -18,7 +18,7 @@ import sleepwalker.cli.train as train_tool
 from sleepwalker.datasets.normalizer import ConvertUnit
 from sleepwalker.datasets.Basedataset import ChannelConfig
 from sleepwalker.datasets.NumpyDataset import NumpyDataset
-from sleepwalker.training.callbacks import prepare_patient_events
+from sleepwalker.training.callbacks import filter_and_trim_events
 from sleepwalker.training import files as training_files
 
 
@@ -448,7 +448,7 @@ def test_hsp_sane_labels_only_map_labels():
     assert mapped["Label"].tolist() == ["rem", "rem", "rem", "n2", "arousal"]
 
 
-def test_prepare_patient_filters_mapped_labels_before_optional_trimming():
+def test_filter_and_trim_filters_mapped_labels_before_optional_trimming():
     start = pd.Timestamp("2024-01-01")
     annotations = pd.DataFrame({
         "Label": ["sleep", "arousal", "sleep", "arousal"],
@@ -456,8 +456,8 @@ def test_prepare_patient_filters_mapped_labels_before_optional_trimming():
         "Endtime": [start + pd.Timedelta(seconds=5), start + pd.Timedelta(seconds=6), start + pd.Timedelta(seconds=30), start + pd.Timedelta(seconds=31)],
     })
 
-    filtered, _ = prepare_patient_events(annotations, None, min_seconds=15, labels=["sleep"])
-    trimmed, _ = prepare_patient_events(annotations, None, min_seconds=15, labels=["sleep"], keep_events=["sleep"])
+    filtered, _ = filter_and_trim_events(annotations, None, min_seconds=15, labels=["sleep"])
+    trimmed, _ = filter_and_trim_events(annotations, None, min_seconds=15, labels=["sleep"], keep_events=["sleep"])
 
     assert filtered["Label"].tolist() == ["arousal", "sleep", "arousal"]
     assert trimmed["Label"].tolist() == ["sleep"]

@@ -221,7 +221,7 @@ def cross_cohort_composition(tmp_path):
         output.update(default=output["classes"][0], percentage=0.5, soft_boundaries=False)
     manifest = tmp_path / "files.yml"
     manifest.write_text(yaml.safe_dump({"files": [str(DATA / "signals_01.edf")]}))
-    reference = {"name": "sleepwalker.datasets.SyntheticDataset.SyntheticDataset", "channels": [], "sample_frequency": 1, "offset_left": "0s", "offset_right": "4s", "stride": "4s", "resample_type": "nearest", "annotation_labels": ['on', 'yes'], "prepare_events": {"name": "sleepwalker.training.callbacks.map_events", "mapping": {'wake': 'on', 'n1': 'yes', 'n2': 'on', 'n3': 'yes', 'rem': 'on'}}}
+    reference = {"name": "sleepwalker.datasets.SyntheticDataset.SyntheticDataset", "channels": [], "sample_frequency": 1, "offset_left": "0s", "offset_right": "4s", "stride": "4s", "resample_type": "nearest", "annotation_labels": ['on', 'yes'], "prepare_annotations": {"name": "sleepwalker.training.callbacks.map_events", "mapping": {'wake': 'on', 'n1': 'yes', 'n2': 'on', 'n3': 'yes', 'rem': 'on'}}}
     specs = {task: {**reference, "sample_frequency": 10, "channels": [{'logical_name': task, 'physical_names': ['EEG'], 'read_mode': 'physical', 'preprocessors': [{'name': 'sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit', 'target': 'uV'}]}]} for task in ("source", "target")}
     entry = {"label": "external", "files": str(manifest), "reference": reference, "datasets": specs}
     return packaged, entry
@@ -329,7 +329,7 @@ def test_paired_package_rejects_changed_offsets_even_with_matching_shapes():
         composition.assert_compatible(wrong)
 
 
-def test_composition_schedules_expert_anchors_with_different_left_extents():
+def test_composition_shares_anchors_between_different_left_extents():
     packages = {name: package(name, SpanExpert(40, ["off", "on"], 4), span="4s") for name in ["a", "b"]}
     for expert in packages.values():
         expert.dataset.offset_left = pd.Timedelta("0.5s")
@@ -337,4 +337,4 @@ def test_composition_schedules_expert_anchors_with_different_left_extents():
     base = UnlabelledDataset(channels=[], sample_frequency=1, offset_left="1s", offset_right="3s", stride="4s")
     outputs = {name: output(["off", "on"], 4, "1s") for name in packages}
     composition = compose_experts(take_ownership=True, packages=packages, dataset=base, regime="frozen", output_contract={"type": "multitask", "tasks": outputs})
-    assert composition.dataset.input_offsets == {"a": [-500_000_000], "b": [-500_000_000]}
+    assert composition.dataset.input_offsets == {"a": [0], "b": [0]}

@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import subprocess
 
 import pandas as pd
 import pytest
@@ -13,6 +14,7 @@ from sleepwalker.datasets.MultiDataset import MultiDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.datasets.normalizer import EEGFilterNormalizer, RecordingZScore
 from sleepwalker.deployment import PackagedModel, save_packaged_model
+from sleepwalker.deployment.package import sleepwalker_commit
 from sleepwalker.deployment.predictions import format_prediction_batch
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel
 from sleepwalker.training.callbacks import map_events
@@ -77,7 +79,7 @@ def test_online_retry_configuration_only_exposes_budget():
 
 def test_hsp_header_correction_survives_unlabelled_clone():
     channels = get_hsp_channels(["spo2"], grouped=True, normalize=False, sample_frequency=100)
-    dataset = HSP(channels=channels, sample_frequency=100, annotation_labels=['desaturation'], prepare_events=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
+    dataset = HSP(channels=channels, sample_frequency=100, annotation_labels=['desaturation'], prepare_annotations=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
 
     expected = [ChannelConfig('SpO2', ['SaO2', 'SpO2', 'SPO2'], preprocessors={name: [ConvertUnit('%')] for name in ['SaO2', 'SpO2', 'SPO2']})]
 
@@ -117,7 +119,7 @@ def test_package_roundtrip_preserves_contract_manifest_and_weights(tmp_path):
     loaded = PackagedModel.load(path)
     manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
 
-    assert manifest["format_version"] == "sleepwalker-packaged-model-v3"
+    assert manifest["format_version"] == "sleepwalker-packaged-model-v4"
     assert manifest["input_channels"] == ["EEG"]
     assert manifest["output_contract"] == SINGLE_CONTRACT
     assert manifest["capabilities"] == ["classification"]
@@ -136,18 +138,18 @@ def test_loading_old_package_format_fails_explicitly(tmp_path):
 
 
 def test_packaging_discards_label_pipeline(tmp_path):
-    labelled = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, offset_right="60s", annotation_labels=['desaturation'], prepare_events=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
+    labelled = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, offset_right="60s", annotation_labels=['desaturation'], prepare_annotations=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
     packaged = save_packaged_model(tmp_path / "package", name="tiny", task="unit-test", model=MeanClassifier(), output_contract=SINGLE_CONTRACT, dataset=labelled)
 
     assert isinstance(packaged.dataset, UnlabelledDataset)
     assert packaged.dataset.load_annotations is False
     assert packaged.dataset.label_classes == []
-    assert packaged.dataset.prepare_events_callback is None
+    assert packaged.dataset.prepare_annotations_callback is None
 
 
 def test_packaging_requires_explicit_component_of_multidataset(tmp_path):
-    first = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, offset_right="60s", annotation_labels=['desaturation'], prepare_events=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
-    second = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, offset_right="60s", annotation_labels=['desaturation'], prepare_events=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
+    first = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, offset_right="60s", annotation_labels=['desaturation'], prepare_annotations=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
+    second = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, offset_right="60s", annotation_labels=['desaturation'], prepare_annotations=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
     first.initialized = True
     second.initialized = True
 
@@ -232,3 +234,16 @@ def test_conversion_rejection_survives_package_reload(monkeypatch, tmp_path):
     package = PackagedModel.load(make_package().save(tmp_path / "package"))
     file = package.dataset.prepare_patient(DATA / "signals_01.edf", raise_errors=True)
     assert package.dataset.get_item(file, file.start_date) is None
+
+
+def test_package_records_the_sleepwalker_commit_not_the_callers(tmp_path, monkeypatch):
+    def git(*args):
+        return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
+
+    git("init", "-q", str(tmp_path))
+    git("-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "--allow-empty", "-m", "caller")
+    monkeypatch.chdir(tmp_path)
+    commit = sleepwalker_commit()
+    assert commit != git("rev-parse", "HEAD")
+    if commit is not None:  # None when Sleepwalker is not running from a Git checkout
+        assert commit.removesuffix("-dirty") == git("-C", str(Path(__file__).parent), "rev-parse", "HEAD")

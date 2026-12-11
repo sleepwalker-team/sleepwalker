@@ -85,7 +85,7 @@ def compose_experts(*, packages, output_contract, dataset, regime, context_init_
         if contract["classes"] != outputs[name]["classes"]:
             raise ValueError(f"Expert '{name}' changes class order in the composed output.")
         native[name] = contract
-        output_grids[name] = (int(time_delta(outputs[name].get("offset", "0s")).value), int(time_delta(outputs[name]["step"]).value), outputs[name]["sequence_len"])
+        output_grids[name] = (int(time_delta(outputs[name]["offset"]).value), int(time_delta(outputs[name]["step"]).value), outputs[name]["sequence_len"])
 
     required_start = min(start for start, step, count in output_grids.values())
     required_end = max(start + step * count for start, step, count in output_grids.values())
@@ -96,7 +96,7 @@ def compose_experts(*, packages, output_contract, dataset, regime, context_init_
         output_step = int(time_delta(output["step"]).value)
         native_span = contract["sequence_len"] * native_step
         output_span = output["sequence_len"] * output_step
-        offset = int(time_delta(output.get("offset", "0s")).value)
+        offset = int(time_delta(output["offset"]).value)
         if native_step == output_step and contract["sequence_len"] >= output["sequence_len"]:
             anchor = offset - ((contract["sequence_len"] - output["sequence_len"]) // 2) * native_step
         else:
@@ -106,7 +106,7 @@ def compose_experts(*, packages, output_contract, dataset, regime, context_init_
         first_call = (required_start - anchor) // native_span
         last_call = -((anchor - required_end) // native_span) - 1
         call_starts = [anchor + call * native_span for call in range(first_call, last_call + 1)]
-        input_offsets[name] = [start - int(time_delta(contract.get("offset", "0s")).value) + loaded[name].dataset.offset_left.value - dataset.offset_left.value for start in call_starts]
+        input_offsets[name] = [start - int(time_delta(contract["offset"]).value) for start in call_starts]
         timelines[name] = (call_starts[0], native_step, len(call_starts) * contract["sequence_len"])
         output_resamplers[name] = TimeSeriesResampler(*timelines[name], *output_grids[name])
 

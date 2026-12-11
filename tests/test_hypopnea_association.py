@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from sleepwalker.models.DRIVEN import associate_hypopneas
-from sleepwalker.models.DRIVEN import prepare_events
+from sleepwalker.models.DRIVEN import map_associated_events
 
 
 ORIGIN = pd.Timestamp("2025-01-01")
@@ -38,10 +38,10 @@ def test_wrapper_processes_annotators_independently_and_missing_column_policy():
     primary = events([("hypopnea", 0, 10, np.nan), ("desaturation", 12, 14, 4)])
     alternate = events([("hypopnea", 0, 10, np.nan), ("desaturation", 12, 14, np.nan)])
     mapping = {"hypopnea_associated": "event", "hypopnea_unknown": "unknown"}
-    first, second = prepare_sleep_events(primary, alternate, mapping=mapping)
+    first, second = map_associated_events(primary, alternate, mapping=mapping)
     assert first.Label.tolist() == ["event"] and second.Label.tolist() == ["unknown"]
-    assert prepare_events(primary, None, mapping=mapping)[1] is None
+    assert map_associated_events(primary, None, mapping=mapping)[1] is None
     missing = alternate.drop(columns="desaturation_drop_pp")
-    assert prepare_events(primary, missing, mapping=mapping, on_missing_field="reject") is None
+    assert map_associated_events(primary, missing, mapping=mapping, on_missing_field="reject") is None
     with pytest.raises(ValueError, match="desaturation_drop_pp"):
-        prepare_events(primary, missing, mapping=mapping, on_missing_field="error")
+        map_associated_events(primary, missing, mapping=mapping, on_missing_field="error")

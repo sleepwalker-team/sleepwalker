@@ -1,15 +1,13 @@
 """Timestamp-aligned native inputs for a composition of packaged experts."""
 
-import bisect
 import copy
 
 import cloudpickle
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import Dataset
 
-from sleepwalker.datasets.Basedataset import stack_repeated_views
+from sleepwalker.datasets.Basedataset import WindowedDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.utils import logger
 
@@ -30,7 +28,7 @@ def sample_key(dataset):
     return cloudpickle.dumps(options, protocol=5)
 
 
-class PairedDataset(Dataset):
+class PairedDataset(WindowedDataset):
     """Fetch the scheduled native input calls for every expert at one target anchor.
 
     The paired dataset plans timestamps but delegates all signal I/O and
@@ -73,28 +71,12 @@ class PairedDataset(Dataset):
         channels = self.get_input_channels()
         return {name: (1, len(self.input_offsets[name]), dataset.get_timeseries_len(), len(channels[name])) for name, dataset in self.datasets.items()}
 
-    def get_n_patients(self):
-        return len(self.edf_files)
-
-    def get_patient_ranges(self):
-        if not self.initialized:
-            raise ValueError("PairedDataset is not initialized.")
-        return list(zip(self.lower_bounds, self.upper_bounds))
-
-    def get_classes(self):
-        return list(self.classes)
-
     def has_extra_target(self):
         return self.base.has_extra_target()
 
     def set_rejection_strategy(self, strategy):
         self.base.set_rejection_strategy(strategy)
         self.rejection_strategy = self.base.rejection_strategy
-
-    def set_n_views(self, n_views):
-        self.n_views = int(n_views)
-        if self.n_views < 1:
-            raise ValueError("n_views must be positive.")
 
     def clone(self):
         datasets = {name: dataset.clone() if isinstance(dataset, UnlabelledDataset) else copy.deepcopy(dataset) for name, dataset in self.datasets.items()}
@@ -219,44 +201,6 @@ class PairedDataset(Dataset):
     def get_item(self, base_file, start):
         """Build one aligned sample while leaving window loading to BaseDataset."""
         return self.get_items([(base_file, start)])[0]
-
-    def candidate_indices(self, original_index):
-        patient_index = bisect.bisect_right(self.upper_bounds, original_index)
-        yield original_index
-        if self.rejection_strategy in {"patient", "patient_then_global"}:
-            for _ in range(max(0, self.online_max_tries - 1)):
-                yield int(np.random.randint(self.lower_bounds[patient_index], self.upper_bounds[patient_index]))
-        if self.rejection_strategy in {"global", "patient_then_global"}:
-            for _ in range(self.online_max_tries):
-                yield int(np.random.choice(len(self)))
-
-    def item_from_index(self, index):
-        base_file, start = self.location_from_index(index)
-        views = []
-        for _ in range(self.n_views):
-            item = self.get_item(base_file, start)
-            if item is None:
-                return None
-            views.append(item)
-        return views[0] if self.n_views == 1 else stack_repeated_views(views)
-
-    def location_from_index(self, index):
-        patient_index = bisect.bisect_right(self.upper_bounds, index)
-        base_file = self.edf_files[patient_index]
-        local_index = index - self.lower_bounds[patient_index]
-        start = base_file.start_date + self.stride * int(base_file.start_offsets[local_index])
-        return base_file, start
-
-    def __getitem__(self, index):
-        if not self.initialized:
-            raise ValueError("PairedDataset is not initialized.")
-        if index < 0 or index >= len(self):
-            raise IndexError(index)
-        for candidate_index in self.candidate_indices(index):
-            item = self.item_from_index(candidate_index)
-            if item is not None:
-                return item
-        return None
 
     def __getitems__(self, indices):
         """Fetch one evaluation batch, sharing requests by patient and sample contract."""

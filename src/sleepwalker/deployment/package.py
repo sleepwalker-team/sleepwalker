@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-from typing import Any, Optional
+from typing import Any
 
 import pandas as pd
 import torch
@@ -27,19 +27,27 @@ from sleepwalker.training.loader import build_loader
 from sleepwalker.utils import logger
 
 
-FORMAT_VERSION = "sleepwalker-packaged-model-v3"
+FORMAT_VERSION = "sleepwalker-packaged-model-v4"
 
 
 def class_name(value: Any) -> str:
     return f"{value.__class__.__module__}.{value.__class__.__qualname__}"
 
 
-def git_value(*args: str) -> Optional[str]:
+def sleepwalker_commit() -> str | None:
+    """Return the commit of this Sleepwalker source, suffixed -dirty if modified.
+
+    None when Sleepwalker is not running from its own Git checkout. The working
+    directory is ignored: it usually belongs to another project.
+    """
+    source = Path(__file__).resolve()
     try:
-        result = subprocess.run(["git", *args], check=True, capture_output=True, text=True)
-        return result.stdout.strip()
+        # An installed copy can sit inside another repository, which does not track it.
+        subprocess.run(["git", "-C", str(source.parent), "ls-files", "--error-unmatch", source.name], check=True, capture_output=True)
+        result = subprocess.run(["git", "-C", str(source.parent), "describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"], check=True, capture_output=True, text=True)
     except (OSError, subprocess.CalledProcessError):
         return None
+    return result.stdout.strip()
 
 
 def sha256(path: Path) -> str:
@@ -65,14 +73,14 @@ class PackagedModel:
     from an untrusted source.
     """
 
-    def __init__(self, name, model, dataset, output_contract=None, task=None, config=None, git_commit=None):
+    def __init__(self, name, model, dataset, output_contract=None, task=None, config=None, sleepwalker_commit=None):
         self.name = name
         self.model = model
         self.dataset = dataset
         self.output_contract = deepcopy(output_contract)
         self.task = task
         self.config = deepcopy(config) if config is not None else {}
-        self.git_commit = git_commit
+        self.sleepwalker_commit = sleepwalker_commit
         self.validate()
 
     def validate(self):
@@ -168,9 +176,7 @@ class PackagedModel:
                         received_windows.update(str(patient) for patient in batch["patient"])
                         data = {key: value.to(device, non_blocking=True) for key, value in batch["data"].items()} if isinstance(batch["data"], dict) else batch["data"].to(device, non_blocking=True)
                         outputs = execution_model(data)
-                        base = dataset.base if isinstance(dataset, PairedDataset) else dataset
-                        prediction_batch = {**batch, "time": [pd.Timestamp(time) - base.offset_left for time in batch["time"]]}
-                        frame = format_prediction_batch(contract, prediction_batch, outputs, annotation_labels=annotation_labels)
+                        frame = format_prediction_batch(contract, batch, outputs, annotation_labels=annotation_labels)
                         frames.append(frame)
                         patient_name = Path(str(batch["patient"][-1])).name
                     if progress:
@@ -225,7 +231,7 @@ class PackagedModel:
             "input_channels": self.dataset.get_input_channels(),
             "output_contract": self.output_contract,
             "config": self.config,
-            "git_commit": self.git_commit,
+            "sleepwalker_commit": self.sleepwalker_commit,
         }
         with (root / "manifest.json").open("w", encoding="utf-8") as handle:
             json.dump(manifest, handle, indent=2, sort_keys=True, cls=NumpyEncoder)
@@ -252,7 +258,7 @@ class PackagedModel:
         return package
 
 
-def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.Module, dataset: Any, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None, git_commit: Optional[str] = None) -> PackagedModel:
+def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.Module, dataset: Any, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None) -> PackagedModel:
     """Create and save an inference package from a selected trained model.
 
     Label construction is removed from the dataset while EDF preprocessing is
@@ -272,7 +278,7 @@ def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.M
         dataset=deployment_dataset,
         output_contract=json_ready(output_contract) if output_contract is not None else None,
         config=json_ready(config or {}),
-        git_commit=git_value("rev-parse", "HEAD") if git_commit is None else git_commit,
+        sleepwalker_commit=sleepwalker_commit(),
     )
     package.save(path)
     return package

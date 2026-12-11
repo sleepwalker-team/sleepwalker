@@ -7,7 +7,7 @@ from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingMo
 
 
 class BatchClassifierModel(BaseModel, ClassifierModel, EmbeddingModel):
-    def __init__(self, embedding_model, batch_model, classes):
+    def __init__(self, embedding_model, batch_model, classes: list[str]) -> None:  # noqa: ANN001
         super().__init__(preprocessors=[])
         if not isinstance(embedding_model, torch.nn.Module) or not isinstance(embedding_model, EmbeddingModel):
             raise TypeError("embedding_model must be an embedding-capable torch module.")
@@ -21,16 +21,16 @@ class BatchClassifierModel(BaseModel, ClassifierModel, EmbeddingModel):
         self.embedding_model.requires_grad_(False)
         self.embedding_model.eval()
 
-    def validate_fitted(self):
+    def validate_fitted(self) -> None:
         if not self.batch_model.is_fitted():
             raise RuntimeError("The batch estimator has not been fitted.")
 
-    def train(self, mode=True):
+    def train(self, mode: bool = True):  # noqa: ANN201
         super().train(mode)
         self.embedding_model.eval()
         return self
 
-    def encode(self, x):
+    def encode(self, x: torch.Tensor) -> torch.Tensor:
         self.embedding_model.eval()
         with torch.no_grad():
             features = self.embedding_model.features(x)
@@ -38,7 +38,7 @@ class BatchClassifierModel(BaseModel, ClassifierModel, EmbeddingModel):
             raise ValueError("The embedding model must return one fixed-dimension vector per input row.")
         return features
 
-    def compute(self, x):
+    def compute(self, x: torch.Tensor) -> torch.Tensor:
         self.validate_fitted()
         features = self.encode(x)
         probabilities = np.asarray(self.batch_model.predict_proba(features.detach().cpu().to(torch.float32).numpy()))
@@ -55,8 +55,8 @@ class BatchClassifierModel(BaseModel, ClassifierModel, EmbeddingModel):
         values = torch.as_tensor(probabilities, device=x.device, dtype=torch.float32)
         return values.clamp_min(torch.finfo(values.dtype).tiny).log().unsqueeze(1)
 
-    def feature_dim(self):
+    def feature_dim(self) -> int:
         return self.embedding_model.feature_dim()
 
-    def input_spec(self):
-        return self.embedding_model.input_spec()
+    def input_spec(self) -> tuple:
+        return self.embedding_model.input_spec()  # pyright: ignore[reportCallIssue]

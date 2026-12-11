@@ -1,10 +1,12 @@
 """Reusable metric calculations derived from confusion matrices."""
 
+from typing import Any
+
 import numpy as np
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 
-def probability_metrics(targets, probabilities, classes):
+def probability_metrics(targets: list | np.ndarray, probabilities: list | np.ndarray, classes: list[str]) -> dict[str, Any]:
     """One-vs-rest AUROC/AP in declared class order, using sklearn definitions.
 
     No positives makes both metrics undefined; only positives gives AP=1 and
@@ -27,7 +29,7 @@ def probability_metrics(targets, probabilities, classes):
         support, negative = int(positive.sum()), int((~positive).sum())
         per_class[label] = {
             "support": support, "negative_support": negative,
-            "auroc": float(roc_auc_score(positive, probabilities[:, index])) if support and negative else None,
+            "auroc": float(roc_auc_score(positive, probabilities[:, index])) if support and negative else None,  # pyright: ignore[reportArgumentType]
             "average_precision": float(average_precision_score(positive, probabilities[:, index])) if support else None,
             "auroc_reason": None if support and negative else "no_positive_targets" if not support else "no_negative_targets",
             "average_precision_reason": None if support else "no_positive_targets",
@@ -42,7 +44,7 @@ def probability_metrics(targets, probabilities, classes):
     return result
 
 
-def validate_confusion_matrix(confusion_matrix) -> np.ndarray:
+def validate_confusion_matrix(confusion_matrix: np.ndarray) -> np.ndarray:
     matrix = np.asarray(confusion_matrix)
     if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1]:
         raise ValueError(f"Expected a square confusion matrix, got shape {matrix.shape}.")
@@ -51,37 +53,37 @@ def validate_confusion_matrix(confusion_matrix) -> np.ndarray:
     return matrix
 
 
-def accuracy_from_confusion_matrix(confusion_matrix) -> float:
+def accuracy_from_confusion_matrix(confusion_matrix: np.ndarray) -> float:
     matrix = validate_confusion_matrix(confusion_matrix)
     total = matrix.sum()
     return 0.0 if total == 0 else float(np.trace(matrix) / total)
 
 
-def precision_from_confusion_matrix(confusion_matrix) -> np.ndarray:
+def precision_from_confusion_matrix(confusion_matrix: np.ndarray) -> np.ndarray:
     matrix = validate_confusion_matrix(confusion_matrix)
     true_positive = np.diag(matrix).astype(float)
     denominator = matrix.sum(axis=0)
     return np.divide(true_positive, denominator, out=np.zeros_like(true_positive), where=denominator > 0)
 
 
-def recall_from_confusion_matrix(confusion_matrix) -> np.ndarray:
+def recall_from_confusion_matrix(confusion_matrix: np.ndarray) -> np.ndarray:
     matrix = validate_confusion_matrix(confusion_matrix)
     true_positive = np.diag(matrix).astype(float)
     denominator = matrix.sum(axis=1)
     return np.divide(true_positive, denominator, out=np.zeros_like(true_positive), where=denominator > 0)
 
 
-def f1_per_class_from_confusion_matrix(confusion_matrix) -> np.ndarray:
+def f1_per_class_from_confusion_matrix(confusion_matrix: np.ndarray) -> np.ndarray:
     precision = precision_from_confusion_matrix(confusion_matrix)
     recall = recall_from_confusion_matrix(confusion_matrix)
     return np.divide(2 * precision * recall, precision + recall, out=np.zeros_like(precision), where=precision + recall > 0)
 
 
-def support_from_confusion_matrix(confusion_matrix) -> np.ndarray:
+def support_from_confusion_matrix(confusion_matrix: np.ndarray) -> np.ndarray:
     return validate_confusion_matrix(confusion_matrix).sum(axis=1)
 
 
-def cohen_kappa_from_confusion_matrix(confusion_matrix) -> float:
+def cohen_kappa_from_confusion_matrix(confusion_matrix: np.ndarray) -> float:
     matrix = validate_confusion_matrix(confusion_matrix)
     total = matrix.sum()
     if total == 0:
@@ -93,7 +95,7 @@ def cohen_kappa_from_confusion_matrix(confusion_matrix) -> float:
     return float((observed - expected) / (1.0 - expected))
 
 
-def f1_score_from_confusion_matrix(confusion_matrix, macro=False) -> float:
+def f1_score_from_confusion_matrix(confusion_matrix: np.ndarray, macro: bool = False) -> float:
     matrix = validate_confusion_matrix(confusion_matrix)
     if macro:
         return float(f1_per_class_from_confusion_matrix(matrix).mean())

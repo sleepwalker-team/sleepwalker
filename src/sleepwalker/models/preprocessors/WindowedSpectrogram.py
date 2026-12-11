@@ -1,13 +1,13 @@
 import torch
-
 from einops import rearrange
 
 from sleepwalker.models.preprocessors.Preprocessor import Preprocessor
 
+
 # TODO: This works slightly different to the regular Spectrogram class
 #       Its probably best to refactor them into one class at some point
 class WindowedSpectrogram(Preprocessor):
-    def __init__(self, hop_length=50, win_length=100, token_length=300, time_agg='average'):
+    def __init__(self, hop_length: int = 50, win_length: int = 100, token_length: int = 300, time_agg: str = 'average') -> None:
         super().__init__()
         self.hop_length = hop_length
         self.win_length = win_length
@@ -18,13 +18,13 @@ class WindowedSpectrogram(Preprocessor):
         window = torch.hamming_window(self.win_length, periodic=False)
         self.register_buffer("window", window)
 
-    def _update(self, data: torch.Tensor):
+    def update_selected(self, data: torch.Tensor) -> None:
         pass
 
     def requires_warmup(self) -> bool:
         return False
 
-    def _transform(self, data):
+    def transform_selected(self, data):  # noqa: ANN001, ANN201
         """
         Vectorized replacement for per-channel torch.stft loop.
         Input : (B, T, D)
@@ -51,9 +51,9 @@ class WindowedSpectrogram(Preprocessor):
             window=self.window,
             center=False,
             return_complex=True,
-        )  
+        )
 
-        spec = spec.abs().clamp_min(1e-6).log1p() 
+        spec = spec.abs().clamp_min(1e-6).log1p()
 
         if self.time_agg == 'average':
             spec = spec.mean(-1)
@@ -62,5 +62,4 @@ class WindowedSpectrogram(Preprocessor):
         else:
             raise NotImplementedError('Unknown time aggregation', self.time_agg)
 
-        spec = rearrange(spec, '(B N D) F -> B F N D', B=B, N=N)
-        return spec
+        return rearrange(spec, '(B N D) F -> B F N D', B=B, N=N)

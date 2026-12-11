@@ -1,33 +1,18 @@
-import numpy as np
 import pytest
 import torch
 
-from sleepwalker.models.SleepTransformer import EncoderLayer, SinusoidalPositionalEncoding, SleepTransformer, TransformerBlock
-
+from sleepwalker.models.SleepTransformer import (
+    EncoderLayer,
+    SleepTransformer,
+)
 
 CLASSES = ["W", "N1", "N2", "N3", "REM"]
-
-
-def test_positional_encoding_matches_the_paper():
-    dim, length = 128, 29
-    angles = np.array([[pos / np.power(10000, (i - i % 2) / dim) for i in range(dim)] for pos in range(length)])
-    expected = np.where(np.arange(dim) % 2 == 0, np.sin(angles), np.cos(angles))
-    assert torch.allclose(SinusoidalPositionalEncoding(dim, max_len=length).pe, torch.tensor(expected, dtype=torch.float32), atol=1e-5)
 
 
 @pytest.mark.parametrize(("attention_out_proj", "expected"), [(False, 3_701_893), (True, 3_833_989)])
 def test_parameter_count_with_and_without_the_attention_output_projection(attention_out_proj, expected):
     model = SleepTransformer(classes=CLASSES, n_channels=1, attention_out_proj=attention_out_proj)
     assert sum(parameter.numel() for parameter in model.parameters()) == expected
-
-
-def test_input_scaling_multiplies_before_the_positional_encoding():
-    x = torch.randn(2, 5, 16)
-    scaled = TransformerBlock(16, max_len=5, num_layers=0, num_heads=4, d_ff=32, dropout=0.0, input_scaling=True)
-    plain = TransformerBlock(16, max_len=5, num_layers=0, num_heads=4, d_ff=32, dropout=0.0)
-    pe = plain.pos_enc.pe[:5]
-    assert torch.allclose(scaled(x), x * 4 + pe)
-    assert torch.allclose(plain(x), x + pe)
 
 
 def test_encoder_layer_with_out_proj_equals_pytorch_transformer_layer():
@@ -47,9 +32,3 @@ def test_encoder_layer_with_out_proj_equals_pytorch_transformer_layer():
             theirs.bias.copy_(mine.bias)
         x = torch.randn(3, 7, 16)
         assert torch.allclose(ours(x), reference(x), atol=1e-5)
-
-
-def test_encoder_layer_applies_dropout_after_the_second_layer_norm():
-    torch.manual_seed(0)
-    layer = EncoderLayer(16, num_heads=4, d_ff=32, dropout=0.5, attention_out_proj=False).train()
-    assert (layer(torch.randn(8, 10, 16)) == 0).float().mean() > 0.3

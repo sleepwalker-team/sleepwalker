@@ -3,13 +3,13 @@
 !!! warning "No published package yet"
     Replace `/path/to/sleep-staging-package` with a local package directory. Sleepwalker does not have a public package download location yet; a concrete downloadable package will be added once one is published, tracked on the [roadmap](../roadmap.md#publish-pretrained-model-packages).
 
-Load the package with [`load_packaged_model()`](../reference/api.md#load-packaged-model), then call [`PackagedModel.predict_patient()`](../reference/api.md#predict-patient):
+Load the package with [`PackagedModel.load()`](../reference/api.md#load-packaged-model), then call [`PackagedModel.predict_patient()`](../reference/api.md#predict-patient):
 
 ```python
-from sleepwalker.deployment import load_packaged_model
+from sleepwalker.deployment import PackagedModel
 
 # Using a CPU
-package = load_packaged_model(
+package = PackagedModel.load(
     "/path/to/sleep-staging-package",
     map_location="cpu",
 )
@@ -23,7 +23,7 @@ predictions = package.predict_patient(
 )
 
 # Using a GPU/CUDA device
-# package = load_packaged_model(
+# package = PackagedModel.load(
 #     "/path/to/sleep-staging-package",
 #     map_location="cuda:0",
 # )

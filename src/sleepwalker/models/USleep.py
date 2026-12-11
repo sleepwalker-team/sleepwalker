@@ -22,21 +22,21 @@ class USleep(BaseModel, EmbeddingModel, ClassifierModel):
     def __init__(
         self,
         *,
-        ts_len,
-        n_channels,
-        classes=None,
-        sampling_frequency,
-        depth=12,
-        init_filters=5,
-        kernel_size=9,
-        dilation=1,
-        epoch_len="30s",
-        activation="elu",
-        dense_classifier_activation="tanh",
-        transition_window=1,
-        complexity_factor=2,
-        sequence_len=1,
-    ):
+        ts_len: int,
+        n_channels: int,
+        classes: list[str] | None = None,
+        sampling_frequency: int,
+        depth: int = 12,
+        init_filters: int = 5,
+        kernel_size: int = 9,
+        dilation: int = 1,
+        epoch_len: str = "30s",
+        activation: str = "elu",
+        dense_classifier_activation: str = "tanh",
+        transition_window: int = 1,
+        complexity_factor: int = 2,
+        sequence_len: int = 1,
+    ) -> None:
         super().__init__(preprocessors=[RobustScaler()])
 
         self.classes = list(classes) if classes is not None else None
@@ -114,14 +114,14 @@ class USleep(BaseModel, EmbeddingModel, ClassifierModel):
             self.sequence_conv1 = None
             self.sequence_conv2 = None
 
-    def activate(self, x, activation_name):
+    def activate(self, x: torch.Tensor, activation_name: str) -> torch.Tensor:
         if activation_name == "elu":
             return F.elu(x)
         if activation_name == "tanh":
             return torch.tanh(x)
         return F.relu(x)
 
-    def match_residual(self, x, residual):
+    def match_residual(self, x: torch.Tensor, residual: torch.Tensor) -> torch.Tensor:
         """Center-crop or pad decoder features to a residual connection."""
         difference = x.shape[-1] - residual.shape[-1]
         if difference > 0:

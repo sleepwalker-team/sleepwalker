@@ -5,16 +5,30 @@ produces several task-specific categorical predictions, potentially at
 different temporal resolutions.
 """
 
+import copy
+from collections.abc import Callable
 from functools import partial
-from typing import Callable, Optional
+from typing import Any
 
 import numpy as np
 import torch
+
+from sleepwalker.deployment.contract import validate_output_contract
+from sleepwalker.metrics import (
+    accuracy_from_confusion_matrix,
+    cohen_kappa_from_confusion_matrix,
+    f1_score_from_confusion_matrix,
+)
 from sleepwalker.trainer.BaseTrainer import BaseTrainer
-from sleepwalker.trainer.losses import build_multilabel_task_masks, class_weights_for_loss, estimate_multilabel_class_cnts
-from sleepwalker.trainer.utils.display import format_confusion_table, render_confusion_table_grid
-from sleepwalker.metrics import accuracy_from_confusion_matrix, cohen_kappa_from_confusion_matrix, f1_score_from_confusion_matrix
-from sleepwalker.trainer.utils.targets import normalize_multitask_config
+from sleepwalker.trainer.losses import (
+    build_multilabel_task_masks,
+    class_weights_for_loss,
+    estimate_multilabel_class_cnts,
+)
+from sleepwalker.trainer.utils.display import (
+    format_confusion_table,
+    render_confusion_table_grid,
+)
 from sleepwalker.utils import logger
 
 
@@ -29,8 +43,9 @@ class MultiLabelTrainer(BaseTrainer):
     Args:
         epochs: Number of training epochs.
         optimizer: Factory that builds an optimizer for the model.
-        task_config: Task specification mapping task names to label sets,
-            target resolutions, sequence lengths, and loss settings.
+        output_contract: Shared ordered task outputs and annotation policy.
+        task_losses: Per-task loss_function, loss_mode, class_counts,
+            class_weights, and task_weight; contains no output geometry.
         condition_task: Optional task whose labels gate the loss for other
             tasks.
         condition_labels: Labels within ``condition_task`` that activate the
@@ -56,20 +71,21 @@ class MultiLabelTrainer(BaseTrainer):
         self,
         epochs: int,
         optimizer: Callable[[torch.nn.Module], torch.optim.Optimizer],
-        task_config: dict[str, dict],
-        condition_task: Optional[str] = None,
-        condition_labels: Optional[list[str]] = None,
-        conditioned_tasks: Optional[list[str]] = None,
+        output_contract: dict,
+        task_losses: dict[str, dict],
+        condition_task: str | None = None,
+        condition_labels: list[str] | None = None,
+        conditioned_tasks: list[str] | None = None,
         device: str = "cuda:0",
         warmup_device: str = "cpu",
         save_every: int = 10,
         eval_every: int = 10,
-        lr_scheduler: Optional[Callable[[torch.optim.Optimizer], torch.optim.lr_scheduler.LRScheduler]] = None,
-        early_stopping: Optional[int] = None,
+        lr_scheduler: Callable[[torch.optim.Optimizer], torch.optim.lr_scheduler.LRScheduler] | None = None,
+        early_stopping: int | None = None,
         return_best: bool = True,
         log_batches: bool = True,
         balance_batches: bool = False,
-    ):
+    ) -> None:
         super().__init__(
             epochs=epochs,
             optimizer=optimizer,
@@ -83,22 +99,25 @@ class MultiLabelTrainer(BaseTrainer):
         )
         self.log_batches = log_batches
 
-        self.task_config = normalize_multitask_config(task_config)
-        self.task_specs = list(self.task_config.values())
+        validate_output_contract(output_contract)
+        if output_contract["type"] != "multitask" or set(task_losses) != set(output_contract["tasks"]):
+            raise ValueError("MultiLabelTrainer requires a multitask contract and matching task_losses.")
+        self.output_contract = copy.deepcopy(output_contract)
+        self.task_config = self.output_contract["tasks"]
+        self.task_losses = copy.deepcopy(task_losses)
+        for task, options in self.task_losses.items():
+            if set(options) - {"loss_function", "loss_mode", "class_counts", "class_weights", "task_weight"}:
+                raise ValueError(f"Task '{task}' loss settings contain non-loss fields.")
+            counts = options.get("class_counts")
+            if counts is not None and (set(counts) != set(self.task_config[task]["classes"]) or any(count <= 0 for count in counts.values())):
+                raise ValueError(f"Task '{task}' class_counts must contain positive counts for exactly its classes.")
+        self.estimated_class_counts = {}
         self.balance_batches = bool(balance_batches)
-        self.task_idx = {cfg["task"]: idx for idx, cfg in enumerate(self.task_specs)}
-        self.target_resolution = max(cfg["target_span"] for cfg in self.task_specs)
-        self.max_task_steps = max(cfg["n_steps"] for cfg in self.task_specs)
-        self.max_task_classes = max(len(cfg["labels"]) for cfg in self.task_specs)
-        self.classes = [label for cfg in self.task_config.values() for label in cfg["labels"]]
-        self.num_classes = len(self.classes)
-        self.num_tasks = len(self.task_specs)
 
         if condition_task is None:
             if condition_labels is not None or conditioned_tasks is not None:
                 raise ValueError("condition_labels and conditioned_tasks require condition_task to be set.")
             self.condition_task = None
-            self.condition_task_idx = None
             self.condition_label_idx = set()
             self.conditioned_tasks = set()
         else:
@@ -108,7 +127,7 @@ class MultiLabelTrainer(BaseTrainer):
                 raise ValueError("condition_labels must not be empty when condition_task is set.")
 
             condition_cfg = self.task_config[condition_task]
-            unknown_labels = [label for label in condition_labels if label not in condition_cfg["labels"]]
+            unknown_labels = [label for label in condition_labels if label not in condition_cfg["classes"]]
             if len(unknown_labels) > 0:
                 raise ValueError(
                     f"condition_labels contains labels not present in task '{condition_task}': {unknown_labels}"
@@ -123,48 +142,30 @@ class MultiLabelTrainer(BaseTrainer):
                 raise ValueError("condition_task must not also be listed in conditioned_tasks.")
 
             self.condition_task = condition_task
-            self.condition_task_idx = self.task_idx[condition_task]
-            self.condition_label_idx = {condition_cfg["labels"].index(label) for label in condition_labels}
+            self.condition_label_idx = {condition_cfg["classes"].index(label) for label in condition_labels}
             self.conditioned_tasks = set(conditioned_tasks)
 
         self.task_loss_functions = {}
         self.task_loss_weights = {}
-        for cfg in self.task_specs:
-            task = cfg["task"]
-            if cfg.get("loss_function") is None:
+        for task in self.task_config:
+            if self.task_losses[task].get("loss_function") is None:
                 raise ValueError(f"Task '{task}' is missing loss_function.")
-            self.task_loss_functions[task] = cfg["loss_function"]
-            self.task_loss_weights[task] = float(cfg["task_weight"])
+            self.task_loss_functions[task] = self.task_losses[task]["loss_function"]
+            self.task_loss_weights[task] = float(self.task_losses[task].get("task_weight", 1))
 
-    def classification_contract(self) -> dict:
-        return {
-            "type": "multitask",
-            "tasks": {
-                task: {
-                    "classes": list(config["labels"]),
-                    "n_steps": int(config["n_steps"]),
-                    "target_resolution": str(config["target_resolution"]),
-                    "target_offset": str(config["target_offset"]),
-                    "default": config["default"],
-                    "percentage": float(config["percentage"]),
-                    "soft_boundaries": bool(config["soft_boundaries"]),
-                }
-                for task, config in self.task_config.items()
-            },
-        }
-
-    def warmup_trainer(self, data_loader, device: str = "cuda"):
+    def warmup_trainer(self, data_loader: Any, device: str = "cuda") -> None:
         """Reuse/estimate training counts, configure losses and bind balancing."""
         tasks_needing_counts = [
-            cfg["task"]
-            for cfg in self.task_config.values()
-            if self.balance_batches or (cfg.get("loss_mode", "none") or "none") != "none"
+            task
+            for task, cfg in self.task_losses.items()
+            if self.balance_batches or (self.task_losses[task].get("loss_mode", "none") or "none") != "none"
         ]
         class_cnts = {
-            task: dict(self.task_config[task]["class_counts"])
+            task: dict(self.task_losses[task].get("class_counts"))  # pyright: ignore[reportArgumentType, reportCallIssue]
             for task in tasks_needing_counts
-            if self.task_config[task]["class_counts"] is not None
+            if self.task_losses[task].get("class_counts") is not None
         }
+        class_cnts.update({task: counts for task, counts in self.estimated_class_counts.items() if task in tasks_needing_counts and task not in class_cnts})
         missing_tasks = [task for task in tasks_needing_counts if task not in class_cnts]
         if missing_tasks:
             estimated = estimate_multilabel_class_cnts(
@@ -172,48 +173,48 @@ class MultiLabelTrainer(BaseTrainer):
                 self.task_config,
                 condition_task=self.condition_task,
                 condition_labels=[
-                    self.task_config[self.condition_task]["labels"][idx]
+                    self.task_config[self.condition_task]["classes"][idx]
                     for idx in sorted(self.condition_label_idx)
                 ] if self.condition_task is not None else None,
                 conditioned_tasks=list(self.conditioned_tasks) if self.condition_task is not None else None,
             )
-            class_cnts.update({task: estimated[task] for task in missing_tasks})
+            self.estimated_class_counts.update({task: estimated[task] for task in missing_tasks})
+            class_cnts.update(self.estimated_class_counts)
             logger.info(f"Estimated class counts for {missing_tasks}: {class_cnts}")
         else:
             logger.info(f"Using configured class counts: {class_cnts}")
 
-        for task, counts in class_cnts.items():
-            self.task_config[task]["class_counts"] = counts
         if self.balance_batches:
             if any(count <= 0 for counts in class_cnts.values() for count in counts.values()):
                 raise ValueError("Balancing requires observed training examples from every class.")
             pending = [data_loader.dataset]
             while pending:
                 dataset = pending.pop()
-                if hasattr(dataset, "datasets"):
+                if hasattr(dataset, "base"):
+                    pending.append(dataset.base)
+                elif hasattr(dataset, "datasets"):
                     pending.extend(dataset.datasets)
                 else:
                     if dataset.prepare_target_callback is None:
                         raise ValueError("balance_batches requires a prepare_target callback.")
                     dataset.prepare_target_callback = partial(dataset.prepare_target_callback, class_cnts=class_cnts)
 
-        for cfg in self.task_specs:
-            task = cfg["task"]
-            loss_function = cfg.get("loss_function") or torch.nn.functional.cross_entropy
-            loss_mode = cfg.get("loss_mode", "none") or "none"
-            class_weights = dict(cfg.get("class_weights", {}))
+        for task, cfg in self.task_config.items():
+            loss_function = self.task_losses[task].get("loss_function") or torch.nn.functional.cross_entropy
+            loss_mode = self.task_losses[task].get("loss_mode", "none") or "none"
+            class_weights = dict(self.task_losses[task].get("class_weights", {}))
             if loss_mode not in {"none", "inverse", "inverse-log"}:
                 raise ValueError(f"Task '{task}' has invalid loss_mode '{loss_mode}'.")
             if loss_mode != "none":
                 task_cnts = class_cnts.get(task)
                 if task_cnts is None:
                     raise ValueError(f"Missing class counts for task '{task}'.")
-                task_cnts = {label: max(float(task_cnts.get(label, 0.0)), 1.0) for label in cfg["labels"]}
+                task_cnts = {label: max(float(task_cnts.get(label, 0.0)), 1.0) for label in cfg["classes"]}
                 class_weights = class_weights_for_loss(class_weights, task_cnts, loss_mode)
 
             if len(class_weights) > 0:
                 weights_torch = torch.tensor(
-                    [class_weights.get(label, 1.0) for label in cfg["labels"]],
+                    [class_weights.get(label, 1.0) for label in cfg["classes"]],
                     device=self.device,
                     dtype=torch.float32,
                 )
@@ -221,7 +222,7 @@ class MultiLabelTrainer(BaseTrainer):
             else:
                 self.task_loss_functions[task] = loss_function
 
-    def _log_from_cms(self, cms: dict[str, np.ndarray], loss_value: float, mode: str, scope: str = "batch", step: int = 0):
+    def log_from_cms(self, cms: dict[str, np.ndarray], loss_value: float, mode: str, scope: str = "batch", step: int = 0) -> None:
         metrics = []
         for cm in cms.values():
             total = cm.sum()
@@ -246,14 +247,14 @@ class MultiLabelTrainer(BaseTrainer):
 
     # TODO REFACTOR
     def format_confusion_table(self, task: str, cm: np.ndarray) -> list[str]:
-        return format_confusion_table(list(self.task_config[task]["labels"]), cm, title=task)
+        return format_confusion_table(list(self.task_config[task]["classes"]), cm, title=task)
 
-    def log_confusion_tables(self, mode: str, cm_sum: dict[str, np.ndarray]):
+    def log_confusion_tables(self, mode: str, cm_sum: dict[str, np.ndarray]) -> None:
         blocks = [self.format_confusion_table(task, cm) for task, cm in cm_sum.items()]
         if len(blocks) > 0:
             logger.info(render_confusion_table_grid(blocks, header=f"{mode.upper()} confusion matrices"))
 
-    def run_epoch(self, loader, opt, model, prefix="", lr_scheduler=None):
+    def run_epoch(self, loader: Any, opt: torch.optim.Optimizer | None, model: Any, prefix: str = "", lr_scheduler: torch.optim.lr_scheduler.LRScheduler | None = None) -> tuple:  # noqa: C901
         """Run one train, validation, or test epoch for a multitask model.
 
         Args:
@@ -281,14 +282,14 @@ class MultiLabelTrainer(BaseTrainer):
         loss_sum = 0.0
         loss_weight_sum = 0
         epoch_cms = {
-            cfg["task"]: torch.zeros((len(cfg["labels"]), len(cfg["labels"])), dtype=torch.int64, device=self.device)
-            for cfg in self.task_specs
+            task: torch.zeros((len(cfg["classes"]), len(cfg["classes"])), dtype=torch.int64, device=self.device)
+            for task, cfg in self.task_config.items()
         }
         mode = "train" if "TRAIN" in prefix else "val" if "VAL" in prefix else "test"
-        per_task_losses = [0.0 for _ in range(len(self.task_specs))]
-        per_task_loss_weights = [0 for _ in range(len(self.task_specs))]
-        per_task_correct = [0 for _ in range(len(self.task_specs))]
-        per_task_counts = [0 for _ in range(len(self.task_specs))]
+        per_task_losses = [0.0 for _ in range(len(self.task_config))]
+        per_task_loss_weights = [0 for _ in range(len(self.task_config))]
+        per_task_correct = [0 for _ in range(len(self.task_config))]
+        per_task_counts = [0 for _ in range(len(self.task_config))]
         for batch in loader:
             if batch is None:
                 continue
@@ -309,17 +310,16 @@ class MultiLabelTrainer(BaseTrainer):
                 self.task_config,
                 condition_task=self.condition_task,
                 condition_labels=[
-                    self.task_config[self.condition_task]["labels"][idx]
+                    self.task_config[self.condition_task]["classes"][idx]
                     for idx in sorted(self.condition_label_idx)
                 ] if self.condition_task is not None else None,
                 conditioned_tasks=list(self.conditioned_tasks) if self.condition_task is not None else None,
             )
             losses = []
             batch_cms = {} if self.log_batches else None
-            for task_idx, cfg in enumerate(self.task_specs):
-                task = cfg["task"]
-                n_classes = len(cfg["labels"])
-                n_steps = cfg["n_steps"]
+            for task_idx, (task, cfg) in enumerate(self.task_config.items()):
+                n_classes = len(cfg["classes"])
+                n_steps = cfg["sequence_len"]
                 y_task = y[:, task_idx, :n_steps, :n_classes]
                 logits_task = logits[task]
                 step_mask = task_masks[task]
@@ -376,16 +376,16 @@ class MultiLabelTrainer(BaseTrainer):
             loss_weight_sum += batch_loss_weight
 
             if self.log_batches and batch_cms:
-                self._log_from_cms(batch_cms, float(loss.item()), mode=mode, scope="batch", step=self.steps[mode])
+                self.log_from_cms(batch_cms, float(loss.item()), mode=mode, scope="batch", step=self.steps[mode])
 
             task_desc_parts = []
-            for task_idx, task in enumerate(self.task_specs):
+            for task_idx, task in enumerate(self.task_config):
                 if per_task_loss_weights[task_idx] == 0 or per_task_counts[task_idx] == 0:
-                    task_desc_parts.append(f"{task['task'][:5]}: n/a")
+                    task_desc_parts.append(f"{task[:5]}: n/a")
                     continue
                 task_loss = per_task_losses[task_idx] / per_task_loss_weights[task_idx]
                 task_acc = per_task_correct[task_idx] / per_task_counts[task_idx] * 100.0
-                task_desc_parts.append(f"{task['task'][:5]}: {task_loss:2.4f} - {task_acc:2.2f}")
+                task_desc_parts.append(f"{task[:5]}: {task_loss:2.4f} - {task_acc:2.2f}")
             task_desc = " ".join(task_desc_parts)
             desc = f"{prefix:<12} loss {loss_sum/loss_weight_sum:2.4f} {task_desc}"
 
@@ -401,7 +401,7 @@ class MultiLabelTrainer(BaseTrainer):
             task: cm.detach().cpu().numpy()
             for task, cm in epoch_cms.items()
         }
-        self._log_from_cms(epoch_cms_np, epoch_loss, mode=mode, scope="epoch", step=self.epoch_step)
+        self.log_from_cms(epoch_cms_np, epoch_loss, mode=mode, scope="epoch", step=self.epoch_step)
         self.log_confusion_tables(mode, epoch_cms_np)
 
         return epoch_loss, epoch_cms_np

@@ -6,22 +6,32 @@ categorical targets per window. Tests cover class balancing behavior,
 repeated-window evaluation, and prediction-frame generation.
 """
 
-from functools import partial
 import random
-from typing import Callable, Optional
+from collections.abc import Callable
+from copy import deepcopy
+from functools import partial
+from typing import Any
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from sklearn.metrics import ConfusionMatrixDisplay
-from sklearn.metrics import confusion_matrix
 import torch
+from sklearn.metrics import ConfusionMatrixDisplay, confusion_matrix
 
+from sleepwalker.datasets.utils import estimate_class_cnts
+from sleepwalker.deployment.contract import validate_output_contract
+from sleepwalker.metrics import (
+    accuracy_from_confusion_matrix,
+    cohen_kappa_from_confusion_matrix,
+    f1_score_from_confusion_matrix,
+)
 from sleepwalker.trainer.BaseTrainer import BaseTrainer
 from sleepwalker.trainer.losses import class_weights_for_loss
+from sleepwalker.trainer.utils.display import (
+    format_confusion_table,
+    render_confusion_table_grid,
+)
 from sleepwalker.utils import logger
-from sleepwalker.datasets.utils import estimate_class_cnts
-from sleepwalker.trainer.utils.display import format_confusion_table, render_confusion_table_grid
-from sleepwalker.metrics import accuracy_from_confusion_matrix, cohen_kappa_from_confusion_matrix, f1_score_from_confusion_matrix
 
 
 class MulticlassTrainer(BaseTrainer):
@@ -30,11 +40,9 @@ class MulticlassTrainer(BaseTrainer):
     Args:
         epochs: Number of training epochs.
         optimizer: Factory that builds an optimizer for the model.
-        classes: Ordered output labels used for targets, confusion matrices,
-            and prediction tables.
+        output_contract: Shared output geometry and annotation policy. Classes,
+            per-prediction step, sequence length, and offset are declared here.
         loss_function: Base loss function, usually cross entropy.
-        target_resolution: Duration covered by all predictions from one input
-            window. Target selection itself remains in ``prepare_target``.
         device: Torch device used for training and inference.
         warmup_device: Device used during preprocessor warmup.
         save_every: Checkpoint cadence in epochs.
@@ -55,35 +63,29 @@ class MulticlassTrainer(BaseTrainer):
             probability during batch balancing. ``1.0`` reproduces the
             previous behavior, values above ``1.0`` make balancing more
             aggressive, and values between ``0`` and ``1`` make it weaker.
-        sequence_len: Number of categorical predictions emitted per window.
-        target_offset: Timestamp of the first prediction relative to the input
-            window start. Target selection itself remains in ``prepare_target``.
     """
 
     def __init__(
         self,
         epochs: int,
         optimizer: Callable[[torch.nn.Module], torch.optim.Optimizer],
-        classes: list[str],
+        output_contract: dict,
         loss_function: Callable,
-        target_resolution: str | pd.Timedelta,
         device: str = "cuda:0",
         warmup_device: str = "cpu",
         save_every: int = 10,
         eval_every: int = 10,
-        lr_scheduler: Optional[Callable[[torch.optim.Optimizer], torch.optim.lr_scheduler.LRScheduler]] = None,
-        early_stopping: Optional[int] = None,
+        lr_scheduler: Callable[[torch.optim.Optimizer], torch.optim.lr_scheduler.LRScheduler] | None = None,
+        early_stopping: int | None = None,
         return_best: bool = True,
-        train_transform: Optional[list[Callable]] = None,
+        train_transform: list[Callable] | None = None,
         loss_mode: str = "regular",
-        class_weights: Optional[dict[str, float]] = None,
-        class_counts: Optional[dict[str, float]] = None,
+        class_weights: dict[str, float] | None = None,
+        class_counts: dict[str, float] | None = None,
         balance_batches: bool = False,
         balance_gamma: float = 1.0,
-        sequence_len: int = 1,
-        target_offset: str | pd.Timedelta = "0s",
         log_confusion_figures: bool = True,
-    ):
+    ) -> None:
         super().__init__(
             epochs=epochs,
             optimizer=optimizer,
@@ -97,8 +99,12 @@ class MulticlassTrainer(BaseTrainer):
             train_transform=train_transform,
         )
 
-        self.classes = classes
-        self.num_classes = len(classes)
+        validate_output_contract(output_contract)
+        if output_contract["type"] != "single-head-multiclass":
+            raise ValueError("MulticlassTrainer requires a single-head output contract.")
+        self.output_contract = deepcopy(output_contract)
+        self.classes = list(output_contract["classes"])
+        self.num_classes = len(self.classes)
         self.loss_function = loss_function
         self.base_loss_function = loss_function
         self.loss_mode = loss_mode
@@ -109,29 +115,12 @@ class MulticlassTrainer(BaseTrainer):
                 raise ValueError(f"class_counts must contain exactly {self.classes}, got {sorted(self.class_counts)}.")
             if any(count <= 0 for count in self.class_counts.values()):
                 raise ValueError("class_counts values must be positive.")
+        self.estimated_class_counts = None
         self.balance_batches = balance_batches
         self.balance_gamma = float(balance_gamma)
-        self.sequence_len = int(sequence_len)
         self.log_confusion_figures = bool(log_confusion_figures)
-        if self.sequence_len < 1:
-            raise ValueError("sequence_len must be at least 1.")
-        self.target_resolution = pd.to_timedelta(target_resolution)
-        if self.target_resolution <= pd.Timedelta(0):
-            raise ValueError("target_resolution must be positive.")
-        self.target_offset = pd.to_timedelta(target_offset)
-        if self.target_offset < pd.Timedelta(0):
-            raise ValueError("target_offset must not be negative.")
 
-    def classification_contract(self) -> dict:
-        return {
-            "type": "single-head-multiclass",
-            "classes": list(self.classes),
-            "sequence_len": self.sequence_len,
-            "target_resolution": str(self.target_resolution),
-            "target_offset": str(self.target_offset),
-        }
-
-    def _keep_balanced_target(self, target, class_cnts: list[float]) -> bool:
+    def keep_balanced_target(self, target: torch.Tensor, class_cnts: list[float]) -> bool:
         target_arr = target.detach().cpu().numpy() if isinstance(target, torch.Tensor) else np.asarray(target)
         if target_arr.ndim == 0:
             target_indices = [int(target_arr.item())]
@@ -153,8 +142,8 @@ class MulticlassTrainer(BaseTrainer):
         keep_prob = float(np.clip(raw_keep_prob ** self.balance_gamma, 0.0, 1.0))
         return random.random() <= keep_prob
 
-    def _wrap_prepare_target_for_balancing(self, prepare_target, class_cnts: list[float]):
-        def wrapped_prepare_target(*args, **kwargs):
+    def wrap_prepare_target_for_balancing(self, prepare_target: Callable, class_cnts: list[float]) -> Callable:
+        def wrapped_prepare_target(*args: Any, **kwargs: Any):  # noqa: ANN202
             prepared_target = prepare_target(*args, **kwargs)
             if prepared_target is None:
                 return None
@@ -162,13 +151,13 @@ class MulticlassTrainer(BaseTrainer):
                 raise ValueError(f"prepare_target must return dict or None, but received {type(prepared_target)}.")
             if "target" not in prepared_target:
                 raise ValueError("Balanced multiclass training requires prepare_target to return a 'target' entry.")
-            if not self._keep_balanced_target(prepared_target["target"], class_cnts):
+            if not self.keep_balanced_target(prepared_target["target"], class_cnts):
                 return None
             return prepared_target
 
         return wrapped_prepare_target
 
-    def warmup_trainer(self, data_loader, device: str = "cuda"):
+    def warmup_trainer(self, data_loader: Any, device: str = "cuda") -> None:
         """Prepare class weighting and optional batch balancing.
 
         Notes:
@@ -178,14 +167,14 @@ class MulticlassTrainer(BaseTrainer):
         """
         dataset = data_loader.dataset
 
-        class_cnts = self.class_counts
+        class_cnts = self.class_counts if self.class_counts is not None else self.estimated_class_counts
         if (self.balance_batches or self.loss_mode != "regular") and class_cnts is None:
             class_cnts = estimate_class_cnts(data_loader, classes=self.classes)
-            self.class_counts = class_cnts
+            self.estimated_class_counts = class_cnts
             logger.info(f"Class counts are {class_cnts}")
         elif class_cnts is not None:
             logger.info(f"Using configured class counts: {class_cnts}")
-            
+
         if self.balance_batches and class_cnts is not None:
             current_datasets = dataset.datasets if hasattr(dataset, "datasets") else [dataset]
             can_balance_batches = True
@@ -205,7 +194,7 @@ class MulticlassTrainer(BaseTrainer):
                 for current_ds in current_datasets:
                     base_callback = getattr(current_ds, "_base_prepare_target_callback", current_ds.prepare_target_callback)
                     current_ds._base_prepare_target_callback = base_callback
-                    current_ds.prepare_target_callback = self._wrap_prepare_target_for_balancing(
+                    current_ds.prepare_target_callback = self.wrap_prepare_target_for_balancing(
                         base_callback,
                         [class_cnts.get(c, 1.0) for c in self.classes],
                     )
@@ -213,7 +202,7 @@ class MulticlassTrainer(BaseTrainer):
         if self.loss_mode != "regular":
             if class_cnts is None:
                 raise ValueError("class counts are required for non-regular multiclass loss modes.")
-            class_weights = class_weights_for_loss(self.class_weights, class_cnts, self.loss_mode)
+            class_weights = class_weights_for_loss(self.class_weights, class_cnts, self.loss_mode)  # pyright: ignore[reportArgumentType]
         else:
             class_weights = self.class_weights
 
@@ -223,21 +212,21 @@ class MulticlassTrainer(BaseTrainer):
         else:
             self.loss_function = self.base_loss_function
 
-    def _log_from_cm(self, cm: np.ndarray, loss_value: float, mode: str, scope: str = "batch", step:int = 0, show_cm:bool = False):
-        """Centralized metric logging from confusion matrix."""  
-        total = cm.sum()  
-        if total == 0:  
-            return  
-        
+    def log_from_cm(self, cm: np.ndarray, loss_value: float, mode: str, scope: str = "batch", step:int = 0, show_cm:bool = False) -> None:
+        """Centralized metric logging from confusion matrix."""
+        total = cm.sum()
+        if total == 0:
+            return
+
         acc = accuracy_from_confusion_matrix(cm)
-        f1_micro = f1_score_from_confusion_matrix(cm, macro=False)  
-        f1_macro = f1_score_from_confusion_matrix(cm, macro=True)  
-        kappa = cohen_kappa_from_confusion_matrix(cm)  
-        logger.metric(f"{scope}/{mode}/accuracy", acc, step=step)  
-        logger.metric(f"{scope}/{mode}/f1_micro", f1_micro, step=step)  
-        logger.metric(f"{scope}/{mode}/f1_macro", f1_macro, step=step)  
-        logger.metric(f"{scope}/{mode}/coehns_kappa", kappa, step=step)  
-        logger.metric(f"{scope}/{mode}/loss", float(loss_value), step=step) 
+        f1_micro = f1_score_from_confusion_matrix(cm, macro=False)
+        f1_macro = f1_score_from_confusion_matrix(cm, macro=True)
+        kappa = cohen_kappa_from_confusion_matrix(cm)
+        logger.metric(f"{scope}/{mode}/accuracy", acc, step=step)
+        logger.metric(f"{scope}/{mode}/f1_micro", f1_micro, step=step)
+        logger.metric(f"{scope}/{mode}/f1_macro", f1_macro, step=step)
+        logger.metric(f"{scope}/{mode}/coehns_kappa", kappa, step=step)
+        logger.metric(f"{scope}/{mode}/loss", float(loss_value), step=step)
         if show_cm:
             fig, ax = plt.subplots(figsize=(max(6, len(self.classes)), max(5, len(self.classes) * 0.8)))
             disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=self.classes)
@@ -248,7 +237,7 @@ class MulticlassTrainer(BaseTrainer):
             plt.close(fig)
             logger.info(render_confusion_table_grid([format_confusion_table(self.classes, cm)], header=f"{mode.upper()} confusion matrix", n_cols=1))
 
-    def run_epoch(self, loader, opt, model, prefix="", lr_scheduler=None):
+    def run_epoch(self, loader: Any, opt: torch.optim.Optimizer | None, model: Any, prefix: str = "", lr_scheduler: torch.optim.lr_scheduler.LRScheduler | None = None) -> tuple:
         """Run one train, validation, or test epoch.
 
         Args:
@@ -261,14 +250,14 @@ class MulticlassTrainer(BaseTrainer):
         Returns:
             A tuple ``(epoch_loss, confusion_matrix)``.
         """
-        target_step_resolution = self.target_resolution / self.sequence_len
+        target_step_resolution = pd.to_timedelta(self.output_contract["step"])
         if hasattr(model, "epoch_len_s") and model.epoch_len_s is not None:
             model_step_resolution = pd.to_timedelta(model.epoch_len_s, unit="s")
             if model_step_resolution != target_step_resolution:
-                raise ValueError(f"Model epoch_len={model_step_resolution} does not match target_resolution / sequence_len={target_step_resolution}.")
+                raise ValueError(f"Model epoch_len={model_step_resolution} does not match output step={target_step_resolution}.")
         logger.progress_start(total=len(loader) * loader.batch_size, desc=prefix, leave=True)
         nc = self.num_classes
-        
+
         loss_sum = 0
         loss_weight_sum = 0
         cm_sum = np.zeros((nc, nc), dtype=np.int64)
@@ -286,7 +275,7 @@ class MulticlassTrainer(BaseTrainer):
             logits = model(x)
             y = batch["target"].to(self.device)
 
-            expected_shape = (y.shape[0], self.sequence_len, self.num_classes)
+            expected_shape = (y.shape[0], self.output_contract["sequence_len"], self.num_classes)
             if tuple(logits.shape) != expected_shape:
                 raise ValueError(f"Expected model logits shaped {expected_shape} ([B, S, C]), got {tuple(logits.shape)}.")
             if tuple(y.shape) != expected_shape:
@@ -306,7 +295,7 @@ class MulticlassTrainer(BaseTrainer):
 
             pred_np = logits.argmax(dim=-1)[target_mask].cpu().numpy()
             target_np = y.argmax(dim=-1)[target_mask].cpu().numpy()
-            
+
             if opt is not None:
                 loss.backward()
                 opt.step()
@@ -318,7 +307,7 @@ class MulticlassTrainer(BaseTrainer):
             loss_weight_sum += loss_weight
 
             step = self.steps[mode]
-            self._log_from_cm(cm, float(loss.item()), mode=mode, scope="batch", step=step, show_cm = False) 
+            self.log_from_cm(cm, float(loss.item()), mode=mode, scope="batch", step=step, show_cm = False)
 
             accs = cm_sum.trace() / cm_sum.sum() * 100.0
             f1_micro = f1_score_from_confusion_matrix(cm_sum, macro=False)
@@ -327,7 +316,7 @@ class MulticlassTrainer(BaseTrainer):
 
             desc = f"{prefix:<12} {loss_sum/loss_weight_sum:2.4f} acc {accs:2.3f} " \
                    f"f1 (mi/ma) {f1_micro:1.4f}/{f1_macro:1.4f} κ {coehns_kappa:2.3f}"
-            
+
             self.steps[mode] += 1
             logger.progress_status(desc)
             logger.progress_advance(loader.batch_size)
@@ -336,7 +325,7 @@ class MulticlassTrainer(BaseTrainer):
 
         logger.progress_close()
         epoch_loss = loss_sum / max(loss_weight_sum, 1)
-        self._log_from_cm(cm_sum, epoch_loss, mode=mode, scope="epoch", step=self.epoch_step, show_cm=self.log_confusion_figures)
-        
+        self.log_from_cm(cm_sum, epoch_loss, mode=mode, scope="epoch", step=self.epoch_step, show_cm=self.log_confusion_figures)
 
-        return epoch_loss, cm_sum  
+
+        return epoch_loss, cm_sum

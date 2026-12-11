@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 
+
 class RandomPolarityFlip:
     """Randomly flip the sign of individual channels.
 
@@ -13,7 +14,7 @@ class RandomPolarityFlip:
         flip_p: Probability that each individual channel is flipped.
     """
 
-    def __init__(self, p=0.5, flip_p=0.1):
+    def __init__(self, p: float = 0.5, flip_p: float = 0.1) -> None:
         self.p = p
         self.flip_p = flip_p
 

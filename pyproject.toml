@@ -42,7 +42,7 @@ dependencies = [
 [project.optional-dependencies]
 tracking = ["mlflow", "wandb"]
 docs = ["zensical==0.0.60", "mkdocstrings-python==2.0.8"]
-dev = ["pytest", "python-dotenv"]
+dev = ["pytest", "python-dotenv", "ruff==0.17.7", "pyright==1.1.414", "pandas-stubs<3", "types-PyYAML", "types-requests", "types-tqdm"]
 
 [project.urls]
 Repository = "https://github.com/sleepwalker-team/sleepwalker"
@@ -57,3 +57,51 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.ruff]
+include = ["src/**/*.py", "tests/**/*.py"]
+
+[tool.ruff.lint]
+# Bugs, house rules, style and annotations. Line length and formatting are deliberately not checked.
+select = [
+  "F", "E", "W", "B",           # bugs and whitespace
+  "I",                          # import order
+  "UP", "C4", "PIE", "RET5",    # one modern way to write things
+  "ANN",                        # annotate every function
+  "PLC0415",                    # imports at the top
+  "BLE", "S110", "S112",        # no swallowed exceptions
+  "T20",                        # use the logger, not print
+  "C901",                       # functions that branch too much
+]
+ignore = [
+  "E501",                             # line length
+  "E701", "E731",                     # compact one-liners
+  "ANN002", "ANN003", "ANN401",       # *args, **kwargs, Any
+  "B905", "B028",                     # zip() without strict=, warnings without stacklevel
+  "RET503", "RET504",
+]
+isort = { known-first-party = ["sleepwalker"], force-sort-within-sections = false }
+mccabe = { max-complexity = 15 }
+flake8-annotations = { mypy-init-return = true }
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401", "I001"]
+"src/sleepwalker/cli/*" = ["T20"]
+"tests/*" = ["ANN", "C901", "BLE", "S110"]
+
+[tool.pyright]
+include = ["src"]
+pythonVersion = "3.10"
+typeCheckingMode = "basic"
+# Optional tracking packages and the dynamic typing of pandas and torch produce
+# false alarms under these rules. Everything that catches an invented name,
+# method or argument stays on.
+reportIncompatibleMethodOverride = "error"
+reportMissingImports = "warning"
+reportArgumentType = "error"
+reportIndexIssue = false
+reportOperatorIssue = false
+reportOptionalIterable = false
+reportOptionalMemberAccess = false
+reportOptionalOperand = false
+reportOptionalSubscript = false

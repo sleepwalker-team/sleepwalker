@@ -9,21 +9,25 @@ here stays close to what is directly supported by code and tests.
 from __future__ import annotations
 
 import os
-import traceback
-from sleepwalker.utils import logger
+from typing import Any
 
-from sleepwalker.datasets.normalizer import ConvertUnit
 import pandas as pd
 import xlrd
 
 from sleepwalker.datasets.Basedataset import BaseDataset, ChannelConfig
 from sleepwalker.datasets.events import decode_event_labels
+from sleepwalker.datasets.normalizer import ConvertUnit
 from sleepwalker.datasets.normalizer.EEGFilterNormalizer import EEGFilterNormalizer
 from sleepwalker.datasets.normalizer.PulseFilterNormalizer import PulseFilterNormalizer
-from sleepwalker.datasets.normalizer.RespirationFilterNormalizer import RespirationFilterNormalizer
-from sleepwalker.datasets.normalizer.SaturationFilterNormalizer import SaturationFilterNormalizer
-from sleepwalker.datasets.normalizer.SignalFilterNormalizer import SignalFilterNormalizer
-
+from sleepwalker.datasets.normalizer.RespirationFilterNormalizer import (
+    RespirationFilterNormalizer,
+)
+from sleepwalker.datasets.normalizer.SaturationFilterNormalizer import (
+    SaturationFilterNormalizer,
+)
+from sleepwalker.datasets.normalizer.SignalFilterNormalizer import (
+    SignalFilterNormalizer,
+)
 
 RUHRLAND_CHANNEL_GROUPS = {
     "eeg": ["C3-M2", "C4-M1", "F3-M2", "F4-M1", "O1-M2", "O2-M1"],
@@ -65,7 +69,7 @@ RUHRLAND_QUALITY_CHANNELS = {
 }
 
 
-def ruhrland_normalizer(channel_name: str, sample_frequency: float):
+def ruhrland_normalizer(channel_name: str, sample_frequency: float):  # noqa: ANN201
     """Return a convenience normalizer for a Ruhrland channel.
 
     The mappings below are pragmatic defaults for current lab scripts. They
@@ -131,7 +135,7 @@ def get_preprocessors(
     normalize: bool,
     override_normalize: dict[str, object | None] | None,
     sample_frequency: float,
-):
+) -> list:
     """Resolve the effective normalizer for one Ruhrland channel.
 
     Exact channel overrides win over group overrides. When no override matches,
@@ -156,7 +160,7 @@ def get_preprocessors(
     return conversion + ([] if value is None else [value])
 
 
-def resolve_quality(
+def resolve_quality(  # noqa: ANN201
     channel_name: str,
     group_name: str | None,
     include_quality: bool,
@@ -371,7 +375,7 @@ class Ruhrlandklinik(BaseDataset):
     Dataset Summary
         Summary of core statistics for this dataset.
 
-        n_patients: 443 
+        n_patients: 443
         Durations:
             min     : 0 days 00:04:50
             max     : 0 days 10:13:30
@@ -572,10 +576,10 @@ class Ruhrlandklinik(BaseDataset):
             - wach
             - warnung
     """
-    def __init__(self, 
-            return_nox = False,
-            **kwargs
-        ): 
+    def __init__(self,
+            return_nox: bool = False,
+            **kwargs: Any
+        ) -> None:
 
         self.return_nox = return_nox
         # Set this to a label such as "aufrecht" to seed an initial body position
@@ -583,7 +587,7 @@ class Ruhrlandklinik(BaseDataset):
         self.initial_body_position_event = None
         super().__init__(**kwargs)
 
-    def _expand_change_based_body_positions(self, df: pd.DataFrame) -> pd.DataFrame:
+    def expand_change_based_body_positions(self, df: pd.DataFrame) -> pd.DataFrame:
         """Convert change-based body-position markers into explicit intervals.
 
         Args:
@@ -661,7 +665,7 @@ class Ruhrlandklinik(BaseDataset):
             .reset_index(drop=True)
         )
 
-    def get_extra_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
+    def get_extra_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame | None:
         """Read auxiliary Ruhrland annotations from the `_AS.csv` sidecar file.
 
         Args:
@@ -679,7 +683,7 @@ class Ruhrlandklinik(BaseDataset):
             return None
         try:
             dfnox = pd.read_csv(nox_filepath, skiprows=[1], header=0, parse_dates=["Anfangszeit","Endzeit"], dayfirst=True, usecols=[0,1,2,3])
-            
+
             # For some reason the encoding of the CSV seems to be broken already on disk? Hence loading with a different encoding does not really change much
             # Luckily, only a few Umlaute are broken which we can fix here directly
             encoding_fix = {
@@ -692,11 +696,11 @@ class Ruhrlandklinik(BaseDataset):
             dfnox = dfnox.dropna(subset=["Label", "Starttime"])
             dfnox["Starttime"] = pd.to_datetime(dfnox["Starttime"])
             dfnox["Endtime"] = pd.to_datetime(dfnox["Endtime"])
-            return decode_event_labels(self._expand_change_based_body_positions(dfnox), mapping=RUHRLAND_EVENT_LABELS)
-        except Exception as e:
-                raise ValueError(f"Error reading {nox_filepath}. Error was {traceback.format_exc()}")
-    
-    def has_extra_target(self):
+            return decode_event_labels(self.expand_change_based_body_positions(dfnox), mapping=RUHRLAND_EVENT_LABELS)
+        except Exception as error:
+            raise ValueError(f"Error reading {nox_filepath}: {error}") from error
+
+    def has_extra_target(self) -> bool:
         """Report whether auxiliary Ruhrland annotations should be exposed."""
         return self.return_nox
 
@@ -717,7 +721,7 @@ class Ruhrlandklinik(BaseDataset):
 
         Notes:
             This reader only decodes annotations and expands body-position
-            change markers. Merging and wake exclusion belong to prepare_events.
+            change markers. Merging and wake exclusion belong to prepare_annotations.
         """
         description_filepath = os.path.splitext(edf_path)[0] + "_MS"
         if os.path.exists(description_filepath + ".xls"):
@@ -736,13 +740,13 @@ class Ruhrlandklinik(BaseDataset):
         xls_file["Anfangszeit"] = pd.to_datetime(xls_file["Anfangszeit"])
         xls_file["Endzeit"] = pd.to_datetime(xls_file["Endzeit"])
 
-        # # TODO 
+        # # TODO
         # # Retrieve event time boundaries.
         # if self.cutoff_time == "adaptive":
         #     # Usually we would assume that people would be tagging the start/end of their analysis by a "Start der Analyse" tag. However, only a fraction (8/304 during development) patients had these tags. The tagging of sleepstages seems more reliable. Usually I would assume that a patient start in "Wake" and ends in "Wake", however, this also seems somewhat unreliable. Hence, we take any sleep stage here as boundary
         #     idx = xls_file[xls_file["Ereignis"].isin(["wach", "n1", "n2", "n3", "rem"]) ].first_valid_index()
         #     first_event_timestamp = xls_file.loc[idx]["Anfangszeit"]
-            
+
         #     idx = xls_file[xls_file["Ereignis"].isin(["wach", "n1", "n2", "n3", "rem"]) ].last_valid_index()
         #     last_event_timestamp = xls_file.loc[idx]["Endzeit"]
         # else:
@@ -752,4 +756,4 @@ class Ruhrlandklinik(BaseDataset):
         xls_file["Ereignis"] = xls_file["Ereignis"].apply(lambda x: None if x is None else x.lower().strip())
         xls_file = xls_file.dropna(subset=["Ereignis"]).reset_index(drop=True)
         df = xls_file[["Ereignis", "Anfangszeit", "Endzeit", "Dauer"]].copy().rename(columns={"Ereignis":"Label", "Anfangszeit":"Starttime", "Endzeit":"Endtime", "Dauer":"Duration"})
-        return decode_event_labels(self._expand_change_based_body_positions(df), mapping=RUHRLAND_EVENT_LABELS)
+        return decode_event_labels(self.expand_change_based_body_positions(df), mapping=RUHRLAND_EVENT_LABELS)

@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-from collections import Counter
 import multiprocessing
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Sequence
 
 import pandas as pd
 
 from sleepwalker.core.signal import read_edf_meta
 from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.utils import logger
-
 
 PAP_CHANNEL_PATTERNS = (
     "Druckeinstellung",
@@ -45,7 +44,7 @@ def edf_filter_result(
     if required_channel_groups or min_duration_s is not None or excluded_channels:
         try:
             metadata = read_edf_meta(edf_path)
-        except Exception:
+        except Exception:  # noqa: BLE001
             return edf_path, "metadata_error"
 
         if min_duration_s is not None and float(metadata["duration_s"]) < min_duration_s:
@@ -63,7 +62,8 @@ def edf_filter_result(
 def filter_edf_files(
     patients: Sequence[str | Path],
     *,
-    dataset: BaseDataset,
+    dataset: BaseDataset | None = None,
+    channels: Mapping[str, Sequence[str]] | None = None,
     require_channels: bool = True,
     min_duration: str | None = None,
     excluded_channels: Sequence[str] | None = None,
@@ -71,7 +71,8 @@ def filter_edf_files(
 ) -> list[str]:
     """Filter EDF paths using only signal-header metadata.
 
-    By default, every configured logical dataset channel must have at least one
+    Explicit ``channels`` maps logical names to physical alternatives, allowing
+    split creation without constructing a dataset. Otherwise, every configured logical dataset channel must have at least one
     physical alternative in the EDF. ``min_duration`` accepts pandas duration
     strings such as ``"30min"``. ``excluded_channels`` rejects files containing
     any listed physical signal. Annotation contents are deliberately outside
@@ -81,7 +82,16 @@ def filter_edf_files(
     min_duration_s = None if min_duration is None else pd.Timedelta(min_duration).total_seconds()
 
     patient_list = [str(path) for path in patients]
-    required_channel_groups = ( tuple(tuple(channel.physical_names) for channel in dataset.channels) if require_channels else () )
+    if channels is not None:
+        required_channel_groups = tuple(tuple(names) for names in channels.values())
+        if not required_channel_groups or any(not names or isinstance(names, str) for names in channels.values()):
+            raise ValueError("channels must map logical names to non-empty lists of physical alternatives.")
+    elif require_channels:
+        if dataset is None:
+            raise ValueError("Channel filtering requires channels or a dataset.")
+        required_channel_groups = tuple(tuple(channel.physical_names) for channel in dataset.channels)
+    else:
+        required_channel_groups = ()
     work = [(edf_path, required_channel_groups, None if min_duration_s is None else float(min_duration_s), tuple(excluded_channels or ())) for edf_path in patient_list]
 
     worker_count = int(num_workers)

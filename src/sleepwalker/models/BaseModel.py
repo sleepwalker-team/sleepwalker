@@ -15,7 +15,7 @@ class EmbeddingModel(ABC):
 
     def features(self, x: torch.Tensor) -> torch.Tensor:
         """Apply preprocessors and return embeddings."""
-        return self.encode(self.apply_preprocessors(x))
+        return self.encode(self.apply_preprocessors(x))  # pyright: ignore[reportAttributeAccessIssue]
 
     @abstractmethod
     def encode(self, x: torch.Tensor) -> torch.Tensor:
@@ -43,14 +43,14 @@ class BaseModel(nn.Module):
         if up < 0 or up > len(self.preprocessors):
             raise ValueError(f"up must be between 0 and {len(self.preprocessors)}, got {up}.")
         for step in self.preprocessors[:up]:
-            x = step.transform(x) if hasattr(step, "transform") else step(x)
+            x = step(x)
         return x
 
-    def forward(self, x: torch.Tensor):
+    def forward(self, x: torch.Tensor) -> dict[str, Any] | torch.Tensor:
         """Apply preprocessors exactly once and execute the model."""
         return self.compute(self.apply_preprocessors(x))
 
-    def compute(self, x: torch.Tensor):
+    def compute(self, x: torch.Tensor):  # noqa: ANN201
         """Execute the model on an already-preprocessed tensor."""
         raise NotImplementedError(f"{self.__class__.__name__} must implement compute().")
 

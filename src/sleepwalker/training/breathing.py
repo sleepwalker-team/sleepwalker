@@ -7,7 +7,7 @@ import pandas as pd
 from sleepwalker.trainer.utils.filtering import trim_event
 
 
-def _clip_to_intervals(
+def clip_to_intervals(
     df: pd.DataFrame | None,
     intervals: list[tuple[pd.Timestamp, pd.Timestamp]],
 ) -> pd.DataFrame | None:
@@ -15,8 +15,8 @@ def _clip_to_intervals(
         return None
     clipped_rows = []
     for row in df.itertuples(index=False):
-        row_start = pd.Timestamp(row.Starttime)
-        row_end = pd.Timestamp(row.Endtime)
+        row_start = pd.Timestamp(row.Starttime)  # pyright: ignore[reportArgumentType]
+        row_end = pd.Timestamp(row.Endtime)  # pyright: ignore[reportArgumentType]
         for keep_start, keep_end in intervals:
             clipped_start = max(row_start, keep_start)
             clipped_end = min(row_end, keep_end)
@@ -31,10 +31,10 @@ def _clip_to_intervals(
     return pd.DataFrame(clipped_rows, columns=df.columns)
 
 
-def prepare_patient(
-    label_df,
-    label_extra_df,
-    patient=None,
+def keep_sleep_desaturations(  # noqa: ANN201
+    label_df: pd.DataFrame | None,
+    label_extra_df: pd.DataFrame | None,
+    patient: str | None = None,
     *,
     min_desaturation_sleep_overlap_seconds: float = 1.0,
 ):
@@ -65,14 +65,14 @@ def prepare_patient(
     sleep_rows = list(sleep.itertuples(index=False))
     sleep_idx = 0
     for desaturation in desaturations.itertuples(index=False):
-        desat_start = pd.Timestamp(desaturation.Starttime)
-        desat_end = pd.Timestamp(desaturation.Endtime)
-        while sleep_idx < len(sleep_rows) and pd.Timestamp(sleep_rows[sleep_idx].Endtime) <= desat_start:
+        desat_start = pd.Timestamp(desaturation.Starttime)  # pyright: ignore[reportArgumentType]
+        desat_end = pd.Timestamp(desaturation.Endtime)  # pyright: ignore[reportArgumentType]
+        while sleep_idx < len(sleep_rows) and pd.Timestamp(sleep_rows[sleep_idx].Endtime) <= desat_start:  # pyright: ignore[reportArgumentType]
             sleep_idx += 1
         current = sleep_idx
         while current < len(sleep_rows):
-            sleep_start = pd.Timestamp(sleep_rows[current].Starttime)
-            sleep_end = pd.Timestamp(sleep_rows[current].Endtime)
+            sleep_start = pd.Timestamp(sleep_rows[current].Starttime)  # pyright: ignore[reportArgumentType]
+            sleep_end = pd.Timestamp(sleep_rows[current].Endtime)  # pyright: ignore[reportArgumentType]
             if sleep_start >= desat_end:
                 break
             overlap_start = max(desat_start, sleep_start)
@@ -85,7 +85,7 @@ def prepare_patient(
                 overlap_intervals.append((overlap_start, overlap_end))
             current += 1
 
-    clipped = _clip_to_intervals(labels, overlap_intervals)
+    clipped = clip_to_intervals(labels, overlap_intervals)
     if clipped is None or len(clipped) == 0:
         return None
     return clipped, label_extra_df

@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 
+
 class RandomResampleJitter:
     """Jitter timing by resampling the timeline by a random factor and back.
 
@@ -14,7 +15,7 @@ class RandomResampleJitter:
             ``[1 - scale, 1 + scale]``.
     """
 
-    def __init__(self, p=0.5, scale=0.1):
+    def __init__(self, p: float = 0.5, scale: float = 0.1) -> None:
         self.p = p
         self.scale = scale
 
@@ -32,7 +33,7 @@ class RandomResampleJitter:
 
         # resample each column
         X_new = np.vstack([
-            np.interp(new_t, t, X[col].values)
+            np.interp(new_t, t, X[col].values)  # pyright: ignore[reportArgumentType, reportCallIssue]
             for col in X.columns
         ]).T
 

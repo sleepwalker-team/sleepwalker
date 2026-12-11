@@ -9,24 +9,22 @@ Keeping those two operations separate lets a task use the same preparation code 
 ```mermaid
 flowchart LR
     A[Source annotations] --> B[Reader DataFrame]
-    B --> C[prepare_events]
-    C --> D[prepare_patient]
-    D --> E[Retained intervals and window index]
+    B --> C[prepare_annotations]
+    C --> E[Retained intervals and window index]
     E --> F[Window label activity]
     F --> G[prepare_target]
     G --> H[Model target and mask]
 ```
 
-The dataset is configured with a patient list and prepares each recording once during `initialize(patients)`. It validates reader output against `supported_events()`, applies `prepare_events`, validates the result against `annotation_labels`, and projects the temporal core for subsequent patient/window processing. After `prepare_patient`, it builds recording bounds and window offsets from the retained intervals. Window access samples label activity and calls `prepare_target`; `prepare_sample` assembles the final tensors.
+The dataset is configured with a patient list and prepares each recording once during `initialize(patients)`. It validates reader output against `supported_events()`, applies `prepare_annotations`, validates the result against `annotation_labels`, and keeps the temporal core. It then builds recording bounds and window offsets from the retained intervals. Window access samples label activity and calls `prepare_target`; `prepare_sample` assembles the final tensors.
 
 | Hook | When and input | Purpose and output |
 | --- | --- | --- |
-| `prepare_events` | Once per recording, complete primary/alternate event DataFrames, including optional source metadata. | Task event transformation; return the two prepared tables or `None` to reject the recording. |
-| `prepare_patient` | Once per recording, task-labelled temporal tables and patient path. | Trim or reject the recording before indexing windows. |
+| `prepare_annotations` | Once per recording, complete primary/alternate event DataFrames with optional source metadata, and the recording path. No signal is loaded. | Map, merge, filter and trim events; return the two prepared tables or `None` to reject the recording. |
 | `prepare_target` | Per candidate window, sampled label activity and timestamps. | Construct the output target/mask or reject the window. |
 | `prepare_sample` | Per accepted window, signal and prepared target payload. | Assemble the tensor sample returned to the loader. |
 
-Use `training.callbacks` for common preparation. `map_events` handles a mapping dictionary; `prepare_sleep_events` additionally composes interval merging and wake exclusion. `prepare_patient_events` combines optional duration filtering and trimming. Target builders live in `trainer.utils.targets`, because they determine the model supervision. Method-specific annotation policies live with their recipe, such as `models.DRIVEN.prepare_events`.
+Use `training.callbacks` for common preparation. `map_events` handles a mapping dictionary; `prepare_sleep_events` additionally composes interval merging and wake exclusion. `filter_and_trim_events` combines optional duration filtering and trimming. `datasets.events.chain_annotations` runs several callbacks in order; in YAML, give `prepare_annotations` a list. `trainer.utils.targets.prepare_target` builds the targets. Method-specific annotation policies live with their model, such as `models.DRIVEN.map_associated_events`.
 
 ## Three label declarations with different jobs
 
@@ -36,7 +34,7 @@ Consider an arousal model trained only on sleep:
 | --- | --- | --- |
 | `reader.supported_events()` | `wake, n1, n2, n3, rem, arousal, ...` | Physiological event types this reader can decode, before task preparation. |
 | `annotation_labels` | `[sleep, arousal]` | Allowed prepared annotation columns, including labels used only for masks. |
-| `output_classes` | `[no_arousal, arousal]` | Model/target class order in the training configuration. |
+| `output_contract` `classes` | `[no_arousal, arousal]` | Model/target class order. |
 
 The model does not predict the `sleep` mask. Conversely, `no_arousal` needs no negative event intervals: the target builder can use it as the unique missing class when a valid sleep window has no positive arousal coverage. Declare both vocabularies explicitly; callback inspection and the observed labels of one patient cannot determine model dimensions reliably. An absent declared event still has a zero activity column. `dataset.observed_labels` separately records what actually occurred.
 
@@ -47,8 +45,7 @@ This training-config fragment maps source sleep stages to a mask while preservin
 ```yaml
 data:
   annotation_labels: [sleep, arousal]
-  output_classes: [no_arousal, arousal]
-  prepare_events:
+  prepare_annotations:
     name: sleepwalker.training.callbacks.map_events
     mapping:
       n1: sleep
@@ -57,21 +54,26 @@ data:
       rem: sleep
       arousal: arousal
   prepare_target:
-    name: sleepwalker.trainer.utils.targets.prepare_multiclass_target
-    target_classes: [no_arousal, arousal]
-    target_resolution: 30s
-    filters:
-      - columns: [sleep]
-        percentage: 1.0
-        mode: min
+    name: sleepwalker.trainer.utils.targets.prepare_target
+output_contract:
+  type: single-head-multiclass
+  classes: [no_arousal, arousal]
+  default: no_arousal
+  sequence_len: 1
+  step: 30s
+  offset: 0s
+  filters:
+    - columns: [sleep]
+      percentage: 1.0
+      mode: min
 ```
 
-`prepare_events` defines the available task intervals; `prepare_target` decides which windows are valid and assigns their output class. The positive overlap threshold is a separate target setting. Keeping it explicit matters when two recipes use the same events but different window definitions.
+`prepare_annotations` defines the available task intervals; `prepare_target` decides which windows are valid and assigns their output class. The positive overlap threshold is a separate target setting. Keeping it explicit matters when two recipes use the same events but different window definitions.
 
 For Python callers, bind an ordinary function with the shared callback signature:
 
 ```python
-def prepare_events(label_df, label_extra_df):
+def prepare_annotations(label_df, label_extra_df, patient):
     def transform(events):
         result = events.copy()
         result.loc[result["Label"].isin(["n1", "n2", "n3", "rem"]), "Label"] = "sleep"
@@ -82,13 +84,13 @@ def prepare_events(label_df, label_extra_df):
     return primary, alternate
 ```
 
-Pass it as the dataset's `prepare_events` argument. Each annotator is transformed independently using its own evidence. `None` as the callback means identity transformation. Returning `None` from a configured callback rejects the recording; an empty prepared primary also excludes it. An unavailable alternate remains `None`, and an available empty alternate remains an empty DataFrame. Exceptions and invalid schemas are processing errors.
+Pass it as the dataset's `prepare_annotations` argument. Each annotator is transformed independently using its own evidence. `None` as the callback means identity transformation. Returning `None` from a configured callback rejects the recording; an empty prepared primary also excludes it. An unavailable alternate remains `None`, and an available empty alternate remains an empty DataFrame. Exceptions and invalid schemas are processing errors.
 
 ## Measurements and method-specific rules
 
-Optional metadata is available to `prepare_events` before core projection. DRIVEN uses `desaturation_drop_pp` to associate hypopneas with at least a 3 percentage-point desaturation or a nearby arousal. Its latest-pending matching rule, unknown-evidence handling, and mapping are together in `models.DRIVEN`; this is a DRIVEN protocol choice, not an implicit reader behavior. See the [DRIVEN source and recipe](https://github.com/sleepwalker-team/models/tree/main/literature/osa/driven).
+Optional metadata is available to `prepare_annotations`. DRIVEN uses `desaturation_drop_pp` to associate hypopneas with at least a 3 percentage-point desaturation or a nearby arousal. Its latest-pending matching rule, unknown-evidence handling, and mapping are together in `models.DRIVEN`; this is a DRIVEN protocol choice, not an implicit reader behavior. See the [DRIVEN source and recipe](https://github.com/sleepwalker-team/models/tree/main/literature/osa/driven).
 
-DRIVEN's `models.DRIVEN.prepare_target` callback checks sleep coverage and unknown hypopneas over the first 30 seconds, before delegating to the generic multitask builder. The final 25 seconds supplies future SpO2 context. These method-specific eligibility rules are not fields in the generic multitask configuration.
+DRIVEN recipes declare sleep coverage and unknown-hypopnea eligibility in each output's `filters`. The generic contract target callback checks these rules over the supervised 30-second interval; the remaining 25 seconds supplies future SpO2 context. The filters travel with the output contract into evaluation.
 
 A reader's support for `desaturation` does not guarantee amplitude measurements. A recipe must distinguish a missing measurement column from an unavailable individual value. DRIVEN can error or reject a recording when the column is absent; missing values within a present column can leave hypopneas unknown and masked. Never infer a drop from source-label text in the task callback or substitute zero.
 
@@ -137,7 +139,7 @@ Consumers validate the optional fields they need and distinguish an absent colum
 
 ## Mapping and sleep policies
 
-`sleepwalker.training.callbacks.map_events(label_df, label_extra_df, *, mapping, remove_unmapped=True)` applies the same dictionary to both available annotators independently. It is also exported through `sleepwalker.datasets.utils.map_events` for configuration use. It preserves metadata and returns independent tables. With `remove_unmapped=False`, unmatched labels retain their meaning. An unavailable alternate remains `None`; an empty available alternate remains an empty table. Mapping neither creates fallback intervals nor discovers class order.
+`sleepwalker.training.callbacks.map_events(label_df, label_extra_df, patient=None, *, mapping, remove_unmapped=True)` applies the same dictionary to both available annotators independently. It preserves metadata and returns independent tables. With `remove_unmapped=False`, unmatched labels retain their meaning. An unavailable alternate remains `None`; an empty available alternate remains an empty table. Mapping neither creates fallback intervals nor discovers class order.
 
 `merge_event_intervals(events, labels=...)` unions overlapping intervals for each selected label. Touching endpoints remain separate by default. Optional scalar metadata survives only when all contributing rows agree, including missingness; conflicting values become missing rather than inheriting an arbitrary measurement. The result retains unselected events individually and sorts chronologically. Merged duration is always derived from the resulting endpoints.
 

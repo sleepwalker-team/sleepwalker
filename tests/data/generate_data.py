@@ -11,17 +11,18 @@ Generate synthetic EDF dataset for testing.
 - Sleep stages: random labels per 30s interval -> written to text files (stages.txt, extra_stages.txt)
 """
 
-import os
-import numpy as np
 import datetime
+import os
+
+import numpy as np
 import pyedflib
+
 
 def make_signal(freq_hz, duration_s, rng):
     """Generate random noise signal for one channel."""
     n_samples = int(freq_hz * duration_s)
     sig = rng.normal(loc=0, scale=50, size=n_samples).astype(np.float64)
-    sig = sig / np.std(sig) * 50.0
-    return sig
+    return sig / np.std(sig) * 50.0
 
 def write_edf(file_path, channels, fs_map, phys_limits, duration_s, rng):
     """Write EDF file with given channels."""
@@ -32,7 +33,7 @@ def write_edf(file_path, channels, fs_map, phys_limits, duration_s, rng):
     for ch in channels:
         fs = fs_map[ch]
         sig = make_signal(fs, duration_s, rng)
-        
+
         phys_min, phys_max = phys_limits[ch]
         signals.append(sig)
         ch_info.append({

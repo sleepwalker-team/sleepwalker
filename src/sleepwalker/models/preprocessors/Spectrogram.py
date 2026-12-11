@@ -1,9 +1,9 @@
 """Short-time Fourier transform preprocessor."""
 
 import torch
-import torch.nn.functional as F
 
 from sleepwalker.models.preprocessors.Preprocessor import Preprocessor
+
 
 class Spectrogram(Preprocessor):
     """Convert time-domain inputs into log-magnitude spectrograms.
@@ -22,7 +22,7 @@ class Spectrogram(Preprocessor):
         log_scale: ``"log1p"`` or decibel magnitude ``"db"``.
     """
 
-    def __init__(self, n_fft=256, hop_length=64, win_length=None, epoch_len_samples=None, center=True, drop_dc=False, preserve_epochs=False, log_scale="log1p", channels=None):
+    def __init__(self, n_fft: int = 256, hop_length: int = 64, win_length: int | None = None, epoch_len_samples: int | None = None, center: bool = True, drop_dc: bool = False, preserve_epochs: bool = False, log_scale: str = "log1p", channels: list[int] | None = None) -> None:
         super().__init__(channels=channels)
         self.n_fft = n_fft
         self.hop_length = hop_length
@@ -40,17 +40,16 @@ class Spectrogram(Preprocessor):
         # register_buffer keeps it on the correct device automatically
         window = torch.hamming_window(self.win_length, periodic=False)
         self.register_buffer("window", window)
- 
-    def _update(self, data: torch.Tensor):
+
+    def update_selected(self, data: torch.Tensor) -> None:
         """No-op warmup hook because spectrogram extraction is stateless."""
-        pass
 
     def requires_warmup(self) -> bool:
         """Return whether this preprocessor requires warmup."""
         return False
 
     @torch.inference_mode()
-    def _transform(self, data: torch.Tensor) -> torch.Tensor:
+    def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
         """Convert batched signals into batched spectrogram tensors.
 
         Args:
@@ -113,7 +112,7 @@ class Spectrogram(Preprocessor):
 #         self.hop_length = hop_length
 #         self.win_length = win_length
 #         self.epoch_len_samples = epoch_len_samples
-    
+
 #         if self.win_length is None:
 #             self.window = torch.hamming_window(self.n_fft)
 #         else:
@@ -131,7 +130,7 @@ class Spectrogram(Preprocessor):
 #         B, T, D = x.shape
 #         if self.window.device != x.device:
 #             self.window = self.window.to(x.device)
-        
+
 #         if self.epoch_len_samples is not None:
 #             L = T // self.epoch_len_samples
 #             x = x.view(B * L, self.epoch_len_samples, D)
@@ -149,4 +148,4 @@ class Spectrogram(Preprocessor):
 #         # D:  Number of channels
 #         print(specs.shape)
 #         return specs
-    
+

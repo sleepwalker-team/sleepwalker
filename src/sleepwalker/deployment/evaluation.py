@@ -1,26 +1,43 @@
 """Shared dataset, metric, coverage, and dependency evaluation helpers."""
 
 import copy
-from functools import partial
 import json
+from collections.abc import Callable, Mapping
+from functools import partial
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import confusion_matrix
 import torch
+from sklearn.metrics import confusion_matrix
 
-from sleepwalker.config import apply_patient_filter, build_callback, build_channel, build_value, import_name
+from sleepwalker.config import (
+    apply_patient_filter,
+    build_callback,
+    build_channel,
+    build_value,
+    import_name,
+    read_yaml,
+    select_fold,
+)
+from sleepwalker.core.signal import read_edf_meta
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
-from sleepwalker.core.signal import read_edf_meta
+from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.deployment.package import PackagedModel
+from sleepwalker.metrics import (
+    accuracy_from_confusion_matrix,
+    cohen_kappa_from_confusion_matrix,
+    f1_per_class_from_confusion_matrix,
+    precision_from_confusion_matrix,
+    probability_metrics,
+    recall_from_confusion_matrix,
+    support_from_confusion_matrix,
+)
 from sleepwalker.prediction_transforms import apply_pipeline
-from sleepwalker.metrics import accuracy_from_confusion_matrix, cohen_kappa_from_confusion_matrix, f1_per_class_from_confusion_matrix, precision_from_confusion_matrix, recall_from_confusion_matrix, support_from_confusion_matrix, probability_metrics
 from sleepwalker.trainer.utils.disk import NumpyEncoder
-from sleepwalker.trainer.utils.splits import fold_names, load_files
-from sleepwalker.trainer.utils.targets import normalize_multitask_config, prepare_multitask_target, prepare_single_target
+from sleepwalker.trainer.utils.targets import prepare_target
 from sleepwalker.utils import logger
 
 
@@ -60,14 +77,11 @@ def resolve_entry_files(package: PackagedModel, entry: Mapping[str, Any]) -> tup
     if ("files" in entry) == ("split" in entry):
         raise ValueError(f"Dataset '{entry['label']}' must use exactly one of files or split.")
     if "files" in entry:
-        return load_files(entry["files"]), None
+        return read_yaml(entry["files"])["files"], None
     split = entry["split"]
-    selected_fold = split.get("fold", package_fold(package))
-    available_folds = fold_names(split["file"])
-    if selected_fold is None and len(available_folds) == 1:
-        selected_fold = available_folds[0]
-    files = load_files(split["file"], fold=selected_fold, partition=str(split.get("partition", "test")))
-    return files, selected_fold
+    manifest = read_yaml(split["file"])
+    fold = select_fold(manifest, split.get("fold", package_fold(package)))
+    return manifest["folds"][fold][split.get("partition", "test")], fold
 
 
 def build_dataset_arguments(spec: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -84,36 +98,21 @@ def build_dataset_arguments(spec: Mapping[str, Any]) -> tuple[str, dict[str, Any
     return name, arguments
 
 
-def build_evaluation_target(package: PackagedModel, entry: Mapping[str, Any], annotation_labels: list[str]):
-    options = copy.deepcopy(entry.get("target", {}))
-    contract = package.classification_contract
+def build_evaluation_target(package: PackagedModel, entry: Mapping[str, Any], annotation_labels: list[str]) -> Callable:
+    contract = copy.deepcopy(package.output_contract)
     if contract is None:
         raise TypeError(f"Package '{package.name}' does not contain a classifier.")
-    if contract["type"] == "single-head-multiclass":
-        classes = list(contract["classes"])
-        missing = sorted(set(classes) - set(annotation_labels))
-        if len(missing) > 1:
-            raise ValueError(f"Dataset '{entry['label']}' annotation_labels is missing multiple output classes {missing}.")
-        return partial(prepare_single_target, target_classes=classes, sequence_len=int(contract["sequence_len"]), target_resolution=contract["target_resolution"], target_offset=contract.get("target_offset", "0s"), annotation_labels=annotation_labels, allow_invalid=True, **options)
-    task_config = {
-        task: {
-            "labels": list(spec["classes"]),
-            "sequence_len": int(spec["n_steps"]),
-            "target_resolution": spec["target_resolution"],
-            "target_offset": spec["target_offset"],
-            "default": spec["default"],
-            "percentage": float(spec["percentage"]),
-            "soft_boundaries": bool(spec["soft_boundaries"]),
-            "step_mask": None,
-        }
-        for task, spec in contract["tasks"].items()
-    }
-    unknown_tasks = sorted(set(options) - set(task_config))
-    if unknown_tasks:
-        raise ValueError(f"Dataset '{entry['label']}' target overrides refer to unknown tasks {unknown_tasks}.")
-    for task_name, task_options in options.items():
-        task_config[task_name].update(task_options)
-    return partial(prepare_multitask_target, task_config=normalize_multitask_config(task_config), annotation_labels=annotation_labels, allow_partial=True)
+    options = entry.get("target", {})
+    tasks = contract["tasks"] if contract["type"] == "multitask" else {package.task: contract}
+    overrides = options if contract["type"] == "multitask" else {package.task: options}
+    if set(overrides) - set(tasks):
+        raise ValueError("Evaluation target overrides refer to unknown tasks.")
+    for task, policy in overrides.items():
+        if set(policy) - {"default", "percentage", "soft_boundaries", "step_mask", "filters"}:
+            raise ValueError("Evaluation may override annotation policy, but not output geometry.")
+        tasks[task].update(policy)
+    validate_output_contract(contract)
+    return partial(prepare_target, output_contract=contract, annotation_labels=annotation_labels, allow_invalid=True)
 
 
 def validate_dataset_entry(entry: Mapping[str, Any]) -> None:
@@ -128,9 +127,9 @@ def validate_dataset_entry(entry: Mapping[str, Any]) -> None:
         raise ValueError("data.datasets must be a non-empty mapping of tasks to complete specifications.")
 
 
-def build_explicit_dataset(spec: Mapping[str, Any]):
+def build_explicit_dataset(spec: Mapping[str, Any]):  # noqa: ANN201
     """Construct YAML preprocessing directly; never inherit package settings."""
-    required = {"name", "channels", "sample_frequency", "total_input", "stride", "resample_type"}
+    required = {"name", "channels", "sample_frequency", "offset_left", "offset_right", "stride", "resample_type"}
     missing = sorted(required - set(spec))
     if missing:
         raise ValueError(f"Evaluation dataset must explicitly specify {missing}.")
@@ -146,7 +145,7 @@ def build_explicit_dataset(spec: Mapping[str, Any]):
     return import_name(dataset_name)(**arguments)
 
 
-def prepare_dataset(package: PackagedModel, entry: Mapping[str, Any]):
+def prepare_dataset(package: PackagedModel, entry: Mapping[str, Any]) -> tuple:
     validate_dataset_entry(entry)
     if isinstance(package.dataset, PairedDataset):
         if "datasets" not in entry or set(entry["datasets"]) != set(package.dataset.datasets):
@@ -178,7 +177,7 @@ def prepare_dataset(package: PackagedModel, entry: Mapping[str, Any]):
     return dataset, patients, selected_fold
 
 
-def write_record(handle, record: Mapping[str, Any]) -> None:
+def write_record(handle, record: Mapping[str, Any]) -> None:  # noqa: ANN001
     handle.write(json.dumps(record, ensure_ascii=False, cls=NumpyEncoder) + "\n")
 
 
@@ -225,8 +224,8 @@ def mean_patient_metrics(values: list[dict[str, Any]], classes: list[str]) -> di
     fields = ["accuracy", "f1_micro", "f1_macro", "cohen_kappa", "precision_macro", "recall_macro", "sensitivity_macro", "auroc_macro", "average_precision_macro"]
     result = {field: float(np.mean([value[field] for value in values])) if values and all(value.get(field) is not None for value in values) else None for field in fields}
     result["n_patients"] = len(values)
-    result["probability_mean_policy"] = "all_evaluated_patients; undefined constituent yields null"
-    result["per_class"] = {
+    result["probability_mean_policy"] = "all_evaluated_patients; undefined constituent yields null"  # pyright: ignore[reportArgumentType]
+    result["per_class"] = {  # pyright: ignore[reportArgumentType]
         name: {
             field: float(np.mean([value["per_class"][name][field] for value in values])) if values and all(value["per_class"][name].get(field) is not None for value in values) else None
             for field in ["precision", "recall", "sensitivity", "f1", "auroc", "average_precision"]
@@ -237,7 +236,7 @@ def mean_patient_metrics(values: list[dict[str, Any]], classes: list[str]) -> di
 
 
 def task_classes(package: PackagedModel) -> dict[str, list[str]]:
-    contract = package.classification_contract
+    contract = package.output_contract
     if contract is None:
         raise TypeError(f"Package '{package.name}' does not contain a classifier.")
     if contract["type"] == "single-head-multiclass":
@@ -248,15 +247,15 @@ def task_classes(package: PackagedModel) -> dict[str, list[str]]:
 
 
 def task_resolutions(package: PackagedModel) -> dict[str, pd.Timedelta]:
-    contract = package.classification_contract
+    contract = package.output_contract
     if contract is None:
         raise TypeError(f"Package '{package.name}' has no classification contract.")
     if contract["type"] == "single-head-multiclass":
-        return {str(package.task): pd.to_timedelta(contract["target_resolution"]) / int(contract["sequence_len"])}
-    return {task: pd.to_timedelta(spec["target_resolution"]) for task, spec in contract["tasks"].items()}
+        return {str(package.task): pd.to_timedelta(contract["step"])}
+    return {task: pd.to_timedelta(spec["step"]) for task, spec in contract["tasks"].items()}
 
 
-def expected_windows_by_patient(dataset) -> dict[str, int]:
+def expected_windows_by_patient(dataset: Any) -> dict[str, int]:
     return {str(file.path): int(upper - lower) for file, lower, upper in zip(dataset.edf_files, dataset.lower_bounds, dataset.upper_bounds)}
 
 
@@ -268,12 +267,12 @@ def predict_package(package: PackagedModel, data: Mapping[str, Any], test: Mappi
     expected = expected_windows_by_patient(dataset)
     predictions, received = package.predict_dataset(dataset, batch_size=int(test.get("batch_size", 64)), num_workers=int(test.get("num_workers_dataloader", 0)), n_repeat=1, device=device, seed=seed, rejection_strategy="none", progress=True, progress_label=progress_label, return_received_windows=True)
     if prediction_output is not None:
-        write_prediction_feather(prediction_output, predictions)
+        write_prediction_feather(prediction_output, predictions)  # pyright: ignore[reportArgumentType]
     coverage = {}
     for patient in patients:
         patient = str(patient)
         expected_count = int(expected.get(patient, 0))
-        received_count = int(received.get(patient, 0))
+        received_count = int(received.get(patient, 0))  # pyright: ignore[reportAttributeAccessIssue]
         missing = max(0, expected_count - received_count) if expected_count else 0
         coverage[patient] = {
             "initialized": patient in expected,
@@ -285,12 +284,12 @@ def predict_package(package: PackagedModel, data: Mapping[str, Any], test: Mappi
     package.model.to("cpu")
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
-    return predictions, coverage, task_resolutions(package), [str(patient) for patient in patients]
+    return predictions, coverage, task_resolutions(package), [str(patient) for patient in patients]  # pyright: ignore[reportReturnType]
 
 
 def merged_active_intervals(frame: pd.DataFrame, resolution: pd.Timedelta, active_classes: list[str]) -> tuple[np.ndarray, np.ndarray]:
-    probability_columns = [column for column in frame if column.startswith("prob__")]
-    classes = [column.removeprefix("prob__") for column in probability_columns]
+    probability_columns = [column for column in frame if column.startswith("prob__")]  # pyright: ignore[reportAttributeAccessIssue]
+    classes = [column.removeprefix("prob__") for column in probability_columns]  # pyright: ignore[reportAttributeAccessIssue]
     predictions = np.asarray(classes, dtype=object)[frame[probability_columns].to_numpy(dtype=float).argmax(axis=1)]
     active = np.isin(predictions, active_classes)
     starts = frame.loc[active, "time"].astype("int64").to_numpy()
@@ -332,7 +331,7 @@ def condition_endpoint(child: pd.DataFrame, parent: pd.DataFrame, *, child_resol
     child_ends = child_starts + int(child_resolution.value)
     active_duration = active_duration_at(child_ends, starts, ends) - active_duration_at(child_starts, starts, ends)
     active = active_duration >= int(child_resolution.value * minimum_coverage)
-    probability_columns = [column for column in result if column.startswith("prob__")]
+    probability_columns = [column for column in result if column.startswith("prob__")]  # pyright: ignore[reportAttributeAccessIssue]
     default_column = f"prob__{target_default}"
     result.loc[~active, probability_columns] = 0.0
     result.loc[~active, default_column] = 1.0
@@ -368,7 +367,7 @@ def validate_dependencies(specs: list[Mapping[str, Any]], classes_by_task: Mappi
         raise ValueError("Dependency graph contains duplicate edges.")
 
     children = {task: [] for task in tasks}
-    indegree = {task: 0 for task in tasks}
+    indegree = dict.fromkeys(tasks, 0)
     for source, target in edges:
         children[source].append(target)
         indegree[target] += 1
@@ -395,7 +394,7 @@ def apply_dependency_graph(frames: Mapping[str, pd.DataFrame], resolutions: Mapp
     return result
 
 
-def evaluate_predictions(handle, package, dataset, predictions, analyses, *, dataset_label, fold, n_patients_requested):
+def evaluate_predictions(handle, package: Any, dataset: Any, predictions: pd.DataFrame, analyses: list, *, dataset_label: str, fold, n_patients_requested: int) -> None:  # noqa: ANN001
     """Analyze complete patient timelines and write patient/pooled JSONL metrics.
 
     Prediction, target preparation and cohort selection happen before this call.
@@ -442,7 +441,7 @@ def evaluate_predictions(handle, package, dataset, predictions, analyses, *, dat
         logger.progress_close()
 
 
-def analyze_patient(predictions, resolutions, classes_by_task, pipeline, dependencies, patient=""):
+def analyze_patient(predictions: pd.DataFrame, resolutions: dict[str, Any], classes_by_task: dict[str, Any], pipeline: list, dependencies: list, patient: str = "") -> dict[str, Any]:
     """Analyze one system timeline, then apply cross-task dependencies."""
     frames = {}
     for task, classes in classes_by_task.items():

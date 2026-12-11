@@ -1,15 +1,18 @@
 from __future__ import annotations
-from datetime import datetime, timedelta
+
+from typing import Any
 
 import pandas as pd
-from .Basedataset import BaseDataset  
+
 from sleepwalker.datasets.events import decode_event_labels
+
+from .Basedataset import BaseDataset
 
 STAGES_EVENT_LABELS = {'wake': 'wake', 'w': 'wake', 'n1': 'n1', 'n2': 'n2', 'n3': 'n3', 'r': 'rem', 'rem': 'rem', 'no stage': 'unscored', 'u': 'unscored', 'arousal': 'arousal', 'apnea': 'apnea', 'hypopnea': 'hypopnea', 'desaturation': 'desaturation', 'obstructive apnea': 'obstructive_apnea', 'central apnea': 'central_apnea', 'mixed apnea': 'mixed_apnea'}
 
 
 class Stages(BaseDataset):
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
 
     def supported_events(self) -> list[str]:
@@ -40,9 +43,8 @@ class Stages(BaseDataset):
         for t in df["start time"].astype(str).str.strip():
             try:
                 time = pd.to_datetime(t, format="%H:%M:%S").time()
-            except ValueError:
-                # fallback: sometimes single-digit hour/minute
-                time = pd.to_datetime(t, format="%H:%M:%S", errors="coerce").time()
+            except ValueError as error:
+                raise ValueError(f"Invalid start time {t!r} in {annot_path}.") from error
             ts = pd.Timestamp.combine(current_date, time)
 
             # detect day rollover (e.g., 23:59 → 00:00)

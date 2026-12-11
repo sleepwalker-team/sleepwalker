@@ -69,15 +69,9 @@ Sleepwalker does not currently expose a public dataset-download function. See th
     options:
       show_root_heading: false
 
-### `prepare_multiclass_target()` {#prepare-multiclass-target}
+### `prepare_target()` {#prepare-target}
 
-::: sleepwalker.trainer.utils.targets.prepare_multiclass_target
-    options:
-      show_root_heading: false
-
-### `prepare_multitask_target()` {#prepare-multitask-target}
-
-::: sleepwalker.trainer.utils.targets.prepare_multitask_target
+::: sleepwalker.trainer.utils.targets.prepare_target
     options:
       show_root_heading: false
 
@@ -92,7 +86,7 @@ Sleepwalker does not currently expose a public dataset-download function. See th
         - fit
         - predict
         - test
-        - classification_contract
+        - output_contract
 
 ### `RunCfg` {#run-cfg}
 
@@ -112,9 +106,11 @@ Sleepwalker does not currently expose a public dataset-download function. See th
     options:
       show_root_heading: false
 
-### Patient callbacks {#patient-callbacks}
+### Annotation callbacks {#annotation-callbacks}
 
-::: sleepwalker.training.callbacks.prepare_patient_events
+::: sleepwalker.training.callbacks.map_events
+
+::: sleepwalker.training.callbacks.filter_and_trim_events
 
 ### `class_weights_for_loss()` {#class-weights-for-loss}
 
@@ -166,9 +162,9 @@ See [Optional telemetry](../how-to/runcfg-cli.md#optional-telemetry) for native 
     options:
       show_root_heading: false
 
-### `load_packaged_model()` {#load-packaged-model}
+### `PackagedModel.load()` {#load-packaged-model}
 
-::: sleepwalker.deployment.package.load_packaged_model
+::: sleepwalker.deployment.package.PackagedModel.load
 
 ### `save_packaged_model()` {#save-packaged-model}
 

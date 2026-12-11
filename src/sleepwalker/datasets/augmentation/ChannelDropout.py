@@ -1,5 +1,8 @@
+from typing import Any
+
 import numpy as np
 import pandas as pd
+
 
 class ChannelDropout:
     """Randomly drop entire channels (columns) with probability ``p``.
@@ -12,7 +15,7 @@ class ChannelDropout:
         p: Probability that a given channel is dropped.
     """
 
-    def __init__(self, p=0.5, **kwargs):
+    def __init__(self, p: float = 0.5, **kwargs: Any) -> None:
         self.p = p
 
     def __call__(self, X: pd.DataFrame) -> pd.DataFrame:

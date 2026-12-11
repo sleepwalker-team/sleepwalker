@@ -1,10 +1,12 @@
 """Running mean/variance normalization preprocessor."""
 
 import torch
+
 from sleepwalker.models.preprocessors.Preprocessor import Preprocessor
 
+
 class Normalize(Preprocessor):
-    def __init__(self, channels=None, stat_dims=None):
+    def __init__(self, channels: list[int] | None = None, stat_dims: list[int] | None = None) -> None:
         """
         Normalize features using running mean and variance estimates.
         The implementation maintains incremental statistics during warmup and then
@@ -18,13 +20,13 @@ class Normalize(Preprocessor):
         self.register_buffer("count", torch.tensor(0, dtype=torch.long))
         self.stat_dims = stat_dims
 
-    def _reduce_dims(self, ndim):
+    def reduction_dims(self, ndim: int) -> tuple:
         if self.stat_dims is None:
             return (0,)
-        stat = set(d % ndim for d in self.stat_dims)
+        stat = {d % ndim for d in self.stat_dims}
         return tuple(d for d in range(ndim) if d not in stat)
 
-    def _expand_for_broadcast(self, t, ndim):
+    def expand_for_broadcast(self, t: torch.Tensor, ndim: int) -> torch.Tensor:
         """Reshape t from stat_dims shape to ndim-dimensional shape with 1s at reduce dims."""
         if self.stat_dims is None:
             return t  # trailing dims right-align correctly without reshaping
@@ -33,9 +35,9 @@ class Normalize(Preprocessor):
             shape[d] = t.shape[i]
         return t.reshape(shape)
 
-    def _update(self, data: torch.Tensor):
+    def update_selected(self, data: torch.Tensor) -> None:
         """Update running mean and second-moment statistics from one batch."""
-        reduce_dims = self._reduce_dims(data.dim())
+        reduce_dims = self.reduction_dims(data.dim())
         batch_count = 1
         for d in reduce_dims:
             batch_count *= data.shape[d]
@@ -62,11 +64,11 @@ class Normalize(Preprocessor):
         """Return whether this preprocessor requires warmup."""
         return True
 
-    def _transform(self, data: torch.Tensor) -> torch.Tensor:
+    def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
         """Normalize a tensor using the accumulated running statistics."""
         if self.mean is not None and self.M2 is not None and self.count > 1:
             var = self.M2 / (self.count - 1)
-            mean = self._expand_for_broadcast(self.mean, data.dim())
-            std = self._expand_for_broadcast(var.sqrt(), data.dim())
+            mean = self.expand_for_broadcast(self.mean, data.dim())
+            std = self.expand_for_broadcast(var.sqrt(), data.dim())
             data = (data - mean) / (std + 1e-6)
         return data

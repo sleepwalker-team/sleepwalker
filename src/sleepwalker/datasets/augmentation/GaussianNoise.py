@@ -1,5 +1,8 @@
+from typing import Any
+
 import numpy as np
 import pandas as pd
+
 
 class GaussianNoise:
     """Add Gaussian noise directly in the time domain.
@@ -14,7 +17,7 @@ class GaussianNoise:
             deviation is ``sqrt(sigma)``.
     """
 
-    def __init__(self, mu=0, sigma=0.1, **kwargs):
+    def __init__(self, mu: int = 0, sigma: float = 0.1, **kwargs: Any) -> None:
         self.mu = mu
         self.sigma = sigma
 

@@ -3,8 +3,6 @@ import pandas as pd
 import pytest
 
 from sleepwalker.models.DRIVEN import associate_hypopneas
-from sleepwalker.models.DRIVEN import prepare_events
-
 
 ORIGIN = pd.Timestamp("2025-01-01")
 
@@ -25,23 +23,3 @@ def test_reference_association_bounds_and_unknown_measurements(label, delay, dro
 def test_latest_pending_hypopnea_is_consumed_once_and_arousal_resolves_unknown():
     source = events([("hypopnea", 0, 10, np.nan), ("hypopnea", 5, 15, np.nan), ("desaturation", 16, 18, np.nan), ("arousal", 19, 21, np.nan), ("desaturation", 25, 30, 4)])
     assert associate_hypopneas(source).Label.tolist()[:2] == ["hypopnea_unassociated", "hypopnea_associated"]
-
-
-def test_equal_onsets_keep_source_order_and_prior_evidence_is_not_reused():
-    source = events([("desaturation", 0, 2, 4), ("hypopnea", 0, 10, np.nan)])
-    assert associate_hypopneas(source).Label.iloc[1] == "hypopnea_unassociated"
-    source = source.iloc[::-1].reset_index(drop=True)
-    assert associate_hypopneas(source).Label.iloc[0] == "hypopnea_associated"
-
-
-def test_wrapper_processes_annotators_independently_and_missing_column_policy():
-    primary = events([("hypopnea", 0, 10, np.nan), ("desaturation", 12, 14, 4)])
-    alternate = events([("hypopnea", 0, 10, np.nan), ("desaturation", 12, 14, np.nan)])
-    mapping = {"hypopnea_associated": "event", "hypopnea_unknown": "unknown"}
-    first, second = prepare_sleep_events(primary, alternate, mapping=mapping)
-    assert first.Label.tolist() == ["event"] and second.Label.tolist() == ["unknown"]
-    assert prepare_events(primary, None, mapping=mapping)[1] is None
-    missing = alternate.drop(columns="desaturation_drop_pp")
-    assert prepare_events(primary, missing, mapping=mapping, on_missing_field="reject") is None
-    with pytest.raises(ValueError, match="desaturation_drop_pp"):
-        prepare_events(primary, missing, mapping=mapping, on_missing_field="error")

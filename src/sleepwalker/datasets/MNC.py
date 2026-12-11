@@ -1,12 +1,14 @@
 import os
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
 
 import pandas as pd
+import xmltodict as xtd
+
 from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.events import decode_event_labels
-from sleepwalker.utils import logger
-from pathlib import Path
-import xmltodict as xtd
-from datetime import datetime, timedelta
+
 
 def read_mnc(xml_path: str, start_date: datetime) -> pd.DataFrame:
     """
@@ -21,7 +23,7 @@ def read_mnc(xml_path: str, start_date: datetime) -> pd.DataFrame:
         DataFrame with columns:
             ['Label', 'Start', 'End', 'Duration', 'Starttime', 'Endtime']
     """
-    with open(xml_path, "r") as f:
+    with open(xml_path) as f:
         doc = xtd.parse(f.read())
 
     ann = doc.get("Annotations", {})
@@ -63,10 +65,10 @@ def read_mnc(xml_path: str, start_date: datetime) -> pd.DataFrame:
 
     return df[["Label", "Starttime", "Endtime", "Duration", "SourceLabel"]]
 
-def read_xml(fpath, start_date):
+def read_xml(fpath: str, start_date: pd.Timestamp) -> pd.DataFrame:
     name = Path(fpath).name.split(".edf")[0]
     folder = Path(fpath).parent
-    
+
     xml_path = os.path.join(folder, f"{name}.xml")
     xml_df = read_mnc(xml_path, start_date)
 
@@ -74,7 +76,7 @@ def read_xml(fpath, start_date):
 
     if len(xml_df) == 0:
         raise ValueError(f"Cannot read XML file for {xml_path}. File is empty?")
-    
+
     return xml_df
 
 MNC_EVENT_LABELS = {"wake": "wake", "nrem1": "n1", "nrem2": "n2", "nrem3": "n3", "rem": "rem", "9": "unscored"}
@@ -89,7 +91,7 @@ class MNC(BaseDataset):
     Dataset Summary
         Summary of core statistics for this dataset.
 
-        n_patients: 78 
+        n_patients: 78
         Durations:
             min     : 0 days 06:30:17
             max     : 0 days 11:09:19
@@ -137,7 +139,7 @@ class MNC(BaseDataset):
             36. ECG3                 1.4%
 
         Classes:
-            - 
+            -
             - 9
             - nrem1
             - nrem2
@@ -147,18 +149,18 @@ class MNC(BaseDataset):
 
     """
 
-    def __init__(self, 
-            **kwargs
-        ): 
+    def __init__(self,
+            **kwargs: Any
+        ) -> None:
         super().__init__(**kwargs)
 
-    def has_extra_target(self):
+    def has_extra_target(self) -> bool:
         return False
 
     def supported_events(self) -> list[str]:
         return list(dict.fromkeys([*MNC_EVENT_LABELS.values(), "other"]))
 
-    def get_event_df(self, fpath, start_date):
-        df = read_xml(fpath, start_date)
+    def get_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
+        df = read_xml(edf_path, start_datetime)
 
         return decode_event_labels(df, mapping=MNC_EVENT_LABELS)

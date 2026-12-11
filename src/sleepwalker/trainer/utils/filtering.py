@@ -2,20 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from functools import partial
-from typing import Optional, Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 
-def _summarize_sleep_time(
+def summarize_sleep_time(
     patient: str,
-    label_df: Optional[pd.DataFrame],
+    label_df: pd.DataFrame | None,
     *,
     sleep_labels: tuple[str, ...],
-    **_kwargs,
-) -> Optional[dict[str, float | str]]:
+    **_kwargs: Any,
+) -> dict[str, float | str] | None:
     if label_df is None or len(label_df) == 0:
         return None
     required = {"Starttime", "Endtime", "Label"}
@@ -29,7 +30,7 @@ def _summarize_sleep_time(
 
 def filter_patients_by_sleep_time(
     patients: Sequence[str],
-    dataset,
+    dataset: Any,
     sleep_labels: Sequence[str],
     quantile: float,
     num_workers: int,
@@ -43,7 +44,7 @@ def filter_patients_by_sleep_time(
         return patients
     stats = dataset.get_patient_stats(
         patients,
-        partial(_summarize_sleep_time, sleep_labels=tuple(sleep_labels)),
+        partial(summarize_sleep_time, sleep_labels=tuple(sleep_labels)),
         num_workers=num_workers,
     )
     if len(stats) < 3 or "sleep_seconds" not in stats.columns:
@@ -57,10 +58,10 @@ def filter_patients_by_sleep_time(
 
 
 def trim_event(
-    label_df: Optional[pd.DataFrame],
-    label_extra_df: Optional[pd.DataFrame],
+    label_df: pd.DataFrame | None,
+    label_extra_df: pd.DataFrame | None,
     keep_events: Sequence[str] | None = None,
-) -> Optional[tuple[Optional[pd.DataFrame], Optional[pd.DataFrame]]]:
+) -> tuple[pd.DataFrame | None, pd.DataFrame | None] | None:
     """Trim leading/trailing rows until retained events occur.
 
     Keeps the interval from the first row whose label is in `keep_events`
@@ -84,10 +85,9 @@ def trim_event(
     if keep_events is None:
         keep_mask = ~label_df["Label"].isin({"wake", "wach"})
     else:
-        keep_events = set(keep_events)
         if not keep_events:
             return None
-        keep_mask = label_df["Label"].isin(keep_events)
+        keep_mask = label_df["Label"].isin(set(keep_events))
     if not keep_mask.any():
         return None
 
@@ -107,7 +107,7 @@ def trim_event(
             & (label_extra_df["Starttime"] < upper)
         ]
 
-        if len(label_extra_df) > 0:
+        if len(label_extra_df) > 0:  # pyright: ignore[reportArgumentType]
             label_extra_df["Starttime"] = label_extra_df["Starttime"].clip(
                 lower=lower, upper=upper
             )

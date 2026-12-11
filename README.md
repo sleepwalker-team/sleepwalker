@@ -42,9 +42,9 @@ In this quick tour we score a recording and train a model with only a few lines 
 Load a trusted model package and call `predict_patient()`:
 
 ```python
-from sleepwalker.deployment import load_packaged_model
+from sleepwalker.deployment import PackagedModel
 
-package = load_packaged_model("artifacts/sleep-staging", map_location="cpu")
+package = PackagedModel.load("artifacts/sleep-staging", map_location="cpu")
 predictions = package.predict_patient("recordings/night.edf", device="cpu")
 
 print(predictions[["time", "prediction"]].head())
@@ -57,33 +57,39 @@ print(predictions[["time", "prediction"]].head())
 Assemble a dataset, a model, and a trainer, wrap them in a `RunCfg`, and call `run()`:
 
 ```python
+from functools import partial
+
 import torch
 from sleepwalker.datasets.Basedataset import ChannelConfig, batch_collate
 from sleepwalker.datasets.SleepEDFx import SleepEDFx
-from sleepwalker.datasets.normalizer.EEGFilterNormalizer import EEGFilterNormalizer
+from sleepwalker.datasets.normalizer import ConvertUnit, EEGFilterNormalizer
 from sleepwalker.models.AttnSleep import AttnSleep
 from sleepwalker.trainer.MulticlassTrainer import MulticlassTrainer
 from sleepwalker.trainer.Run import RunCfg, run
+from sleepwalker.trainer.utils.targets import prepare_target
+from sleepwalker.training.callbacks import map_events
 
 classes = ["wake", "n1", "n2", "n3", "rem"]
+# One 30-second prediction, starting at the window anchor.
+output_contract = {"type": "single-head-multiclass", "classes": classes,
+                   "sequence_len": 1, "step": "30s", "offset": "0s"}
 
 dataset = SleepEDFx(
-    channels=[ChannelConfig("eeg", ["EEG Fpz-Cz"], unit="uV",
-                           preprocessors=[EEGFilterNormalizer(fs=100)])],
+    channels=[ChannelConfig("eeg", ["EEG Fpz-Cz"],
+                           preprocessors=[ConvertUnit("uV"), EEGFilterNormalizer(fs=100)])],
     sample_frequency=100,
-    event_mapping={"sleep stage w": "wake", "sleep stage 1": "n1",
-                   "sleep stage 2": "n2", "sleep stage 3": "n3",
-                   "sleep stage 4": "n3", "sleep stage r": "rem"},
-    total_input="30s",
+    offset_right="30s",
     stride="30s",
+    annotation_labels=classes,
+    prepare_annotations=partial(map_events, mapping={label: label for label in classes}),
+    prepare_target=partial(prepare_target, output_contract=output_contract),
 )
 dataset.initialize(["data/sleep-edfx/SC/sc4001e-PSG.edf"], num_workers=2)
 
 model = AttnSleep(n_channels=1, ts_len=3000, classes=classes)
 trainer = MulticlassTrainer(
     epochs=5,
-    classes=classes,
-    target_resolution="30s",
+    output_contract=output_contract,
     optimizer=lambda m: torch.optim.Adam(m.parameters(), lr=1e-3),
     loss_function=torch.nn.functional.cross_entropy,
 )
@@ -96,9 +102,13 @@ result = run(RunCfg(
     train_datasets=[dataset],
     val_datasets=[],
     test_datasets=[],
+    output_contract=output_contract,
+    deployment_dataset=dataset,
     batch_size=32,
     n_samples=4096,
+    num_workers_dataloader=2,
     collate_fn=batch_collate,
+    expert_task="sleep",
     package_path="artifacts/sleep-staging",
 ))
 ```
@@ -110,6 +120,7 @@ result = run(RunCfg(
 The identical run, expressed as a YAML config:
 
 ```bash
+sleepwalker check configs/examples/sleep_edfx_tutorial.yml   # find mistakes in the YAML
 sleepwalker dry   configs/examples/sleep_edfx_tutorial.yml   # smoke test: one epoch, capped data
 sleepwalker train configs/examples/sleep_edfx_tutorial.yml   # the real run
 ```

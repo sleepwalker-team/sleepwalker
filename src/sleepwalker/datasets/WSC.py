@@ -1,12 +1,15 @@
 from __future__ import annotations
-from datetime import datetime, timedelta
 
 import os
-from pathlib import Path
 import re
+from pathlib import Path
+from typing import Any
+
 import pandas as pd
-from .Basedataset import BaseDataset  
+
 from sleepwalker.datasets.events import decode_event_labels
+
+from .Basedataset import BaseDataset
 
 WSC_EVENT_LABELS = {'wake': 'wake', 'w': 'wake', 'n1': 'n1', 'n2': 'n2', 'n3': 'n3', 'r': 'rem', 'rem': 'rem', 'no stage': 'unscored', 'u': 'unscored'}
 
@@ -15,7 +18,7 @@ class WSC(BaseDataset):
     """
     Dataset Summary
     Summary of core statistics for this dataset.
-    n_patients: 49 
+    n_patients: 49
     Durations:
         min     : 0 days 00:19:30
         max     : 0 days 10:30:00
@@ -85,7 +88,7 @@ class WSC(BaseDataset):
         - r
         - w
     """
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
 
     def supported_events(self) -> list[str]:
@@ -95,7 +98,7 @@ class WSC(BaseDataset):
         folder = Path(edf_path).parent
         name = Path(edf_path).name.split(".edf")[0]
         annot_path = os.path.join(folder, f"{name}.allscore.txt")
-        
+
         # Read file as two columns: time + event description
         df = pd.read_csv(annot_path, sep="\t", engine="python", names=["time", "event"], comment="#")
         df["time"] = df["time"].str.strip()

@@ -9,8 +9,8 @@ inputs, and add verified checkpoint loading and Sleepwalker input metadata.
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -18,7 +18,6 @@ from torch import nn
 
 from sleepwalker.models.BaseModel import BaseModel, EmbeddingModel
 from sleepwalker.models.utils import resolve_checkpoint
-
 
 SOURCE = {
     "repository": "https://github.com/yang-ai-lab/OSF-Open-Sleep-FM",
@@ -30,7 +29,7 @@ SOURCE = {
 
 
 class OSFAttention(nn.Module):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.heads = 12
         self.scale = 64 ** -0.5
@@ -45,7 +44,7 @@ class OSFAttention(nn.Module):
 
 
 class OSFPreNorm(nn.Module):
-    def __init__(self, fn: nn.Module):
+    def __init__(self, fn: nn.Module) -> None:
         super().__init__()
         self.norm = nn.LayerNorm(768)
         self.fn = fn
@@ -55,7 +54,7 @@ class OSFPreNorm(nn.Module):
 
 
 class OSFFeedForward(nn.Module):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.net = nn.Sequential(nn.Linear(768, 3072), nn.GELU(), nn.Dropout(0.0), nn.Linear(3072, 768), nn.Dropout(0.0))
 
@@ -64,7 +63,7 @@ class OSFFeedForward(nn.Module):
 
 
 class OSFBlock(nn.Module):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.attn = OSFPreNorm(OSFAttention())
         self.ff = OSFPreNorm(OSFFeedForward())
@@ -75,7 +74,7 @@ class OSFBlock(nn.Module):
 
 
 class OSFBackbone(nn.Module):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.to_patch_embedding = nn.Conv2d(1, 768, kernel_size=(4, 64), stride=(4, 64), bias=False)
         # The released checkpoint contains this embedding, but does not use it.
@@ -123,7 +122,7 @@ class OSF(BaseModel, EmbeddingModel):
         RuntimeError: Released state cannot be loaded into the encoder.
     """
 
-    def __init__(self, *, preprocessors: list[nn.Module] | None = None, checkpoint: str | Path | None = None, allow_download: bool = False):
+    def __init__(self, *, preprocessors: list[nn.Module] | None = None, checkpoint: str | Path | None = None, allow_download: bool = False) -> None:
         super().__init__(preprocessors=[*([] if preprocessors is None else preprocessors), nn.Hardtanh(-6.0, 6.0)])
         self.input_channels = ["ECG", "EMG_Chin", "EMG_LLeg", "EMG_RLeg", "ABD", "THX", "NP", "SN", "EOG_E1_A2", "EOG_E2_A1", "EEG_C3_A2", "EEG_C4_A1"]
         self.n_channels = len(self.input_channels)

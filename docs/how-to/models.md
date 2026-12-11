@@ -72,10 +72,10 @@ The available preprocessors (`Spectrogram`, `WindowedSpectrogram`, `Normalize`, 
 | Many channels, temporal U-net | `USleep` | Built-in robust scaling for heterogeneous channels. |
 | Event tasks at fine resolution (apnea, desaturation) | `UTime` | Per-epoch output via `epoch_len`; used by the breathing configs. |
 | Self-supervised pretraining | `MaskedAutoencoder`, `CLSMaskedAutoencoder` | Reconstruction objectives; modality-keyed inputs (not `BaseModel`). |
-| Reuse a pretrained package as a backbone | `PackagedClassifierModel`, `PackagedSequenceClassifierModel` | Frozen encoder + trainable head; see below. |
+| Reuse a pretrained package as a backbone | `WindowClassifierModel`; `SleepFMClassifier` for SleepFM | Frozen encoder + trainable head; see below. |
 | Released foundation embeddings | `SleepFM`, `OSF` | Native model classes with verified weights; see [Use foundation models](foundation-models.md). |
 | One encoder, several task heads | `MultiTaskClassifierModel` | Shared features with a separate output contract per task; pairs with `MultiLabelTrainer`. |
-| Several packaged experts | `StackedClassifierModel` | Aligns native expert predictions and learns task corrections; pairs with `PairedDataset`. |
+| Several packaged experts | `ProbabilityCompositionModel` | Aligns native expert predictions and learns task corrections; pairs with `PairedDataset`. |
 
 All models are selected in YAML by fully qualified path, and the CLI injects `classes`, `ts_len`, `n_channels`, `sampling_frequency`, and `sequence_len` from the dataset context:
 
@@ -95,15 +95,15 @@ model:
 A trained or downloaded package can serve as the encoder of a new model instead of retraining from scratch:
 
 - [`SleepFM`](../reference/models.md#sleepfm) and [`OSF`](../reference/models.md#osf) use the same model interfaces, with optional released checkpoints. Export them with `save_packaged_model()` and a matching dataset; see [Use foundation models](foundation-models.md).
-- [`PackagedEmbeddingModel`](../reference/models.md#packaged-embedding-model) adapts other external encoders to the embedding API.
-- [`PackagedClassifierModel`](../reference/models.md#packaged-classifier-model) slides the package's native window over a longer input, calls `encoder.features()` per window (frozen by default), concatenates, and trains a linear or MLP head to `[B, S, K]` logits.
-- [`PackagedSequenceClassifierModel`](../reference/models.md#packaged-sequence-classifier-model) applies a position-wise head over the encoder's token sequence for per-step predictions.
+- [`WindowClassifierModel`](../reference/models.md#window-classifier-model) slides the encoder's native window over a longer input, calls `encoder.features()` per window (frozen by default), concatenates, and trains a linear or MLP head to `[B, S, K]` logits.
+- [`SleepFMClassifier`](../reference/models.md#sleepfm-classifier) lives in `models.SleepFM` and applies a shared head over SleepFM's pooled temporal tokens for per-step predictions.
 
 ```python
-from sleepwalker.models.PackagedClassifierModel import PackagedClassifierModel
+from sleepwalker.deployment import load_embedding_model
+from sleepwalker.models.WindowClassifierModel import WindowClassifierModel
 
-model = PackagedClassifierModel(
-    package="artifacts/foundation-encoder",
+model = WindowClassifierModel(
+    encoder=load_embedding_model("artifacts/foundation-encoder"),
     classes=["wake", "n1", "n2", "n3", "rem"],
     ts_len=9000,
     sequence_len=3,
@@ -145,7 +145,7 @@ class MyStager(BaseModel, EmbeddingModel, ClassifierModel):
         return (1, ts_len, n_channels), {"layout": "BTC", "ts_len": ts_len, "n_channels": n_channels}
 ```
 
-Keep the class order identical to the dataset's `output_classes` / `target_classes` — index \(k\) of your logits must be the \(k\)-th class everywhere, as warned in [Train a multiclass model](train-multiclass.md).
+Keep the class order identical to the output contract's `classes` — index \(k\) of your logits must be the \(k\)-th class everywhere, as warned in [Train a multiclass model](train-multiclass.md).
 
 !!! warning "MaskedAutoencoder is different"
     `MaskedAutoencoder` is a plain `nn.Module` with **modality-keyed** preprocessors and calls (`forward(x, modality)`, `embed(x, modality)`). It does not follow the `BaseModel` contract and is trained with `MaskedAutoencoderTrainer`, not the classification trainers.

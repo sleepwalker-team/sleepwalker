@@ -1,7 +1,7 @@
 """Select fixed-duration, forward-delayed slices from arbitrary input channels."""
 
-from collections.abc import Sequence
 import math
+from collections.abc import Sequence
 
 import torch
 from torch import nn
@@ -32,7 +32,7 @@ class DelayedChannelSlices(nn.Module):
     of at least the largest configured delay.
     """
 
-    def __init__(self, sampling_frequency: float, window_duration: float, slices: Sequence[Sequence[float]]):
+    def __init__(self, sampling_frequency: float, window_duration: float, slices: Sequence[Sequence[float]]) -> None:
         super().__init__()
         self.sampling_frequency = float(sampling_frequency)
         self.window_duration = float(window_duration)

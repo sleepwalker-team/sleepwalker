@@ -16,15 +16,18 @@ import numpy as np
 import torch
 from torchinfo import summary
 
+from sleepwalker.datasets.MultiDataset import combine_datasets
+from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.deployment import save_packaged_model
-from sleepwalker.models.StackedClassifierModel import StackedClassifierModel
+from sleepwalker.deployment.contract import validate_output_contract
+from sleepwalker.models.BaseModel import ClassifierModel
+from sleepwalker.models.ProbabilityCompositionModel import ProbabilityCompositionModel
+from sleepwalker.telemetry import TelemetrySink
 from sleepwalker.trainer.BatchTrainer import BatchTrainer
 from sleepwalker.trainer.utils.disk import write_json
-from sleepwalker.datasets.MultiDataset import combine_datasets
 from sleepwalker.training.execution import RepeatedViewModel
 from sleepwalker.training.loader import build_loader
-from sleepwalker.utils import LocalArtifactSink, MlflowSink, logger
-from sleepwalker.telemetry import TelemetrySink
+from sleepwalker.utils import LocalArtifactSink, MlflowSink, Sink, logger
 
 
 @dataclass
@@ -65,6 +68,8 @@ class RunCfg:
     expert_task: str | None = None
     export_package: bool = True
     package_path: str | None = None
+    output_contract: dict | None = None
+    deployment_dataset: Any = None
     telemetry: dict[str, Any] | None = None
     train_sampling: str | None = None
     n_samples_validation: int | None = None
@@ -101,7 +106,7 @@ def seed_everything(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-def export_final_model(cfg: RunCfg, train_dataset) -> None:
+def export_final_model(cfg: RunCfg) -> None:
     """Export the final inference package without making it trainer state."""
     with tempfile.TemporaryDirectory(prefix="sleepwalker_final_") as temporary_directory:
         package_path = os.path.join(temporary_directory, "package")
@@ -110,8 +115,8 @@ def export_final_model(cfg: RunCfg, train_dataset) -> None:
             name=cfg.experiment_name,
             task=cfg.expert_task or cfg.model_name,
             model=cfg.model,
-            dataset=train_dataset,
-            classification_contract=cfg.trainer.classification_contract(),
+            dataset=cfg.deployment_dataset,
+            output_contract=cfg.output_contract,
             config=cfg.meta_data,
         )
         logger.artifact(path=package_path, dest="final")
@@ -120,10 +125,10 @@ def export_final_model(cfg: RunCfg, train_dataset) -> None:
             logger.info(f"Exported model package to {cfg.package_path}")
 
 
-def export_final_checkpoint(cfg: RunCfg) -> None:
+def export_final_checkpoint(cfg: RunCfg, metadata: dict[str, Any]) -> None:
     """Store the selected final model together with resumable trainer state."""
     with tempfile.TemporaryDirectory(prefix="sleepwalker_final_checkpoint_") as temporary_directory:
-        checkpoint_path = cfg.trainer.save_checkpoint(os.path.join(temporary_directory, "checkpoint.pt"), cfg.model)
+        checkpoint_path = cfg.trainer.save_checkpoint(os.path.join(temporary_directory, "checkpoint.pt"), cfg.model, metadata=metadata)
         logger.artifact(path=checkpoint_path, dest="final")
 
 
@@ -133,12 +138,18 @@ def model_statistics(model: torch.nn.Module) -> dict[str, int]:
         "total_parameters": sum(parameter.numel() for parameter in model.parameters()),
         "trainable_parameters": sum(parameter.numel() for parameter in model.parameters() if parameter.requires_grad),
     }
-    if isinstance(model, StackedClassifierModel):
+    if isinstance(model, ProbabilityCompositionModel):
         statistics["communication_scalars_per_window"] = model.communication_scalars()
     return statistics
 
 
-def run(cfg: RunCfg) -> RunResult:
+def require_export_contract(cfg: RunCfg) -> None:
+    """Fail before training when the trained classifier could not be exported."""
+    if cfg.export_package and isinstance(cfg.model, ClassifierModel) and cfg.output_contract is None:
+        raise ValueError("Exporting a classifier requires RunCfg.output_contract; pass the trainer's contract.")
+
+
+def run(cfg: RunCfg) -> RunResult:  # noqa: C901
     """Execute a prepared training run.
 
     Args:
@@ -152,6 +163,17 @@ def run(cfg: RunCfg) -> RunResult:
         ValueError: If required configuration such as ``collate_fn`` is
             missing.
     """
+    if cfg.output_contract is not None:
+        validate_output_contract(cfg.output_contract)
+        if cfg.trainer.output_contract != cfg.output_contract:
+            raise ValueError("RunCfg and trainer must use the same output_contract.")
+    if cfg.export_package and cfg.deployment_dataset is None:
+        raise ValueError("RunCfg.deployment_dataset must select the deployment input template.")
+    require_export_contract(cfg)
+    checkpoint_metadata = {
+        "config": cfg.meta_data,
+        "input_template": cfg.deployment_dataset.to_unlabelled() if isinstance(cfg.deployment_dataset, PairedDataset) else None,
+    }
     if cfg.collate_fn is None:
         raise ValueError("RunCfg.collate_fn must not be None.")
     train_dataset = combine_datasets(cfg.train_datasets)
@@ -166,7 +188,7 @@ def run(cfg: RunCfg) -> RunResult:
     result_path = os.path.join(local_artifact_path, "results.json")
     if os.path.exists(result_path):
         raise FileExistsError(f"Training result already exists: {result_path}.")
-    run_sinks = [LocalArtifactSink(local_artifact_path)]
+    run_sinks: list[Sink] = [LocalArtifactSink(local_artifact_path)]
     if cfg.use_mlflow:
         run_sinks.append(MlflowSink(tracking_uri=f"sqlite:///{os.path.join(cfg.log_path, 'mlflow.sqlite')}", experiment=cfg.experiment_name, artifact_uri=None))
     if cfg.telemetry is not None:
@@ -189,9 +211,9 @@ def run(cfg: RunCfg) -> RunResult:
             logger.info(f"Composition communication: {statistics['communication_scalars_per_window']:,} scalars per window")
 
         # TODO: Remove testing from this ??
-        logger.info(f"Loaded {train_dataset.get_n_patients()} for training")
+        logger.info(f"Loaded {train_dataset.get_n_patients()} for training")  # pyright: ignore[reportAttributeAccessIssue]
         if val_dataset is not None:
-            logger.info(f"Loaded {val_dataset.get_n_patients()} for validation")
+            logger.info(f"Loaded {val_dataset.get_n_patients()} for validation")  # pyright: ignore[reportAttributeAccessIssue]
         logger.info(f"Prepared {len(cfg.test_datasets)} test dataset(s)")
         summary_input, _ = cfg.model.input_spec()
         if isinstance(summary_input, dict):
@@ -236,19 +258,19 @@ def run(cfg: RunCfg) -> RunResult:
 
         if batch_fit:
             cfg.trainer.checkpoint_path = os.path.join(local_artifact_path, "batch", "checkpoint.pt")
-        train_result = cfg.trainer.fit(cfg.model, train_loader, val_loader)
+        train_result = cfg.trainer.fit(cfg.model, train_loader, val_loader, checkpoint_metadata=checkpoint_metadata)
         if "best_model_state" in train_result:
             cfg.model.load_state_dict(train_result["best_model_state"])
         if batch_fit:
             cfg.meta_data["feature_extraction"] = cfg.trainer.extraction_info
             write_json(os.path.join(local_artifact_path, "feature_extraction.json"), cfg.trainer.extraction_info, overwrite=True)
 
-        export_final_checkpoint(cfg)
+        export_final_checkpoint(cfg, checkpoint_metadata)
         if cfg.export_package:
-            export_final_model(cfg, train_dataset)
+            export_final_model(cfg)
 
         test_records: list[dict[str, Any]] = []
-        output_contract = cfg.trainer.classification_contract() if hasattr(cfg.trainer, "classification_contract") else None
+        output_contract = cfg.output_contract
         for dataset_name, test_dataset in cfg.test_datasets:
             for repeat in cfg.test_repeats:
                 context_label = f"{dataset_name}:r={repeat}" if len(cfg.test_repeats) > 1 else dataset_name
@@ -275,7 +297,7 @@ def run(cfg: RunCfg) -> RunResult:
                         "train_loss": train_result["losses"],
                         "train_cm": train_result["outputs"],
                         "dataset": dataset_name,
-                        "classes": list(output_contract["classes"]) if output_contract is not None and output_contract["type"] == "single-head-multiclass" else train_dataset.get_classes(),
+                        "classes": list(output_contract["classes"]) if output_contract is not None and output_contract["type"] == "single-head-multiclass" else train_dataset.get_classes(),  # pyright: ignore[reportAttributeAccessIssue]
                         "path": os.path.join(cfg.log_path, cfg.experiment_name),
                     }
                     if len(cfg.test_repeats) > 1:

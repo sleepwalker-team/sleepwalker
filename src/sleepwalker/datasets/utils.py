@@ -9,33 +9,30 @@ and numpy-cache export helpers.
 from __future__ import annotations
 
 import json
-from collections import Counter
-from functools import partial
-from pathlib import Path
 import os
-import multiprocessing
-from typing import Callable, List, Optional, Sequence, Tuple
+from collections import Counter
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import torch
 import xmltodict as xtd
+from sklearn.model_selection import KFold
 from torch.utils.data import DataLoader
 
-from sklearn.model_selection import KFold
-
+from sleepwalker.core.signal import read_edf_meta
 from sleepwalker.datasets.Basedataset import BaseDataset, ChannelConfig, batch_collate
 from sleepwalker.datasets.events import validate_event_labels
-from sleepwalker.training.callbacks import map_events
-from sleepwalker.core.signal import read_edf_meta
 from sleepwalker.utils import logger
 
 
-def summarize_dataset(
-    dataset_clazz,
-    edf_files,
-    batch_size=128,
-    estimate_class_frequencies=False,
+def summarize_dataset(  # noqa: ANN201
+    dataset_clazz,  # noqa: ANN001
+    edf_files,  # noqa: ANN001
+    batch_size: int = 128,
+    estimate_class_frequencies: bool = False,
 ):
     """Summarize a dataset: durations, signal inventory, and optionally class frequencies.
 
@@ -89,7 +86,7 @@ def summarize_dataset(
                 signal_counter[signal] += 1
                 signal_sample_rates.setdefault(signal, set()).add(float(meta["fs"][signal]))
             files_read += 1
-        except Exception as ex:
+        except Exception as ex:  # noqa: BLE001
             logger.warning(f"Skipping {e}: {ex}")
             continue
 
@@ -99,22 +96,22 @@ def summarize_dataset(
     # --- (1) Duration statistics & histogram ---
     duration_s = df_meta["duration[s]"].dropna()
 
-    def _format_hms(seconds: float) -> str:
+    def format_hms(seconds: float) -> str:
         return str(pd.to_timedelta(seconds, unit="s"))
 
     if len(duration_s) > 0:
         duration_stats = {
-            "min": _format_hms(duration_s.min()),
-            "max": _format_hms(duration_s.max()),
-            "mean": _format_hms(duration_s.mean()),
-            "median": _format_hms(duration_s.median()),
-            "q25": _format_hms(duration_s.quantile(0.25)),
-            "q75": _format_hms(duration_s.quantile(0.75)),
+            "min": format_hms(duration_s.min()),
+            "max": format_hms(duration_s.max()),
+            "mean": format_hms(duration_s.mean()),
+            "median": format_hms(duration_s.median()),
+            "q25": format_hms(duration_s.quantile(0.25)),
+            "q75": format_hms(duration_s.quantile(0.75)),
         }
         bins = np.linspace(duration_s.min(), duration_s.max(), num=11)
         hist, edges = np.histogram(duration_s, bins=bins)
         duration_hist = {
-            f"[{_format_hms(edges[i])} - {_format_hms(edges[i+1])})": int(hist[i])
+            f"[{format_hms(edges[i])} - {format_hms(edges[i+1])})": int(hist[i])
             for i in range(len(hist))
         }
     else:
@@ -128,7 +125,7 @@ def summarize_dataset(
         signal_coverage = dff.sort_values("coverage[%]", ascending=False)
 
         signal_summary = signal_coverage.copy()
-        signal_summary["sample_rate"] = [
+        signal_summary["sample_rate"] = [  # pyright: ignore[reportArgumentType, reportCallIssue]
             sample_rates[0] if len(sample_rates) == 1 else sample_rates
             for sample_rates in (
                 sorted(signal_sample_rates[signal]) for signal in signal_summary.index
@@ -184,7 +181,7 @@ def summarize_dataset(
     label_counter = Counter()
     extra_label_counter = Counter()
 
-    logger.progress_start(len(loader)*batch_size, desc=f"Estimating class frequencies", leave=True)
+    logger.progress_start(len(loader)*batch_size, desc="Estimating class frequencies", leave=True)
     for batch in loader:
         if batch is None:
             continue
@@ -199,7 +196,7 @@ def summarize_dataset(
                 extra_label_counter.update(extra_df["Label"].astype(str).str.lower())
             logger.progress_advance(batch_size)
 
-        except Exception as ex:
+        except Exception as ex:  # noqa: BLE001
             logger.warning(f"Failed to process {edf_path}: {ex}")
             continue
 
@@ -229,9 +226,9 @@ NSRR_EVENT_LABELS = {
 }
 
 
-def read_profusion(xml_path):
+def read_profusion(xml_path: Path | str) -> pd.DataFrame:
     """Decode Profusion source labels and reported percentage-point drops."""
-    with open(xml_path, "r") as handle:
+    with open(xml_path) as handle:
         doc = xtd.parse(handle.read())["CMPStudyConfig"]
     scored = (doc.get("ScoredEvents") or {}).get("ScoredEvent", []) or []
     scored = scored if isinstance(scored, list) else [scored]
@@ -250,14 +247,14 @@ def read_profusion(xml_path):
     return pd.concat([events, stage_df], ignore_index=True)
 
 
-def read_nsrr(xml_path):
+def read_nsrr(xml_path: Path | str) -> pd.DataFrame:
     """Decode NSRR concepts and baseline-minus-nadir desaturation drops.
 
     Field definitions: https://github.com/nsrr/edf-editor-translator/wiki/Tutorial-2-EDF-Annotation-Translator
     Absent measurements omit the standardized field. Missing measurements in
     an available field remain nullable; no event rows are dropped for them.
     """
-    with open(xml_path, "r") as handle:
+    with open(xml_path) as handle:
         doc = xtd.parse(handle.read())
     scored = (doc["PSGAnnotation"].get("ScoredEvents") or {}).get("ScoredEvent", []) or []
     scored = scored if isinstance(scored, list) else [scored]
@@ -272,15 +269,15 @@ def read_nsrr(xml_path):
     return events
 
 
-def get_edf_files_in_repo(root: str|os.PathLike, recursive: bool = True, ending: str = ".edf") -> List[str]:
+def get_edf_files_in_repo(root: str|os.PathLike, recursive: bool = True, ending: str = ".edf") -> list[str]:
     """List EDF files in a folder (optionally including subfolders).
 
     - root: base directory containing EDF files
     - recursive: if True, traverse subdirectories
-    - ending: Ending of the file. Typically .edf, but legacy use .rec  
+    - ending: Ending of the file. Typically .edf, but legacy use .rec
     Returns a list of absolute filepaths ending with ".edf" (or .ending).
     """
-    edfs: List[str] = []
+    edfs: list[str] = []
     if recursive:
         for dirpath, _, files in os.walk(root):
             for f in files:
@@ -290,13 +287,13 @@ def get_edf_files_in_repo(root: str|os.PathLike, recursive: bool = True, ending:
         for f in os.listdir(root):
             if f.endswith(f"{ending}"):
                 edfs.append(os.path.join(root, f))
-    
+
     if len(edfs) == 0:
         logger.warning(f"No EDF files found in {root}. Is this expected?")
 
     return edfs
 
-def _matches_any(path: str, patterns: Optional[Sequence[str]]) -> bool:
+def matches_any(path: str, patterns: Sequence[str] | None) -> bool:
     if patterns is None:
         return True
     if len(patterns) == 0:
@@ -305,47 +302,58 @@ def _matches_any(path: str, patterns: Optional[Sequence[str]]) -> bool:
 
 def fixed_split(
     all_patients: Sequence[str],
-    train_patterns: Optional[Sequence[str]] = None,
-    test_patterns: Optional[Sequence[str]] = None,
-    exclude_patterns: Optional[Sequence[str]] = None,
-) -> Tuple[List[str], List[str]]:
+    train_patterns: Sequence[str] | None = None,
+    test_patterns: Sequence[str] | None = None,
+    exclude_patterns: Sequence[str] | None = None,
+) -> tuple[list[str], list[str]]:
     """Split patients by substring matching against path patterns."""
-    train = [p for p in all_patients if _matches_any(p, train_patterns) and not _matches_any(p, exclude_patterns)]
-    test = [p for p in all_patients if _matches_any(p, test_patterns) and not _matches_any(p, exclude_patterns)]
+    train = [p for p in all_patients if matches_any(p, train_patterns) and not matches_any(p, exclude_patterns)]
+    test = [p for p in all_patients if matches_any(p, test_patterns) and not matches_any(p, exclude_patterns)]
     return train, test
 
 def random_split(
-    all_patients: Sequence[str],
+    paths: Sequence[str],
     test_frac: float = 0.3,
-    seed: Optional[int] = None,
-    include_patterns: Optional[Sequence[str]] = None,
-) -> Tuple[List[str], List[str]]:
-    """Randomly split patient paths into train and test partitions."""
-    pats = [p for p in all_patients if _matches_any(p, include_patterns)]
-    rng = np.random.default_rng(seed)
-    idx = np.arange(len(pats))
-    rng.shuffle(idx)
-    n_test = int(round(test_frac * len(pats)))
-    test = [pats[i] for i in idx[:n_test]]
-    train = [pats[i] for i in idx[n_test:]]
+    seed: int | None = None,
+    *,
+    dataset: Callable = BaseDataset,
+) -> tuple[list[str], list[str]]:
+    """Split recording paths while keeping each participant in one partition.
+
+    Fractions count participants. Identification is internal to splitting;
+    both returned lists contain the original recording paths.
+    """
+    if not 0 <= test_frac <= 1:
+        raise ValueError("test_frac must be between zero and one.")
+    if len(paths) != len(set(paths)):
+        raise ValueError("Expected unique recording paths.")
+    identities = {path: dataset.identify_patient(path) for path in paths}
+    participants = sorted(set(identities.values()))
+    np.random.default_rng(seed).shuffle(participants)
+    n_test = int(round(test_frac * len(participants)))
+    test_participants = set(participants[:n_test])
+    train = [path for path in paths if identities[path] not in test_participants]
+    test = [path for path in paths if identities[path] in test_participants]
     return train, test
 
-def kfold_split(all_patients: list[str],n_splits: int = 5) -> List[Tuple[str,str]]:
-    """Create K-fold train/test patient splits."""
-    kf = KFold(n_splits)
-    
+
+def kfold_split(paths: list[str], n_splits: int = 5, *, dataset: Callable = BaseDataset) -> list[tuple[list[str], list[str]]]:
+    """Return recording-path folds, keeping each participant's recordings together."""
+    identities = {path: dataset.identify_patient(path) for path in paths}
+    participants = sorted(set(identities.values()))
     folds = []
-    for train_idx, test_idx in kf.split(all_patients):
-        train_patients = [all_patients[idx] for idx in train_idx]
-        test_patients = [all_patients[idx] for idx in test_idx]
-        folds.append( (train_patients, test_patients) )
+    for _, test_idx in KFold(n_splits).split(participants):
+        test_participants = {participants[index] for index in test_idx}
+        train = [path for path in paths if identities[path] not in test_participants]
+        test = [path for path in paths if identities[path] in test_participants]
+        folds.append((train, test))
     return folds
 
 # def publish_split(all_patients: Sequence[str], include_patterns: Optional[Sequence[str]] = None) -> Tuple[List[List[str]], List[List[str]]]:
-#     pats = [p for p in all_patients if _matches_any(p, include_patterns)]
+#     pats = [p for p in all_patients if matches_any(p, include_patterns)]
 #     return [pats], [[]]
 
-def estimate_class_cnts(loader: DataLoader, classes: Sequence[str] | None = None):
+def estimate_class_cnts(loader: DataLoader, classes: Sequence[str] | None = None) -> dict[str, float]:
     """Estimate multiclass target counts from a dataloader.
 
     Args:
@@ -356,7 +364,7 @@ def estimate_class_cnts(loader: DataLoader, classes: Sequence[str] | None = None
     Returns:
         A mapping from class name to observed count over one realized pass.
     """
-    dataset = loader.dataset
+    dataset: Any = loader.dataset
     classes = validate_event_labels(dataset.get_classes() if classes is None else classes, context="target/output classes for count estimation")
     total_batches = len(loader)
     batch_size = loader.batch_size or 1
@@ -383,7 +391,7 @@ def estimate_class_cnts(loader: DataLoader, classes: Sequence[str] | None = None
         cname:c.item() for cname,c in zip(classes, class_cnts)
     }
 
-def dataloader_to_numpy(loader: DataLoader):
+def dataloader_to_numpy(loader: DataLoader):  # noqa: ANN201
     X = []
     Y = []
     Y_extra = []
@@ -414,7 +422,7 @@ def dataloader_to_numpy(loader: DataLoader):
     return X, Y, Y_extra, timestamps, patients
 
 
-def value_to_numpy(value):
+def value_to_numpy(value: Any) -> Any:
     if torch.is_tensor(value):
         return value.detach().cpu().numpy()
     if isinstance(value, (pd.DataFrame, pd.Series, pd.Index)):
@@ -423,7 +431,7 @@ def value_to_numpy(value):
         return np.int64(value.value)
     return np.asarray(value)
 
-def stack_numpy_values(values, key: str):
+def stack_numpy_values(values: list[int], key: str) -> np.ndarray:
     arrays = [value_to_numpy(v) for v in values]
     first = arrays[0]
     if np.asarray(first).ndim == 0:
@@ -434,7 +442,7 @@ def stack_numpy_values(values, key: str):
         raise ValueError(f"Cannot stack exported values for key '{key}'. Ensure the field has a stable shape across items.") from exc
 
 
-def export_batch_collate(batch, extra_keys: Optional[Sequence[str]] = None):
+def export_batch_collate(batch: list, extra_keys: Sequence[str] | None = None) -> dict[str, Any] | None:
     """Collate a batch for cache export without losing selected metadata.
 
     Args:
@@ -458,7 +466,7 @@ def export_batch_collate(batch, extra_keys: Optional[Sequence[str]] = None):
     return batch_collate(items, ignore_list=ignore_list)
 
 
-def save_array_chunks(out_path: Path, stem: str, array: np.ndarray, n_samples_per_file: Optional[int]) -> None:
+def save_array_chunks(out_path: Path, stem: str, array: np.ndarray, n_samples_per_file: int | None) -> None:
     if n_samples_per_file is None or int(array.shape[0]) <= int(n_samples_per_file):
         np.save(out_path / f"{stem}.npy", array, allow_pickle=False)
         return
@@ -476,8 +484,8 @@ def export_dataloader_to_numpy_dir(
     loader: DataLoader,
     out_dir: str | os.PathLike,
     *,
-    extra_keys: Optional[Sequence[str]] = None,
-    n_samples_per_file: Optional[int] = None,
+    extra_keys: Sequence[str] | None = None,
+    n_samples_per_file: int | None = None,
 ) -> Path:
     """Export one realized dataloader pass into a numpy cache directory.
 
@@ -502,7 +510,7 @@ def export_dataloader_to_numpy_dir(
         ``tests/test_datasets.py`` confirm round-tripping, memmap loading, and
         chunked exports.
     """
-    dataset = loader.dataset
+    dataset: Any = loader.dataset
     if hasattr(dataset, 'initialized') and not dataset.initialized:
         raise ValueError(f"{dataset.__class__.__name__} is not initialized. Call initialize(...) before exporting.")
 
@@ -532,7 +540,7 @@ def export_dataloader_to_numpy_dir(
 
         timestamps.append(np.asarray([np.int64(pd.Timestamp(t).value) for t in batch['time']], dtype=np.int64))
         patients.append(np.asarray([str(patient) for patient in batch['patient']]))
- 
+
         batch_size_actual = len(batch['patient'])
         for key in extras:
             if key not in batch:
@@ -568,15 +576,16 @@ def export_dataloader_to_numpy_dir(
     all_patients = sorted(set(fallback_patients))
 
     meta = {
-        'sample_frequency': float(getattr(dataset, 'sample_frequency')),
+        'sample_frequency': float(dataset.sample_frequency),
         'resample_type': str(getattr(dataset, 'resample_type', 'cached')),
-        'total_input': str(getattr(dataset, 'total_input')),
+        'offset_left': str(dataset.offset_left),
+        'offset_right': str(dataset.offset_right),
         'classes': list(classes),
         'input_channels': list(input_channels),
         'all_patients': [str(p) for p in all_patients],
         'extra_keys': list(extras.keys()),
         'n_items': int(data_arr.shape[0]),
-        'stride': str(getattr(dataset, 'stride')),
+        'stride': str(dataset.stride),
     }
     with (out_path / 'meta.json').open('w', encoding='utf-8') as f:
         json.dump(meta, f, indent=2)

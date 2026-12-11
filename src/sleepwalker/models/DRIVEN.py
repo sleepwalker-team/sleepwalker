@@ -10,6 +10,7 @@ global pooling and two logits. It does not convert the author's Keras weights.
 """
 
 import math
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -18,29 +19,31 @@ from torch import nn
 from torch.nn import functional as F
 from torchvision.models import efficientnet_v2_s
 
-from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
-from sleepwalker.models.preprocessors.DelayedChannelSlices import DelayedChannelSlices, integral_samples
-from sleepwalker.models.preprocessors.ScaleChannels import ScaleChannels
 from sleepwalker.datasets.events import validate_event_table
+from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
+from sleepwalker.models.preprocessors.DelayedChannelSlices import (
+    DelayedChannelSlices,
+    integral_samples,
+)
+from sleepwalker.models.preprocessors.ScaleChannels import ScaleChannels
 from sleepwalker.training.callbacks import map_events
-from sleepwalker.trainer.utils.targets import normalize_multitask_config, passes_filters, prepare_multitask_target, slice_target_interval
 
 
 class SamePadConv2d(nn.Conv2d):
     """TensorFlow SAME geometry, including asymmetric strided padding."""
 
-    def forward(self, x):
+    def forward(self, input: torch.Tensor) -> torch.Tensor:
         padding = []
-        for length, kernel, stride, dilation in zip(reversed(x.shape[-2:]), reversed(self.kernel_size), reversed(self.stride), reversed(self.dilation)):
+        for length, kernel, stride, dilation in zip(reversed(input.shape[-2:]), reversed(self.kernel_size), reversed(self.stride), reversed(self.dilation)):
             total = max((math.ceil(length / stride) - 1) * stride + dilation * (kernel - 1) + 1 - length, 0)
             padding.extend([total // 2, total - total // 2])
-        return F.conv2d(F.pad(x, padding), self.weight, self.bias, self.stride, 0, self.dilation, self.groups)
+        return F.conv2d(F.pad(input, padding), self.weight, self.bias, self.stride, 0, self.dilation, self.groups)
 
 
-def use_same_padding(module):
+def use_same_padding(module) -> None:  # noqa: ANN001
     for name, child in list(module.named_children()):
         if isinstance(child, nn.Conv2d) and child.kernel_size != (1, 1):
-            replacement = SamePadConv2d(child.in_channels, child.out_channels, child.kernel_size, stride=child.stride, dilation=child.dilation, groups=child.groups, bias=child.bias is not None)
+            replacement = SamePadConv2d(child.in_channels, child.out_channels, child.kernel_size, stride=child.stride, dilation=child.dilation, groups=child.groups, bias=child.bias is not None)  # pyright: ignore[reportArgumentType]
             replacement.load_state_dict(child.state_dict())
             setattr(module, name, replacement)
         else:
@@ -48,7 +51,7 @@ def use_same_padding(module):
 
 
 class EfficientNetV2Branch(nn.Module):
-    def __init__(self, dropout=0.2, image_scale=1 / 128, image_offset=-1):
+    def __init__(self, dropout: float = 0.2, image_scale: float = 1 / 128, image_offset: int = -1) -> None:
         super().__init__()
         network = efficientnet_v2_s(weights=None, dropout=dropout)
         network.features[0][0] = nn.Conv2d(1, 24, kernel_size=3, stride=2, padding=1, bias=False)
@@ -61,7 +64,7 @@ class EfficientNetV2Branch(nn.Module):
         self.image_scale = float(image_scale)
         self.image_offset = float(image_offset)
 
-    def forward(self, signal):
+    def forward(self, signal: torch.Tensor) -> tuple:
         image = signal[:, None, :, None] * self.image_scale + self.image_offset
         pooled = self.pool(self.features(image)).flatten(1)
         return self.head(self.dropout(pooled)), pooled
@@ -76,7 +79,7 @@ class DRIVEN(BaseModel, ClassifierModel, EmbeddingModel):
     and declare ts_len/n_channels accordingly. No missing context is padded.
     """
 
-    def __init__(self, ts_len=3520, n_channels=2, sampling_frequency=64, window_duration=30, delays=(0, 10, 15, 20, 25), task_config=None, preprocessors=None, feature_variant="probabilities", input_channels=None, dropout=0.2, image_scale=1 / 128, image_offset=-1):
+    def __init__(self, ts_len: int = 3520, n_channels: int = 2, sampling_frequency: int = 64, window_duration: int = 30, delays: tuple = (0, 10, 15, 20, 25), outputs: dict[str, Any] | None = None, preprocessors: Any = None, feature_variant: str = "probabilities", input_channels: list[str] | None = None, dropout: float = 0.2, image_scale: float = 1 / 128, image_offset: int = -1) -> None:
         if any(not math.isfinite(float(value)) or float(value) <= 0 for value in [sampling_frequency, window_duration]):
             raise ValueError("Sampling frequency and window duration must be finite and positive.")
         if int(ts_len) != ts_len or int(n_channels) != n_channels:
@@ -104,18 +107,19 @@ class DRIVEN(BaseModel, ClassifierModel, EmbeddingModel):
         if self.slice_samples < 32 or min(self.ts_len, self.n_channels) < 1:
             raise ValueError("Temporal images need at least 32 samples and positive input dimensions.")
         self.input_channels = None if input_channels is None else list(input_channels)
-        self.branch_names = names if task_config is None else list(task_config)
+        self.branch_names = names if outputs is None else list(outputs)
         if len(self.branch_names) != len(names):
             raise ValueError("Declare exactly one task per configured branch, in slice order.")
-        self.task_config = normalize_multitask_config(task_config or {name: {"labels": ["regular", "respiratory_event"], "default": "regular", "target_resolution": f"{window_duration}s", "sequence_len": 1, "percentage": 1 / self.slice_samples, "loss_function": F.cross_entropy} for name in names})
-        labels = [list(spec["labels"]) for spec in self.task_config.values()]
-        if any(len(value) != 2 or value != labels[0] for value in labels) or any(spec["n_steps"] != 1 for spec in self.task_config.values()):
+        outputs = outputs if outputs is not None else {name: {"classes": ["regular", "respiratory_event"], "sequence_len": 1} for name in names}
+        self.outputs = {name: {"classes": list(spec["classes"]), "sequence_len": spec["sequence_len"]} for name, spec in outputs.items()}
+        labels = [list(spec["classes"]) for spec in self.outputs.values()]
+        if any(len(value) != 2 or value != labels[0] for value in labels) or any(spec["sequence_len"] != 1 for spec in self.outputs.values()):
             raise ValueError("Every DRIVEN branch needs the same two labels and one target per window.")
         self.classes = labels[0]
         self.feature_variant = feature_variant
         self.branches = nn.ModuleDict({name: EfficientNetV2Branch(dropout, image_scale, image_offset) for name in self.branch_names})
 
-    def branch_outputs(self, x):
+    def branch_outputs(self, x: torch.Tensor) -> tuple:
         if x.ndim != 3 or tuple(x.shape[1:]) != (self.slice_samples, len(self.branch_names)) or not torch.isfinite(x).all():
             raise ValueError(f"DRIVEN's processed input must be finite [B,{self.slice_samples},{len(self.branch_names)}].")
         logits, pooled = {}, []
@@ -125,26 +129,26 @@ class DRIVEN(BaseModel, ClassifierModel, EmbeddingModel):
             pooled.append(branch_features)
         return logits, pooled
 
-    def compute(self, x):
+    def compute(self, x: torch.Tensor) -> dict[str, Any]:
         return self.branch_outputs(x)[0]
 
-    def encode(self, x):
+    def encode(self, x: torch.Tensor) -> torch.Tensor:
         logits, pooled = self.branch_outputs(x)
         if self.feature_variant == "probabilities":
             return torch.cat([logits[name][:, 0].softmax(dim=-1) for name in self.branch_names], dim=1)
         return torch.cat(pooled, dim=1)
 
-    def feature_dim(self):
+    def feature_dim(self) -> int:
         return len(self.branch_names) * (2 if self.feature_variant == "probabilities" else 1280)
 
-    def input_spec(self):
+    def input_spec(self) -> tuple:
         meta = {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels, "sampling_frequency": self.sampling_frequency, "feature_variant": self.feature_variant, "feature_order": list(self.branch_names), "feature_classes": list(self.classes), "feature_dim": self.feature_dim()}
         if self.input_channels is not None:
             meta["input_channels"] = self.input_channels
         return (1, self.ts_len, self.n_channels), meta
 
 
-def associate_hypopneas(events, *, desaturation_min_drop_pp=3.0, desaturation_after_seconds=45, arousal_after_seconds=5):
+def associate_hypopneas(events: pd.DataFrame, *, desaturation_min_drop_pp: float = 3.0, desaturation_after_seconds: int = 45, arousal_after_seconds: int = 5) -> pd.DataFrame:
     """Apply DRIVEN's desaturation-or-arousal rule to each hypopnea.
 
     Process events in onset order. Remember the latest hypopnea until an
@@ -169,26 +173,26 @@ def associate_hypopneas(events, *, desaturation_min_drop_pp=3.0, desaturation_af
     starts = pd.DatetimeIndex(events["Starttime"])
     ends = pd.DatetimeIndex(events["Endtime"])
     pending = None
-    for index in np.argsort(starts.asi8, kind="stable"):
+    for index in np.argsort(starts.asi8, kind="stable"):  # pyright: ignore[reportAttributeAccessIssue]
         label = labels[index]
         if label == "hypopnea":
-            result.iloc[index, result.columns.get_loc("Label")] = "hypopnea_unassociated"
+            result.iloc[index, result.columns.get_loc("Label")] = "hypopnea_unassociated"  # pyright: ignore[reportArgumentType, reportCallIssue]
             pending = index
         elif pending is not None and label == "desaturation":
             if starts[pending] <= starts[index] <= ends[pending] + pd.Timedelta(seconds=desaturation_after_seconds):
                 if np.isnan(drops[index]):
-                    result.iloc[pending, result.columns.get_loc("Label")] = "hypopnea_unknown"
+                    result.iloc[pending, result.columns.get_loc("Label")] = "hypopnea_unknown"  # pyright: ignore[reportArgumentType, reportCallIssue]
                 elif drops[index] >= desaturation_min_drop_pp:
-                    result.iloc[pending, result.columns.get_loc("Label")] = "hypopnea_associated"
+                    result.iloc[pending, result.columns.get_loc("Label")] = "hypopnea_associated"  # pyright: ignore[reportArgumentType, reportCallIssue]
                     pending = None
         elif pending is not None and label == "arousal":
             if starts[pending] <= starts[index] <= ends[pending] + pd.Timedelta(seconds=arousal_after_seconds):
-                result.iloc[pending, result.columns.get_loc("Label")] = "hypopnea_associated"
+                result.iloc[pending, result.columns.get_loc("Label")] = "hypopnea_associated"  # pyright: ignore[reportArgumentType, reportCallIssue]
                 pending = None
     return result
 
 
-def prepare_events(label_df, label_extra_df, *, mapping, remove_unmapped=True, on_missing_field="error", **association_options):
+def map_associated_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, patient: str | None = None, *, mapping: dict[str, str], remove_unmapped: bool = True, on_missing_field: str = "error", **association_options: Any) -> tuple | None:
     """Associate and map each annotator independently, retaining unknown intervals."""
     if on_missing_field not in {"error", "reject"}:
         raise ValueError("on_missing_field must be 'error' or 'reject'.")
@@ -197,22 +201,3 @@ def prepare_events(label_df, label_extra_df, *, mapping, remove_unmapped=True, o
         return None
     transformed = [associate_hypopneas(table, **association_options) for table in tables]
     return map_events(transformed[0], transformed[1] if len(transformed) == 2 else None, mapping=mapping, remove_unmapped=remove_unmapped)
-
-
-def prepare_target(target, target_extra=None, patient=None, time=None, *, task_config, class_cnts=None, annotation_labels=None, allow_partial=False):
-    """Supervise DRIVEN's first 30 s only during sleep without unknown hypopneas.
-
-    The remaining 25 s supplies future SpO2 context. This eligibility rule is
-    applied before the generic multitask target builder, identically for all
-    six heads; it is independent of tensor/sample formatting.
-    """
-    selected = slice_target_interval(target, target_resolution="30s", target_offset="0s")
-    filters = [{"columns": ["sleep"], "percentage": 1.0, "mode": "min"},
-               {"columns": ["hypopnea_unknown"], "percentage": 0.0, "mode": "max"}]
-    if not passes_filters(selected, filters):
-        return None
-    if target_extra is not None:
-        extra = slice_target_interval(target_extra, target_resolution="30s", target_offset="0s")
-        if not passes_filters(extra, filters):
-            target_extra = None
-    return prepare_multitask_target(target, target_extra, patient, time, class_cnts=class_cnts, task_config=task_config, annotation_labels=annotation_labels, allow_partial=allow_partial)

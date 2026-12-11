@@ -9,7 +9,7 @@ Sleepwalker is developed in the open with the help of LLM-based coding agents, a
 What matters is that **every pull request is held to the same bar, regardless of who or what wrote it.** An agent-authored PR is reviewed exactly like a human-authored one: it must be correct, tested, minimal, and consistent with the code around it. In practice that means:
 
 - **You own the change.** If you open a PR, you understand every line in it and can explain and defend it. Do not open a PR you have not read.
-- **Verify, do not assume.** Run the code, run the tests, and check the docs build before opening. A plausible-looking patch that was never executed is not ready.
+- **Verify, do not assume.** Run `make check` before opening; CI runs the same command. A plausible-looking patch that was never executed is not ready.
 - **Keep it small and focused.** One change per PR. Do not let an agent sprawl across the tree or reformat files it was not asked to touch.
 - **No invented APIs.** Do not add behavior, arguments, or examples that the implementation does not actually support. If something cannot be verified, say so rather than papering over it.
 
@@ -107,4 +107,21 @@ zensical build --clean
 zensical serve
 ```
 
-The build reports broken internal links and reference errors; fix them before opening. Run the test suite the same way you would for any code change.
+The build reports broken internal links and reference errors; fix them before opening.
+
+## Run the checks
+
+```bash
+python -m pip install -e ".[dev]"
+make check
+```
+
+This runs Ruff (style, imports, annotations, swallowed exceptions; no formatting or line length), Pyright, `sleepwalker check` on the example configurations, and the tests. Each part also runs alone: `make lint`, `make types`, `make configs`, `make test`.
+
+New functions need type annotations, which Pyright checks at every call. Older functions without them carry a `# noqa`; remove it when you annotate one. Pyright's noisiest pandas and torch rules are off. If one line is a false alarm, mark that line with `# pyright: ignore[rule]` instead of turning a rule off.
+
+## What to test
+
+The suite is small on purpose and runs in seconds. Add a test only when a mistake would change results without crashing: target construction, timing, units, patient splits, metrics, and saved models. Do not test constructors, error wording, or anything Pyright already checks.
+
+`tests/test_real_datasets.py` reads a few batches from real recordings. Set the paths it names, such as `SHHS_PATH`, and run it after changing a dataset reader. CI cannot.

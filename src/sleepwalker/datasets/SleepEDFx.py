@@ -10,11 +10,13 @@ import argparse
 import hashlib
 import os
 import re
+from typing import Any
 
 import pandas as pd
 import pyedflib
 import requests
 from tqdm import tqdm
+
 from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.events import decode_event_labels
 from sleepwalker.utils import logger
@@ -426,7 +428,7 @@ ST_FILES = {
     "ST7242JO-Hypnogram.edf": "575198bc383377cc1d190d48744dfde43802892c903f7ff498e56d5fa0c99442"
 }
 
-def validate_sha256(local_path, sha256):
+def validate_sha256(local_path, sha256: str):  # noqa: ANN001, ANN201
     """Return whether a local file matches its expected SHA256 checksum."""
     file_hash = hashlib.sha256()
     with open(local_path, "rb") as in_f:
@@ -434,14 +436,13 @@ def validate_sha256(local_path, sha256):
             file_hash.update(chunk)
     return file_hash.hexdigest() == sha256
 
-def download_and_validate(download_url, sha256, out_path, prefix=""):
+def download_and_validate(download_url: str, sha256: str, out_path: str, prefix: str = "") -> None:
     """Download a file and verify its SHA256 checksum."""
     if os.path.exists(out_path):
         if validate_sha256(out_path, sha256):
             logger.info("... skipping (already downloaded with valid sha256)")
             return
-        else:
-            logger.info("... File exists, but invalid SHA256, re-downloading")
+        logger.info("... File exists, but invalid SHA256, re-downloading")
 
     response = requests.get(download_url, allow_redirects=True, stream=True)
 
@@ -456,21 +457,21 @@ def download_and_validate(download_url, sha256, out_path, prefix=""):
                     out_f.write(data)
                 # out_f.write(response.content)
         else:
-            raise ValueError("Could not download file from URL {}. " "Received HTTP response with status code {}".format(download_url,response.status_code))
+            raise ValueError(f"Could not download file from URL {download_url}. " f"Received HTTP response with status code {response.status_code}")
 
-    
+
     if not validate_sha256(out_path, sha256):
         os.remove(out_path)
         raise ValueError(f"Invalid sha256 for file at {download_url} (please restart download)")
 
-def download_dataset(out_folder, server_url, file_names):
+def download_dataset(out_folder: str, server_url: str, file_names: dict[str, str]) -> None:
     """Download a named Sleep-EDF split into a local folder."""
     if not os.path.exists(out_folder):
-        os.mkdir(out_folder) 
+        os.mkdir(out_folder)
 
     for i, (file_name, sha256) in enumerate(file_names.items()):
         out_file_path = os.path.join(out_folder, file_name)
-        download_url = server_url + "/{}".format(file_name)
+        download_url = server_url + f"/{file_name}"
         download_and_validate(download_url, sha256, out_file_path, prefix=f"[{i+1}/{len(file_names)}] ")
 
 SLEEPEDFX_EVENT_LABELS = {'sleep stage w': 'wake', 'sleep stage 1': 'n1', 'sleep stage 2': 'n2', 'sleep stage 3': 'n3', 'sleep stage 4': 'n3', 'sleep stage r': 'rem', 'sleep stage ?': 'unscored', 'movement time': 'movement'}
@@ -482,13 +483,13 @@ IN_BED_WAKE = pd.Timedelta(minutes=15)
 NIGHT_END_WAKE = pd.Timedelta(hours=3)
 
 
-def read_lights_off_times(path):
+def read_lights_off_times(path: str):  # noqa: ANN201
     """Read the lights-off clock time per (subject, night) from PhysioNet's SC-subjects.xls."""
     table = pd.read_excel(path)
-    return {(int(row.subject), int(row.night)): pd.to_timedelta(str(row.LightsOff)) for row in table.itertuples()}
+    return {(int(row.subject), int(row.night)): pd.to_timedelta(str(row.LightsOff)) for row in table.itertuples()}  # pyright: ignore[reportArgumentType]
 
 
-def final_awakening(events, sleep_onset):
+def final_awakening(events: pd.DataFrame, sleep_onset: pd.Timestamp) -> pd.Timestamp:
     """Return when the night's last sleep ends.
 
     That is the start of the first stretch of at least NIGHT_END_WAKE without
@@ -507,7 +508,7 @@ def final_awakening(events, sleep_onset):
     return run_start if run_start is not None else events["Endtime"].max()
 
 
-def in_bed_window(events, start_date, lights_off, margin):
+def in_bed_window(events: pd.DataFrame, start_date: pd.Timestamp, lights_off: pd.Timedelta, margin: pd.Timedelta) -> tuple:
     """Return the in-bed part of one night plus margin on both sides.
 
     In-bed runs from lights-off to IN_BED_WAKE after the night's last sleep
@@ -533,7 +534,7 @@ class SleepEDFx(BaseDataset):
     Dataset Summary
         Summary of core statistics for this dataset.
 
-        n_patients: 190 
+        n_patients: 190
         Durations:
             min     : 0 days 07:29:40
             max     : 1 days 00:00:00
@@ -571,11 +572,24 @@ class SleepEDFx(BaseDataset):
             SC recordings only; ``None`` keeps everything.
         **kwargs: Passed to ``BaseDataset``.
     """
-    def __init__(self, in_bed_margin=None, **kwargs):
+    @staticmethod
+    def identify_patient(recording_path: str) -> str:
+        """Identify SC/ST participants independently of night and scorer.
+
+        PhysioNet names recordings SC4ssNEO / ST7ssNJ0: ss identifies
+        the participant and N the night. Keep the study prefix distinct.
+        https://physionet.org/content/sleep-edfx/1.0.0/
+        """
+        match = re.fullmatch(r"(SC4|ST7)(\d{2})\d[A-Z][0-9A-Z]-(?:PSG|Hypnogram)\.edf", os.path.basename(recording_path))
+        if match is None:
+            raise ValueError(f"Unrecognized Sleep-EDFx recording path: {recording_path!r}.")
+        return "".join(match.groups())
+
+    def __init__(self, in_bed_margin: str | None = None, **kwargs: Any) -> None:
         self.in_bed_margin = None if in_bed_margin is None else pd.Timedelta(in_bed_margin)
         super().__init__(**kwargs)
 
-    def lights_off(self, fpath):
+    def lights_off(self, fpath: str) -> pd.Timedelta:
         """Return the lights-off clock time of one sleep-cassette night."""
         match = re.search(r"SC4(\d{2})(\d)", os.path.basename(fpath))
         if match is None:
@@ -588,12 +602,12 @@ class SleepEDFx(BaseDataset):
     def supported_events(self) -> list[str]:
         return list(dict.fromkeys([*SLEEPEDFX_EVENT_LABELS.values(), "other"]))
 
-    def get_event_df(self, fpath: str, start_date: pd.Timestamp) -> pd.DataFrame:
+    def get_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
         """Load the hypnogram annotations corresponding to one PSG file.
 
         Args:
-            fpath: Path to a PSG EDF file.
-            start_date: Recording start timestamp from the EDF header.
+            edf_path: Path to a PSG EDF file.
+            start_datetime: Recording start timestamp from the EDF header.
 
         Returns:
             A dataframe with label intervals derived from the hypnogram EDF.
@@ -603,23 +617,22 @@ class SleepEDFx(BaseDataset):
                 cannot be resolved unambiguously.
         """
         pattern = r"SC4(\d{3}[EGF])"
-        match = re.search(pattern, fpath)
+        match = re.search(pattern, edf_path)
         if match:
             subject_id = match.group(1)
         else:
             pattern = r"ST7(\d{3}[JRMA])"
-            match = re.search(pattern, fpath)
+            match = re.search(pattern, edf_path)
             if match:
                 subject_id = match.group(1)
             else:
-                raise ValueError(f"Could not extract subject id from path: {fpath}")
-        
-        folder = os.path.dirname(fpath)
+                raise ValueError(f"Could not extract subject id from path: {edf_path}")
+
+        folder = os.path.dirname(edf_path)
         possible_eventfiles = [os.path.join(folder, f) for f in os.listdir(folder) if f.endswith("-Hypnogram.edf") and (f"SC4{subject_id}" in f or f"ST7{subject_id}" in f)]
         if len(possible_eventfiles) > 1:
-            raise ValueError(f"Found more than one matching event file for {fpath}. Found {possible_eventfiles}")
-        else:
-            eventfile = possible_eventfiles[0]
+            raise ValueError(f"Found more than one matching event file for {edf_path}. Found {possible_eventfiles}")
+        eventfile = possible_eventfiles[0]
 
         with pyedflib.EdfReader(eventfile) as f:
             timestamps, event_len, events = f.readAnnotations()
@@ -628,7 +641,7 @@ class SleepEDFx(BaseDataset):
                 duration = pd.to_timedelta(duration, unit="s")
                 if pd.isna(duration) or duration <= pd.Timedelta(0):
                     continue  # Markers without a supported interval cannot become targets.
-                event_start = start_date + pd.to_timedelta(onset, unit="s")
+                event_start = start_datetime + pd.to_timedelta(onset, unit="s")
                 data.append({"Label": label, "SourceLabel": label, "Starttime": event_start, "Endtime": event_start + duration})
 
             df = pd.DataFrame(data, columns=["Label", "SourceLabel", "Starttime", "Endtime"])
@@ -636,7 +649,7 @@ class SleepEDFx(BaseDataset):
 
         if self.in_bed_margin is None:
             return df
-        begin, end = in_bed_window(df, start_date, self.lights_off(fpath), self.in_bed_margin)
+        begin, end = in_bed_window(df, start_datetime, self.lights_off(edf_path), self.in_bed_margin)
         df = df[(df["Endtime"] > begin) & (df["Starttime"] < end)].copy()
         df["Starttime"] = df["Starttime"].clip(lower=begin)
         df["Endtime"] = df["Endtime"].clip(upper=end)

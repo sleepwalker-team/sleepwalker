@@ -1,5 +1,8 @@
-import pandas as pd
+from typing import Any
+
 import numpy as np
+import pandas as pd
+
 
 class ChannelShift:
     """Randomly shift individual channels (columns) left or right in time.
@@ -18,7 +21,7 @@ class ChannelShift:
             ``(0, 1)``.
     """
 
-    def __init__(self, p_left=0.5, fill='closest', p_shift_len=5, p_shift=0.5, **kwargs):
+    def __init__(self, p_left: float = 0.5, fill: str = 'closest', p_shift_len: int = 5, p_shift: float = 0.5, **kwargs: Any) -> None:
         assert 0 < p_left < 1, "p_left must be in (0,1)"
         assert 0 < p_shift < 1, "p_shift must be in (0,1)"
         assert p_shift_len > 0, "p_shift_len must be > 0"

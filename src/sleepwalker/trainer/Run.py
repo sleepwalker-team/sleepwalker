@@ -17,10 +17,10 @@ import numpy as np
 import torch
 from torchinfo import summary
 
+from sleepwalker.contract import validate_output_contract
 from sleepwalker.datasets.MultiDataset import combine_datasets
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.deployment import save_packaged_model
-from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.models.BaseModel import ClassifierModel
 from sleepwalker.models.ProbabilityCompositionModel import ProbabilityCompositionModel
 from sleepwalker.telemetry import TelemetrySink

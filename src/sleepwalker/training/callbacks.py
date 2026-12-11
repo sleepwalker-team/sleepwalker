@@ -13,7 +13,7 @@ from sleepwalker.datasets.events import (
     validate_event_table,
 )
 from sleepwalker.models.preprocessors.RobustScaler import RobustScaler
-from sleepwalker.trainer.utils.filtering import trim_event
+from sleepwalker.training.filtering import trim_event
 
 
 def map_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, patient: Path | str | None = None, *, mapping: Mapping[str, str], remove_unmapped: bool = True) -> tuple[pd.DataFrame, pd.DataFrame | None]:

@@ -128,7 +128,7 @@ Use the checkpoint to continue optimization; use the package for everything else
 
 ## One contract from configuration to export
 
-`deployment/contract.py` defines the output schema and its validation.
+`contract.py` defines the output schema and its validation.
 `deployment/composition.py` schedules expert calls and aligns their predictions.
 `package.py` bundles the executable inputs, model, and output contract.
 

@@ -30,7 +30,8 @@ In `src/sleepwalker/`:
 - `models/`: networks. `models/preprocessors/` are the steps that run inside a model
 - `trainer/`: training, losses and metrics. `Run.py` is the entry point; `utils/targets.py` builds targets
 - `training/`: loaders, samplers, annotation callbacks, file selection
-- `deployment/`: `contract.py` the output contract, `package.py` packages and prediction, `evaluation.py` test metrics
+- `contract.py`: the output contract
+- `deployment/`: `package.py` packages and prediction, `evaluation.py` test metrics
 - `cli/` and `config.py`: YAML and the command line
 
 To learn more, read `docs/how-to/overview.md` (what runs when), `docs/how-to/data.md` (datasets), `docs/how-to/models.md` (adding a model), `docs/reference/events.md` (annotation labels).
@@ -46,7 +47,7 @@ This is research code, so the main goals are
 - Ask before adding a dependency or framework, such as Lightning or Hugging Face
 - If the user wants to plan or discuss an implementation, do not start implementing it. Give a brief summary of your plan
 
-Run `make check` before you finish; CI runs the same. It checks style, types, the example configs and the tests in under a minute, without a GPU. Setup: `pip install -e ".[dev]"`. The style guide is in `docs/about/contributing.md`, but the tool knows all of it: write the code and fix what it reports. Do not silence a real error with `# noqa` or `# pyright: ignore`.
+Run `make check` before you finish; CI runs the same. It checks style, types, the example configs and the tests in under a minute, without a GPU. Setup: `pip install -e ".[dev]"`. Read `docs/about/style-guide.md` before adding a model, a dataset or a module: it shows the fixed layout of each and which package may import which. The tool checks all of it. Do not silence a real error with `# noqa` or `# pyright: ignore`.
 
 Check your own configs with `sleepwalker check config.yml`; it opens no recordings. If you change behavior, update the page in `docs/` that describes it. If that page no longer holds and you cannot fix it, delete the wrong part.
 

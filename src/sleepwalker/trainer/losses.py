@@ -84,6 +84,7 @@ def build_multilabel_task_masks(
     y: Float[torch.Tensor, "batch tasks steps classes"],
     target_mask: Bool[torch.Tensor, "batch tasks steps"],
     task_config: dict[str, dict[str, Any]],
+    *,
     condition_task: str | None = None,
     condition_labels: list[str] | None = None,
     conditioned_tasks: list[str] | None = None,

@@ -23,7 +23,7 @@ class EEGFilterNormalizer(SignalFilterNormalizer):
             `std`).
     """
 
-    def __init__(self, fs: float, lowcut: float = 0.3, highcut: float = 35.0, notch_freq: float = 50.0, band_order: int = 4, notch_q: int = 30, **kwargs: Any) -> None:
+    def __init__(self, *, fs: float, lowcut: float = 0.3, highcut: float = 35.0, notch_freq: float = 50.0, band_order: int = 4, notch_q: int = 30, **kwargs: Any) -> None:
         super().__init__(
             fs=fs,
             lowcut=lowcut,

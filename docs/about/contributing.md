@@ -102,45 +102,7 @@ python -m pip install -e ".[dev]"
 make check
 ```
 
-This runs Ruff and `tools/house_rules.py` (the style guide below), Pyright, `sleepwalker check` on the example configurations, and the tests. Each part also runs alone: `make lint`, `make types`, `make configs`, `make test`.
-
-## Style guide
-
-We follow the [Google Python style guide](https://google.github.io/styleguide/pyguide.html) where the table below says so. `make lint` checks every rule, so there is nothing to memorize: write the code, run it, fix what it reports. `ruff check --fix` repairs many findings by itself. A rule that no tool checks does not belong in this table.
-
-| Rule | Checked by |
-| --- | --- |
-| Imports at the top, sorted, absolute across packages, under their usual names (`np`, `pd`) | Ruff `I`, `PLC0415`, `TID252`, `ICN` |
-| Every function has type annotations | Ruff `ANN`, Pyright |
-| `forward`, `encode` and `compute` of a model, and the losses, name their tensor shapes | `house_rules.py` |
-| Docstrings are optional. If there is one, it has a one-line summary and Google sections (`Args:`, `Returns:`, `Raises:`) | Ruff `D`, `house_rules.py` |
-| A docstring lists all arguments or none, and describes nothing that does not exist (not checked for functions with `**kwargs`) | Ruff `D417`, `DOC` |
-| Classes are `CapWords`, functions are `lower_case` without a leading underscore | Ruff `N`, `house_rules.py` |
-| No names that hide Python built-ins, such as `min` or `input` | Ruff `A` |
-| Class members always exist, in the worst case as `None`; no `getattr(self, ...)` | `house_rules.py` |
-| No swallowed exceptions, and errors instead of `assert` outside tests | Ruff `BLE`, `S110`, `S112`, `S101` |
-| A function does not accept `**kwargs` that it ignores: a misspelled config key would go unnoticed | `house_rules.py` |
-| Reordering and reshaping a tensor in one step uses `einops.rearrange`, which names the axes | `house_rules.py` |
-| `squeeze` names its dimension; a bare `squeeze()` also drops the batch axis of a single sample | `house_rules.py` |
-| Outside `models/`, call `model(x)`; `model.compute(x)` skips the preprocessors | `house_rules.py` |
-| No commented-out code; git remembers it | Ruff `ERA` |
-| No `print` in the library; use the logger | Ruff `T20` |
-| No function that branches more than 15 times | Ruff `C901` |
-| No suppression without a rule name, and none that is not needed | Ruff `RUF100`, `PGH`, Pyright |
-
-We leave these parts of the Google guide out: line length, formatting, file names, and names of local variables (`B, T, C = x.shape` is fine). There is no formatter; do not reformat code you are not changing.
-
-If a rule is wrong for one line, suppress it there by name, such as `# noqa: A002` or `# pyright: ignore[reportArgumentType]`. Do not silence a real error, and do not turn a rule off for the whole project.
-
-### Tensor shapes
-
-Shapes use [jaxtyping](https://docs.kidger.site/jaxtyping/):
-
-```python
-def forward(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps classes"]:
-```
-
-The same name means the same size within one call. `Int` and `Bool` cover other types. Start a single name with a space (`" batch"`), or Ruff reads it as a variable. The tests check types and shapes on every call; nothing is checked during training.
+This runs Ruff and `tools/house_rules.py` (the [style guide](style-guide.md)), Pyright, `sleepwalker check` on the example configurations, and the tests. Each part also runs alone: `make lint`, `make types`, `make configs`, `make test`.
 
 ## What to test
 

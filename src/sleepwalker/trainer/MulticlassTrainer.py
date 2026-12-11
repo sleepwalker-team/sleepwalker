@@ -20,8 +20,8 @@ from jaxtyping import Int
 from sklearn.metrics import ConfusionMatrixDisplay, confusion_matrix
 from torch.utils.data import DataLoader
 
+from sleepwalker.contract import validate_output_contract
 from sleepwalker.datasets.utils import estimate_class_cnts
-from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.metrics import (
     accuracy_from_confusion_matrix,
     cohen_kappa_from_confusion_matrix,
@@ -69,6 +69,7 @@ class MulticlassTrainer(BaseTrainer):
 
     def __init__(
         self,
+        *,
         epochs: int,
         optimizer: Callable[[torch.nn.Module], torch.optim.Optimizer],
         output_contract: dict[str, Any],
@@ -214,7 +215,7 @@ class MulticlassTrainer(BaseTrainer):
         else:
             self.loss_function = self.base_loss_function
 
-    def log_from_cm(self, cm: Int[np.ndarray, "classes classes"], loss_value: float, mode: str, scope: str = "batch", step:int = 0, show_cm:bool = False) -> None:
+    def log_from_cm(self, cm: Int[np.ndarray, "classes classes"], loss_value: float, *, mode: str, scope: str = "batch", step:int = 0, show_cm:bool = False) -> None:
         """Centralized metric logging from confusion matrix."""
         total = cm.sum()
         if total == 0:

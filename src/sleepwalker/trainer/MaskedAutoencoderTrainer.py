@@ -50,6 +50,7 @@ def center_per_patient(X: Float[torch.Tensor, " samples *features"], patient_ids
 class MaskedAutoencoderTrainer:
     def __init__(
         self,
+        *,
         epochs: int,
         optimizer: Callable[[torch.nn.Module], torch.optim.Optimizer],
         classes: list[str],
@@ -270,13 +271,13 @@ class MaskedAutoencoderTrainer:
 
             X_train_embeddings = np.concatenate([X_train[emb_key][:, _from:_to].mean(1).cpu().numpy() for emb_key in self.downstream_tasks[k]['embeddings']], -1)
             X_test_embeddings = np.concatenate([X_test[emb_key][:, _from:_to].mean(1).cpu().numpy() for emb_key in self.downstream_tasks[k]['embeddings']], -1)
-            clf_metrics = self.run_classification(X_train_embeddings, X_test_embeddings, y_train[k], y_test[k], cfg, label=k)
+            clf_metrics = self.run_classification(X_train_embeddings, X_test_embeddings, y_train[k], y_test[k], cfg=cfg, label=k)
             downstream_metrics.update(clf_metrics)
 
         return downstream_metrics
 
     @torch.inference_mode()
-    def run_classification(self, X_train: Float[np.ndarray, "train features"], X_test: Float[np.ndarray, "test features"], y_train: torch.Tensor | np.ndarray, y_test: torch.Tensor | np.ndarray, cfg: dict[str, Any], label: str = 'sleep') -> dict[str, float]:
+    def run_classification(self, X_train: Float[np.ndarray, "train features"], X_test: Float[np.ndarray, "test features"], y_train: torch.Tensor | np.ndarray, y_test: torch.Tensor | np.ndarray, *, cfg: dict[str, Any], label: str = 'sleep') -> dict[str, float]:
         if len(cfg['class_weights']) > 0:
             clf = LogisticRegression(max_iter=10000, class_weight=cfg['class_weights'])
         else:

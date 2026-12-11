@@ -169,10 +169,6 @@ class SleepFM(BaseModel, EmbeddingModel):
         tokens = self.encode_tokens(self.apply_preprocessors(x))
         return rearrange(tokens, "batch modalities tokens width -> batch tokens (modalities width)")
 
-    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
-        """Return embeddings without a classification head."""
-        return self.encode(x)
-
     def feature_dim(self) -> int:
         """Return the number of contextual embedding features per window."""
         return self.embedding_dim
@@ -180,6 +176,10 @@ class SleepFM(BaseModel, EmbeddingModel):
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
         """Return BTC shape, channel order, and sample frequency."""
         return (1, self.ts_len, self.n_channels), {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels, "input_channels": list(self.input_channels), "sampling_frequency": self.sampling_frequency}
+
+    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
+        """Return embeddings without a classification head."""
+        return self.encode(x)
 
 
 class SleepFMClassifier(BaseModel, EmbeddingModel, ClassifierModel):
@@ -213,7 +213,7 @@ class SleepFMClassifier(BaseModel, EmbeddingModel, ClassifierModel):
             raise ValueError("head must be 'linear' or 'mlp'.")
 
         if self.freeze_encoder:
-            self.encoder.requires_grad_(False)
+            self.encoder.requires_grad_(requires_grad=False)
             self.encoder.eval()
 
     def train(self, mode: bool = True) -> SleepFMClassifier:
@@ -239,8 +239,8 @@ class SleepFMClassifier(BaseModel, EmbeddingModel, ClassifierModel):
     def feature_dim(self) -> int:
         return self.stacked_feature_dim
 
-    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps classes"]:
-        return self.head(self.encode_steps(x))
-
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
         return self.encoder.input_spec()
+
+    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps classes"]:
+        return self.head(self.encode_steps(x))

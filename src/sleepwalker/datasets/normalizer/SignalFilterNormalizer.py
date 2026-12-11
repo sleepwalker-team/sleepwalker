@@ -43,6 +43,7 @@ class SignalFilterNormalizer(Normalizer):
 
     def __init__(
         self,
+        *,
         fs: float,
         lowcut: float | None = None,
         highcut: float | None = None,

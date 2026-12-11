@@ -104,5 +104,5 @@ def test_fallback_alignment_preserves_bad_values_inside_the_window():
     start = pd.Timestamp("2024-01-01")
     frame = pd.DataFrame({"A": [1., np.nan, 3.]}, index=pd.date_range(start, periods=3, freq="1s"))
     index = pd.date_range(start, periods=5, freq="1s")
-    aligned = resample_native_signals({1.0: frame}, ["A"], start, start + pd.Timedelta("5s"), 1, index=index)
+    aligned = resample_native_signals({1.0: frame}, ["A"], start, start + pd.Timedelta("5s"), frequency=1, index=index)
     np.testing.assert_allclose(aligned.A, [1., np.nan, 3., 3., 3.])

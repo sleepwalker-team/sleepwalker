@@ -22,7 +22,7 @@ class BatchClassifierModel(BaseModel, ClassifierModel, EmbeddingModel):
             raise ValueError("classes must contain at least two unique labels.")
         if list(batch_model.classes) != self.classes:
             raise ValueError("Batch model classes must match the configured class order.")
-        self.embedding_model.requires_grad_(False)
+        self.embedding_model.requires_grad_(requires_grad=False)
         self.embedding_model.eval()
 
     def validate_fitted(self) -> None:
@@ -42,6 +42,12 @@ class BatchClassifierModel(BaseModel, ClassifierModel, EmbeddingModel):
             raise ValueError("The embedding model must return one fixed-dimension vector per input row.")
         return features
 
+    def feature_dim(self) -> int:
+        return self.embedding_model.feature_dim()
+
+    def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
+        return self.embedding_model.input_spec()
+
     def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch 1 classes"]:
         self.validate_fitted()
         features = self.encode(x)
@@ -58,9 +64,3 @@ class BatchClassifierModel(BaseModel, ClassifierModel, EmbeddingModel):
             raise ValueError("Estimator probabilities must sum to one for each sample.")
         values = torch.as_tensor(probabilities, device=x.device, dtype=torch.float32)
         return values.clamp_min(torch.finfo(values.dtype).tiny).log().unsqueeze(1)
-
-    def feature_dim(self) -> int:
-        return self.embedding_model.feature_dim()
-
-    def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
-        return self.embedding_model.input_spec()

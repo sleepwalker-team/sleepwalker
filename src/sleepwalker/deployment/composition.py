@@ -12,10 +12,10 @@ from typing import Any
 import pandas as pd
 import torch
 
+from sleepwalker.contract import validate_output_contract
 from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
-from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.deployment.package import PackagedModel
 from sleepwalker.models.ProbabilityCompositionModel import ProbabilityCompositionModel
 
@@ -32,8 +32,11 @@ class TimeSeriesResampler(torch.nn.Module):
 
     indices: torch.Tensor
 
-    def __init__(self, source_start: int, source_step: int, source_count: int, target_start: int, target_step: int, target_count: int) -> None:
+    def __init__(self, source: tuple[int, int, int], target: tuple[int, int, int]) -> None:
+        """Both timelines are given as ``(start, step, count)`` in nanoseconds."""
         super().__init__()
+        source_start, source_step, source_count = source
+        target_start, target_step, target_count = target
         if min(source_step, source_count, target_step, target_count) <= 0:
             raise ValueError("Prediction steps and counts must be positive.")
         offset = target_start - source_start
@@ -113,10 +116,10 @@ def compose_experts(*, packages: dict[str, PackagedModel | str | Path], output_c
         call_starts = [anchor + call * native_span for call in range(first_call, last_call + 1)]
         input_offsets[name] = [start - int(time_delta(contract["offset"]).value) for start in call_starts]
         timelines[name] = (call_starts[0], native_step, len(call_starts) * contract["sequence_len"])
-        output_resamplers[name] = TimeSeriesResampler(*timelines[name], *output_grids[name])
+        output_resamplers[name] = TimeSeriesResampler(timelines[name], output_grids[name])
 
     resamplers = {
-        target: {source: TimeSeriesResampler(*timelines[source], *grid) for source in loaded if source != target}
+        target: {source: TimeSeriesResampler(timelines[source], grid) for source in loaded if source != target}
         for target, grid in output_grids.items()
     }
     inputs: dict[str, UnlabelledDataset] = {}

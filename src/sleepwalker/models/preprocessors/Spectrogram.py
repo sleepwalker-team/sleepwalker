@@ -24,7 +24,7 @@ class Spectrogram(Preprocessor):
         log_scale: ``"log1p"`` or decibel magnitude ``"db"``.
     """
 
-    def __init__(self, n_fft: int = 256, hop_length: int = 64, win_length: int | None = None, epoch_len_samples: int | None = None, center: bool = True, drop_dc: bool = False, preserve_epochs: bool = False, log_scale: str = "log1p", channels: list[int] | None = None) -> None:
+    def __init__(self, *, n_fft: int = 256, hop_length: int = 64, win_length: int | None = None, epoch_len_samples: int | None = None, center: bool = True, drop_dc: bool = False, preserve_epochs: bool = False, log_scale: str = "log1p", channels: list[int] | None = None) -> None:
         super().__init__(channels=channels)
         self.n_fft = n_fft
         self.hop_length = hop_length

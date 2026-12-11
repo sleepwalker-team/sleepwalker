@@ -121,9 +121,6 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
         ids_skip = rand_indices[:, n_reconstruct:]
         return ids_reconstruct, ids_skip
 
-    def feature_dim(self) -> int:
-        return self.window_size // 2 + 1
-
     def encode(self, x: Float[torch.Tensor, "batch freq tokens channels"]) -> Float[torch.Tensor, "batch tokens+1 width channels"]:
         """Full unmasked encoder pass. The first token is the CLS token."""
         B, _, N, D = x.shape
@@ -138,6 +135,9 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
         z = self.encoder(x)
         z = self.encoder_norm(z)
         return rearrange(z, '(B D) N F -> B N F D', D=D, B=B)
+
+    def feature_dim(self) -> int:
+        return self.window_size // 2 + 1
 
     def compute(self, x: Float[torch.Tensor, "batch freq tokens channels"]) -> tuple[Float[torch.Tensor, "batch freq tokens channels"], Float[torch.Tensor, "batch 1 tokens channels"]]:
         B, _, N, D = x.shape

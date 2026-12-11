@@ -32,6 +32,7 @@ def summarize_sleep_time(
 def filter_patients_by_sleep_time(
     patients: Sequence[str],
     dataset: Any,
+    *,
     sleep_labels: Sequence[str],
     quantile: float,
     num_workers: int,

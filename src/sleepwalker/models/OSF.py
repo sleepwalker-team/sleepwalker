@@ -150,10 +150,6 @@ class OSF(BaseModel, EmbeddingModel):
             raise TypeError("OSF requires floating point signals.")
         return self.backbone(x.transpose(1, 2).contiguous())
 
-    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
-        """Return embeddings without a classification head."""
-        return self.encode(x)
-
     def feature_dim(self) -> int:
         """Return the CLS embedding width."""
         return self.embedding_dim
@@ -161,3 +157,7 @@ class OSF(BaseModel, EmbeddingModel):
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
         """Return BTC shape, channel order, and sample frequency."""
         return (1, self.ts_len, self.n_channels), {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels, "input_channels": list(self.input_channels), "sampling_frequency": self.sampling_frequency}
+
+    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
+        """Return embeddings without a classification head."""
+        return self.encode(x)

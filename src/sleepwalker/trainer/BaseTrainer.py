@@ -91,6 +91,7 @@ class BaseTrainer(ABC):
 
     def __init__(
         self,
+        *,
         epochs: int,
         optimizer: Callable[[torch.nn.Module], torch.optim.Optimizer],
         device: str = "cuda:0",

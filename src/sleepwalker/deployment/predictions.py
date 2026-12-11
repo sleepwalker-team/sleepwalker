@@ -26,7 +26,7 @@ def add_evaluation_columns(frame: pd.DataFrame, batch: dict[str, Any], selection
     return frame
 
 
-def format_task_predictions(task: str, contract: dict[str, Any], batch: dict[str, Any], outputs: Float[torch.Tensor, "batch steps classes"], selection: tuple[Any, ...], annotation_labels: list[str] | None = None) -> pd.DataFrame:
+def format_task_predictions(task: str, contract: dict[str, Any], *, batch: dict[str, Any], outputs: Float[torch.Tensor, "batch steps classes"], selection: tuple[Any, ...], annotation_labels: list[str] | None = None) -> pd.DataFrame:
     classes = list(contract["classes"])
     sequence_len = int(contract["sequence_len"])
     expected = (len(batch["patient"]), sequence_len, len(classes))
@@ -59,11 +59,11 @@ def format_prediction_batch(contract: dict[str, Any], batch: dict[str, Any], out
             raise ValueError("A single-head classification contract must include task when formatting predictions.")
         if isinstance(outputs, dict):
             raise TypeError("A single-head model must return one logits tensor, not a mapping.")
-        return format_task_predictions(contract["task"], contract, batch, outputs, (...,), annotation_labels)
+        return format_task_predictions(contract["task"], contract, batch=batch, outputs=outputs, selection=(...,), annotation_labels=annotation_labels)
     if contract_type == "multitask":
         frames = []
         for task_idx, (task, output) in enumerate(contract["tasks"].items()):
             selection = (slice(None), task_idx, slice(0, output["sequence_len"]))
-            frames.append(format_task_predictions(task, output, batch, outputs[task], selection, annotation_labels))
+            frames.append(format_task_predictions(task, output, batch=batch, outputs=outputs[task], selection=selection, annotation_labels=annotation_labels))
         return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
     raise ValueError(f"Unsupported classification contract type {contract_type!r}.")

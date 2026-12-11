@@ -69,7 +69,7 @@ class MRA(nn.Module):
         self.fc = nn.Conv1d(128,32,1,bias=False)
         self.fc1 = nn.Conv1d(32,128,1,bias=False)
         self.fc2 = nn.Conv1d(32,128,1,bias=False)
-        self.relu = nn.ReLU(True)
+        self.relu = nn.ReLU(inplace=True)
         self.softmax = nn.Softmax(-1)
 
     def forward(self,x: Float[torch.Tensor, "batch channels time"]) -> Float[torch.Tensor, "batch channels time"]:

@@ -1,10 +1,19 @@
-"""Task-specific preparation callbacks for breathing configurations."""
+"""Task-specific preparation callbacks for breathing configurations.
+
+DRIVEN hypopnea association: https://github.com/LCSB-SCG/DRIVEN/blob/dce8bfadd05d249ca7b55fa5d2d1974b52ba35ec/python_code/preliminary/label_ahi.py
+"""
 
 from __future__ import annotations
 
+import math
+from typing import Any
+
+import numpy as np
 import pandas as pd
 
-from sleepwalker.trainer.utils.filtering import trim_event
+from sleepwalker.datasets.events import validate_event_table
+from sleepwalker.training.callbacks import map_events
+from sleepwalker.training.filtering import trim_event
 
 
 def clip_to_intervals(
@@ -86,3 +95,58 @@ def keep_sleep_desaturations(
     if clipped is None or len(clipped) == 0:
         return None
     return clipped, label_extra_df
+
+
+def associate_hypopneas(events: pd.DataFrame, *, desaturation_min_drop_pp: float = 3.0, desaturation_after_seconds: int = 45, arousal_after_seconds: int = 5) -> pd.DataFrame:
+    """Apply DRIVEN's desaturation-or-arousal rule to each hypopnea.
+
+    Process events in onset order. Remember the latest hypopnea until an
+    arousal or sufficiently large desaturation confirms it, or another hypopnea
+    replaces it. Desaturations must start by hypopnea end +45 s and arousals by
+    end +5 s (configurable, inclusive). Evidence is used once. A missing drop
+    within that window makes the hypopnea unknown unless positive evidence later
+    confirms it. Equal onsets retain source order; other events are preserved.
+    """
+    validate_event_table(events)
+    if "desaturation_drop_pp" not in events:
+        raise ValueError("Hypopnea association requires desaturation_drop_pp; the source provided no drop field.")
+    for value in [desaturation_min_drop_pp, desaturation_after_seconds, arousal_after_seconds]:
+        if not math.isfinite(float(value)) or float(value) < 0:
+            raise ValueError("Association thresholds and delays must be finite and nonnegative.")
+    result = events.copy()
+    drops = pd.to_numeric(events["desaturation_drop_pp"], errors="raise").to_numpy(dtype=float, na_value=np.nan)
+    finite = drops[~np.isnan(drops)]
+    if not np.isfinite(finite).all() or np.any(finite < 0):
+        raise ValueError("Desaturation drops must be finite nonnegative percentage-point measurements or missing.")
+    labels = events["Label"].to_numpy(copy=True)
+    starts = pd.DatetimeIndex(events["Starttime"])
+    ends = pd.DatetimeIndex(events["Endtime"])
+    label_column = list(result.columns).index("Label")
+    pending = None
+    for index in np.argsort(starts.to_numpy(), kind="stable").tolist():
+        label = labels[index]
+        if label == "hypopnea":
+            result.iloc[index, label_column] = "hypopnea_unassociated"
+            pending = index
+        elif pending is not None and label == "desaturation":
+            if starts[pending] <= starts[index] <= ends[pending] + pd.Timedelta(seconds=desaturation_after_seconds):
+                if np.isnan(drops[index]):
+                    result.iloc[pending, label_column] = "hypopnea_unknown"
+                elif drops[index] >= desaturation_min_drop_pp:
+                    result.iloc[pending, label_column] = "hypopnea_associated"
+                    pending = None
+        elif pending is not None and label == "arousal" and starts[pending] <= starts[index] <= ends[pending] + pd.Timedelta(seconds=arousal_after_seconds):
+            result.iloc[pending, label_column] = "hypopnea_associated"
+            pending = None
+    return result
+
+
+def map_associated_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, patient: str | None = None, *, mapping: dict[str, str], remove_unmapped: bool = True, on_missing_field: str = "error", **association_options: Any) -> tuple[pd.DataFrame | None, pd.DataFrame | None] | None:
+    """Associate and map each annotator independently, retaining unknown intervals."""
+    if on_missing_field not in {"error", "reject"}:
+        raise ValueError("on_missing_field must be 'error' or 'reject'.")
+    tables = [label_df] + ([] if label_extra_df is None else [label_extra_df])
+    if on_missing_field == "reject" and any("desaturation_drop_pp" not in table for table in tables):
+        return None
+    transformed = [associate_hypopneas(table, **association_options) for table in tables]
+    return map_events(transformed[0], transformed[1] if len(transformed) == 2 else None, mapping=mapping, remove_unmapped=remove_unmapped)

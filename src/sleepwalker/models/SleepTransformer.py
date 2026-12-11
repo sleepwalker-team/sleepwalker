@@ -94,6 +94,7 @@ class TransformerBlock(nn.Module):
     """
     def __init__(
         self,
+        *,
         input_dim: int,
         max_len: int,
         num_layers: int,

@@ -220,7 +220,7 @@ def keep_for_balancing(values: Float[torch.Tensor, "tasks steps classes"], masks
     return random.random() <= keep_probability
 
 
-def prepare_multitask_target(target: pd.DataFrame, target_extra: pd.DataFrame | None, time: pd.Timestamp, tasks: dict[str, Any], annotation_labels: list[str] | None, class_cnts: dict[str, Any] | None, allow_invalid: bool) -> dict[str, Any] | None:
+def prepare_multitask_target(target: pd.DataFrame, target_extra: pd.DataFrame | None, time: pd.Timestamp, *, tasks: dict[str, Any], annotation_labels: list[str] | None, class_cnts: dict[str, Any] | None, allow_invalid: bool) -> dict[str, Any] | None:
     built = build_multitask_target(target, time, tasks, allow_invalid)
     if built is None:
         return None
@@ -238,7 +238,7 @@ def prepare_multitask_target(target: pd.DataFrame, target_extra: pd.DataFrame | 
     return item
 
 
-def prepare_single_target(target: pd.DataFrame, target_extra: pd.DataFrame | None, time: pd.Timestamp, spec: dict[str, Any], annotation_labels: list[str] | None, allow_invalid: bool) -> dict[str, Any] | None:
+def prepare_single_target(target: pd.DataFrame, target_extra: pd.DataFrame | None, time: pd.Timestamp, *, spec: dict[str, Any], annotation_labels: list[str] | None, allow_invalid: bool) -> dict[str, Any] | None:
     built = build_output_target(target, time, spec)
     if built is not None and built[1].any():
         values, mask = built
@@ -289,5 +289,5 @@ def prepare_target(target: pd.DataFrame, target_extra: pd.DataFrame | None = Non
         if (window_start is not None and start < window_start) or (window_end is not None and end > window_end):
             raise ValueError(f"Labels for '{task}' cover [{start - time}, {end - time}) around the anchor, outside the signal window [{window_start - time}, {window_end - time}).")
     if multitask:
-        return prepare_multitask_target(target, target_extra, time, tasks, annotation_labels, class_cnts, allow_invalid)
-    return prepare_single_target(target, target_extra, time, output_contract, annotation_labels, allow_invalid)
+        return prepare_multitask_target(target, target_extra, time, tasks=tasks, annotation_labels=annotation_labels, class_cnts=class_cnts, allow_invalid=allow_invalid)
+    return prepare_single_target(target, target_extra, time, spec=output_contract, annotation_labels=annotation_labels, allow_invalid=allow_invalid)

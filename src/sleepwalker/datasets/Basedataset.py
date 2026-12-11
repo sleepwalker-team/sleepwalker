@@ -46,6 +46,7 @@ from sleepwalker.utils import logger
 
 def prepare_tensor_sample(  # noqa: C901
     data: pd.DataFrame,
+    *,
     quality_data: pd.DataFrame | None = None,
     target: pd.DataFrame | torch.Tensor | None = None,
     target_extra: torch.Tensor | None = None,
@@ -53,7 +54,6 @@ def prepare_tensor_sample(  # noqa: C901
     time: pd.Timestamp | None = None,
     window_start: pd.Timestamp | None = None,
     window_end: pd.Timestamp | None = None,
-    *,
     fill: str = "edge",
     max_nan_fraction: float | None = None,
     quality_max_mean: Mapping[str, float] | None = None,
@@ -251,7 +251,7 @@ class EDFFile:
             end = start + pd.to_timedelta(reader.getFileDuration(), unit="s")
         return cls(path=os.fspath(path), channels=channels, units=units, start_date=start, end_date=end)
 
-    def get_x(self, start_date: pd.Timestamp, end_date: pd.Timestamp, sample_frequency: float, resample_type: str, channels: Sequence[str] | None = None, read_mode: str = "physical") -> pd.DataFrame:
+    def get_x(self, start_date: pd.Timestamp, end_date: pd.Timestamp, *, sample_frequency: float, resample_type: str, channels: Sequence[str] | None = None, read_mode: str = "physical") -> pd.DataFrame:
         """Load and resample signals for one contiguous patient interval.
 
         Args:
@@ -266,7 +266,7 @@ class EDFFile:
         """
         requested_channels = self.channels if channels is None else list(channels)
         native = self.get_native(start_date, end_date, channels=requested_channels, read_mode=read_mode)
-        return resample_native_signals(native, requested_channels, start_date, end_date, sample_frequency, resample_type)
+        return resample_native_signals(native, requested_channels, start_date, end_date, frequency=sample_frequency, how=resample_type)
 
     def get_native(self, start_date: pd.Timestamp, end_date: pd.Timestamp, channels: Sequence[str] | None = None, read_mode: str = "physical") -> dict[float, pd.DataFrame]:
         """Read requested native channel samples for one interval."""
@@ -410,6 +410,7 @@ class EventIndex:
         self,
         start: pd.Timestamp | str,
         end: pd.Timestamp | str,
+        *,
         freq: str|pd.Timedelta,
         dtype: str = "int8",
         sparse: bool = False,
@@ -1069,7 +1070,7 @@ class BaseDataset(WindowedDataset, ABC):
         return {"start": start, "end": end, "label_df": primary, "label_extra_df": alternate,
                 "classes": set(primary["Label"]), "extra_classes": set(alternate["Label"]) if alternate is not None else set()}
 
-    def read_channels(self, file: EDFFile, start: pd.Timestamp, end: pd.Timestamp, selected_channels: list[tuple[ChannelConfig, str]], index: pd.Index | None = None, origin: pd.Timestamp | None = None) -> dict[str, tuple[pd.DataFrame, dict[str, str | None]]]:
+    def read_channels(self, file: EDFFile, start: pd.Timestamp, end: pd.Timestamp, selected_channels: list[tuple[ChannelConfig, str]], *, index: pd.Index | None = None, origin: pd.Timestamp | None = None) -> dict[str, tuple[pd.DataFrame, dict[str, str | None]]]:
         """Read all source modes onto one shared grid before channel processing."""
         names = {"physical": [], "digital": []}
         for cfg, name in selected_channels:
@@ -1087,7 +1088,7 @@ class BaseDataset(WindowedDataset, ABC):
         # Keep mode in the column key: one EDF source can be used in both forms.
         # Resample together so the existing boundary fill also spans read modes.
         native = {frequency: pd.concat(frames, axis=1) for frequency, frames in native.items()}
-        aligned = resample_native_signals(native, requested, start, end, self.sample_frequency, self.resample_type, index=index, origin=origin)
+        aligned = resample_native_signals(native, requested, start, end, frequency=self.sample_frequency, how=self.resample_type, index=index, origin=origin)
         result = {}
         for mode, channels in names.items():
             if channels:
@@ -1324,7 +1325,7 @@ class BaseDataset(WindowedDataset, ABC):
         try:
             selected = {name for cfg in self.channels for name in cfg.physical_names}
             file.channels = [name for name in file.channels if name in selected]
-            data_df = file.get_x(file.start_date, file.end_date, self.sample_frequency, self.resample_type)
+            data_df = file.get_x(file.start_date, file.end_date, sample_frequency=self.sample_frequency, resample_type=self.resample_type)
             row = summarize_patient(patient=edf_path, data_df=data_df, label_df=labels["label_df"], label_extra_df=labels["label_extra_df"])
             if row is None:
                 return None

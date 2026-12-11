@@ -51,6 +51,7 @@ nav = [
     { "People" = "about/people.md" },
     { "Cite us" = "about/cite.md" },
     { "Contributing" = "about/contributing.md" },
+    { "Style guide" = "about/style-guide.md" },
   ] },
 ]
 

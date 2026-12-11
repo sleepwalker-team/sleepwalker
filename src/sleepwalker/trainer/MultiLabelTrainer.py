@@ -15,7 +15,7 @@ import torch
 from jaxtyping import Int
 from torch.utils.data import DataLoader
 
-from sleepwalker.deployment.contract import validate_output_contract
+from sleepwalker.contract import validate_output_contract
 from sleepwalker.metrics import (
     accuracy_from_confusion_matrix,
     cohen_kappa_from_confusion_matrix,
@@ -70,6 +70,7 @@ class MultiLabelTrainer(BaseTrainer):
 
     def __init__(
         self,
+        *,
         epochs: int,
         optimizer: Callable[[torch.nn.Module], torch.optim.Optimizer],
         output_contract: dict[str, Any],

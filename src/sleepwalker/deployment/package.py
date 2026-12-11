@@ -15,15 +15,15 @@ import pandas as pd
 import torch
 from torch import nn
 
-from sleepwalker.datasets.Basedataset import BaseDataset, batch_collate
-from sleepwalker.datasets.MultiDataset import MultiDataset
-from sleepwalker.datasets.PairedDataset import PairedDataset
-from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
-from sleepwalker.deployment.contract import (
+from sleepwalker.contract import (
     assert_single_dataset_compatible,
     validate_model_input,
     validate_output_contract,
 )
+from sleepwalker.datasets.Basedataset import BaseDataset, batch_collate
+from sleepwalker.datasets.MultiDataset import MultiDataset
+from sleepwalker.datasets.PairedDataset import PairedDataset
+from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.deployment.predictions import format_prediction_batch
 from sleepwalker.models.BaseModel import ClassifierModel, EmbeddingModel
 from sleepwalker.models.BatchClassifierModel import BatchClassifierModel
@@ -78,7 +78,7 @@ class PackagedModel:
     from an untrusted source.
     """
 
-    def __init__(self, name: str, model: nn.Module, dataset: UnlabelledDataset | PairedDataset, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None, sleepwalker_commit: str | None = None) -> None:
+    def __init__(self, name: str, model: nn.Module, dataset: UnlabelledDataset | PairedDataset, *, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None, sleepwalker_commit: str | None = None) -> None:
         self.name = name
         self.model = model
         self.dataset = dataset

@@ -10,7 +10,7 @@ from sleepwalker.models.BaseModel import BaseModel, EmbeddingModel
 
 
 class PreprocessorEmbeddingModel(BaseModel, EmbeddingModel):
-    def __init__(self, ts_len: int, n_channels: int, embedding_dim: int, preprocessors: list[nn.Module] | None = None, input_channels: list[str] | None = None, sampling_frequency: float | None = None) -> None:
+    def __init__(self, *, ts_len: int, n_channels: int, embedding_dim: int, preprocessors: list[nn.Module] | None = None, input_channels: list[str] | None = None, sampling_frequency: float | None = None) -> None:
         super().__init__(preprocessors)
         self.ts_len = int(ts_len)
         self.n_channels = int(n_channels)
@@ -25,9 +25,6 @@ class PreprocessorEmbeddingModel(BaseModel, EmbeddingModel):
             raise ValueError(f"The configured pipeline must return [B, {self.embedding_dim}]; configure pooling/flattening explicitly.")
         return x
 
-    def compute(self, x: Float[torch.Tensor, "batch ..."]) -> Float[torch.Tensor, "batch features"]:
-        return self.encode(x)
-
     def feature_dim(self) -> int:
         return self.embedding_dim
 
@@ -38,3 +35,6 @@ class PreprocessorEmbeddingModel(BaseModel, EmbeddingModel):
         if self.sampling_frequency is not None:
             meta["sampling_frequency"] = float(self.sampling_frequency)
         return (1, self.ts_len, self.n_channels), meta
+
+    def compute(self, x: Float[torch.Tensor, "batch ..."]) -> Float[torch.Tensor, "batch features"]:
+        return self.encode(x)

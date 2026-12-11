@@ -508,6 +508,7 @@ def resample_native_signals(
     channels: Sequence[Hashable],
     start: pd.Timestamp,
     end: pd.Timestamp,
+    *,
     frequency: float,
     how: str = "nearest",
     index: pd.DatetimeIndex | None = None,
@@ -565,6 +566,7 @@ def edf_to_df(
     channels: list[str],
     start: pd.Timestamp | None,
     end: pd.Timestamp | None,
+    *,
     frequency: float,
     how: str = "nearest",
     verbose: bool = False,
@@ -598,4 +600,4 @@ def edf_to_df(
         return pd.DataFrame()
     effective_start = pd.Timestamp(start) if start is not None else min(frame.index[0] for frame in native.values())
     effective_end = pd.Timestamp(end) if end is not None else max(frame.index[-1] + pd.to_timedelta(1.0 / native_frequency, unit="s") for native_frequency, frame in native.items())
-    return resample_native_signals(native, channels, effective_start, effective_end, frequency, how)
+    return resample_native_signals(native, channels, effective_start, effective_end, frequency=frequency, how=how)

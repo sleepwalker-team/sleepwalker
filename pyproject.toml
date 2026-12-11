@@ -64,7 +64,7 @@ include = ["src/**/*.py", "tests/**/*.py"]
 
 [tool.ruff.lint]
 # The style guide: the Google Python style guide, minus the rules that do not suit research
-# code. docs/about/contributing.md explains it. There is no formatter and no line length.
+# code. docs/about/style-guide.md explains it. There is no formatter and no line length.
 preview = true
 explicit-preview-rules = true         # preview rules only when named in full
 select = [
@@ -82,6 +82,7 @@ select = [
   "S101",                             # raise an error, do not assert
   "S113",                             # downloads need a timeout
   "T20",                              # use the logger, not print
+  "PLR0917", "FBT003",                # name arguments in calls: at most 5 positional, never a bare True
   "C901",                             # functions that branch too much
   "RUF100", "PGH",                    # no needless or blanket suppressions
 ]
@@ -97,6 +98,7 @@ ignore = [
   "F722",                             # misreads jaxtyping shapes as Python
 ]
 isort = { known-first-party = ["sleepwalker"], force-sort-within-sections = false }
+pylint = { max-positional-args = 5 }
 mccabe = { max-complexity = 15 }
 pydocstyle = { convention = "google" }
 pep8-naming = { ignore-names = ["SVUH_UCD", "gMLPBlock"] }  # saved models refer to them
@@ -105,7 +107,7 @@ flake8-annotations = { mypy-init-return = true }
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401", "I001"]
 "src/sleepwalker/cli/*" = ["T20"]
-"tests/*" = ["S101", "D", "N802", "ICN", "ANN", "C901", "BLE", "S110"]
+"tests/*" = ["S101", "PLR0917", "D", "N802", "ICN", "ANN", "C901", "BLE", "S110"]
 
 [tool.pyright]
 include = ["src"]

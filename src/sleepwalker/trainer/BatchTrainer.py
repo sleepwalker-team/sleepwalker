@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from jaxtyping import Bool, Float, Int
 
-from sleepwalker.deployment.contract import validate_output_contract
+from sleepwalker.contract import validate_output_contract
 from sleepwalker.models.BatchClassifierModel import BatchClassifierModel
 from sleepwalker.trainer.utils.disk import CloudpickleAdapter, load_checkpoint
 from sleepwalker.training.loader import build_warmup_loader
@@ -42,7 +42,7 @@ class BatchTrainer:
     A checkpoint retains the encoder and estimator, never the feature arrays.
     """
 
-    def __init__(self, output_contract: dict[str, Any], store_on_disk: bool = False, feature_path: Path | str | None = None, prepare_features: str = "reuse", device: str = "cpu", checkpoint_path: str | Path | None = None) -> None:
+    def __init__(self, output_contract: dict[str, Any], *, store_on_disk: bool = False, feature_path: Path | str | None = None, prepare_features: str = "reuse", device: str = "cpu", checkpoint_path: str | Path | None = None) -> None:
         validate_output_contract(output_contract)
         if output_contract["type"] != "single-head-multiclass" or output_contract["sequence_len"] != 1:
             raise ValueError("BatchTrainer requires a single-head contract with sequence_len=1.")
@@ -116,7 +116,7 @@ class BatchTrainer:
             raise TypeError("BatchTrainer requires a BatchClassifierModel with matching classes.")
         if not model.batch_model.is_fitted():
             encoder = model.embedding_model.eval().to(self.device)
-            encoder.requires_grad_(False)
+            encoder.requires_grad_(requires_grad=False)
             if not self.prepared and self.prepare_features == "fit":
                 warmup_loader = build_warmup_loader(train_loader)
                 custom_warmup = getattr(encoder, "warmup_preprocessor", None)

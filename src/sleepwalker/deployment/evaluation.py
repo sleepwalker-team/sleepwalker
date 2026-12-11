@@ -23,11 +23,11 @@ from sleepwalker.config import (
     read_yaml,
     select_fold,
 )
+from sleepwalker.contract import validate_output_contract
 from sleepwalker.core.signal import read_edf_meta
 from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
-from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.deployment.package import PackagedModel
 from sleepwalker.metrics import (
     accuracy_from_confusion_matrix,
@@ -444,7 +444,7 @@ def evaluate_predictions(handle: TextIOBase, package: PackagedModel, dataset: An
         logger.progress_close()
 
 
-def analyze_patient(predictions: pd.DataFrame, resolutions: dict[str, Any], classes_by_task: dict[str, Any], pipeline: list[Any], dependencies: list[dict[str, Any]], patient: str = "") -> dict[str, Any]:
+def analyze_patient(predictions: pd.DataFrame, *, resolutions: dict[str, Any], classes_by_task: dict[str, Any], pipeline: list[Any], dependencies: list[dict[str, Any]], patient: str = "") -> dict[str, Any]:
     """Analyze one system timeline, then apply cross-task dependencies."""
     frames = {}
     for task, classes in classes_by_task.items():

@@ -186,6 +186,7 @@ def resolve_quality(
 
 def get_channels(
     group_names: list[str],
+    *,
     grouped: bool,
     include_quality: bool,
     normalize: bool,
@@ -667,6 +668,10 @@ class Ruhrlandklinik(BaseDataset):
             .reset_index(drop=True)
         )
 
+    def has_extra_target(self) -> bool:
+        """Report whether auxiliary Ruhrland annotations should be exposed."""
+        return self.return_nox
+
     def get_extra_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame | None:
         """Read auxiliary Ruhrland annotations from the `_AS.csv` sidecar file.
 
@@ -701,10 +706,6 @@ class Ruhrlandklinik(BaseDataset):
             return decode_event_labels(self.expand_change_based_body_positions(dfnox), mapping=RUHRLAND_EVENT_LABELS)
         except Exception as error:
             raise ValueError(f"Error reading {nox_filepath}: {error}") from error
-
-    def has_extra_target(self) -> bool:
-        """Report whether auxiliary Ruhrland annotations should be exposed."""
-        return self.return_nox
 
     def supported_events(self) -> list[str]:
         return list(dict.fromkeys([*RUHRLAND_EVENT_LABELS.values(), "other"]))

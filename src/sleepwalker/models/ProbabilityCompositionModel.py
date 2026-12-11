@@ -47,7 +47,7 @@ class ProbabilityCompositionModel(BaseModel, ClassifierModel):
                 head.bias.zero_()
             self.correction_heads[target] = head
         if self.regime == "frozen":
-            self.experts.requires_grad_(False)
+            self.experts.requires_grad_(requires_grad=False)
             self.experts.eval()
 
     def train(self, mode: bool = True) -> "ProbabilityCompositionModel":

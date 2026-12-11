@@ -46,7 +46,7 @@ def edf_physical_bound(value: float, lower: bool) -> int | float:
     raise ValueError(f"Cannot represent physical bound {value} in the eight-character EDF header field")
 
 
-def read_edf(source: Path, channels: Mapping[str, str | None], unit_overrides: Mapping[str, str], max_sample_rate: float, exact_sampling: bool, resample_method: str, convert_units: bool, assume_units_if_missing: bool) -> tuple[list[np.ndarray], list[dict[str, Any]], dict[str, Any], int]:
+def read_edf(source: Path, *, channels: Mapping[str, str | None], unit_overrides: Mapping[str, str], max_sample_rate: float, exact_sampling: bool, resample_method: str, convert_units: bool, assume_units_if_missing: bool) -> tuple[list[np.ndarray], list[dict[str, Any]], dict[str, Any], int]:
     requested = set(channels)
     with pyedflib.EdfReader(str(source)) as reader:
         labels = list(reader.getSignalLabels())

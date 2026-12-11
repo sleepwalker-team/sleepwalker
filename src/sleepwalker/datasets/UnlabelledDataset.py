@@ -115,9 +115,9 @@ class UnlabelledDataset(BaseDataset):
         """Return a fresh copy of the dataset constructor arguments."""
         return copy.deepcopy(self._init_kwargs)
 
+    def supported_events(self) -> list[str]:
+        return []
+
     def get_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
         """Signal that unlabelled datasets do not provide event annotations."""
         raise ValueError("UnlabelledDataset does not provide labels.")
-
-    def supported_events(self) -> list[str]:
-        return []

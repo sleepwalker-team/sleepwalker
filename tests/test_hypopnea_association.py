@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sleepwalker.models.DRIVEN import associate_hypopneas
+from sleepwalker.training.breathing import associate_hypopneas
 
 ORIGIN = pd.Timestamp("2025-01-01")
 

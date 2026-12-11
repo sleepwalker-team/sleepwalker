@@ -87,7 +87,7 @@ class CloudpickleAdapter:
     loads = staticmethod(pickle.loads)
 
 
-def load_checkpoint(path: str | Path, map_location: str | torch.device | None = None) -> dict[str, Any]:
+def load_checkpoint(path: str | os.PathLike, map_location: str | torch.device | None = None) -> dict[str, Any]:
     """Load model, trainer state, and explicit run metadata from one payload."""
     checkpoint = torch.load(path, map_location=map_location, pickle_module=CloudpickleAdapter, weights_only=False)
     if not isinstance(checkpoint, dict) or set(checkpoint) != {"trainer", "model", "metadata"}:

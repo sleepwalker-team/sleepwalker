@@ -207,7 +207,7 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
 
             f.write(fields["rest"])
 
-    def check_if_readable(path: str) -> bool | None:
+    def check_if_readable(path: str) -> bool:
         try:
             reader = EdfReader(path)
             reader.close()
@@ -216,7 +216,7 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
             logger.info(str(e))
             return False
 
-    def try_fix_via_mne(path: str, path_out: str) -> bool | None:
+    def try_fix_via_mne(path: str, path_out: str) -> bool:
         try:
             raw = mne.io.read_raw_edf(path, preload=False, verbose="ERROR")
             raw.export(path_out, fmt="edf", physical_range=(-32768, 32767), verbose="ERROR", overwrite=True)
@@ -299,7 +299,7 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
     else:
         logger.info(f"{name}: still not readable after fix")
 
-    return readable  # pyright: ignore[reportReturnType]
+    return readable
 
 def read_edf_meta(
     edf: str | os.PathLike | pyedflib.EdfReader,
@@ -355,8 +355,10 @@ def read_edf_meta(
     except Exception as e:  # noqa: BLE001
         if verbose:
             logger.warning(f"pyEDFlib failed to read {edf}: {e}")
+        if not isinstance(edf, str):
+            raise
 
-        raw = mne.io.read_raw_edf(edf, preload=False, verbose="ERROR")  # pyright: ignore[reportArgumentType]
+        raw = mne.io.read_raw_edf(edf, preload=False, verbose="ERROR")
 
         labels = raw.ch_names
         fs = {lab: float(raw.info["sfreq"]) for lab in labels}
@@ -364,14 +366,12 @@ def read_edf_meta(
         units = {lab: str(original_units.get(lab, "")).strip() for lab in labels}
         start = raw.info["meas_date"]
         duration_s = raw.n_times / raw.info["sfreq"]
-        if start is None:
-            end = None
-        else:
-            end = start + pd.to_timedelta(f"{duration_s}s")
+        start = pd.NaT if start is None else pd.Timestamp(start).tz_localize(None)
+        end = start + pd.to_timedelta(f"{duration_s}s")
 
         return {
-            "start": pd.Timestamp(start).tz_localize(None),  # pyright: ignore[reportArgumentType]
-            "end": pd.Timestamp(end).tz_localize(None),  # pyright: ignore[reportArgumentType]
+            "start": start,
+            "end": end,
             "duration_s": duration_s,
             "signals": labels,
             "fs": fs,

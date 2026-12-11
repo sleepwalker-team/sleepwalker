@@ -101,6 +101,7 @@ typeCheckingMode = "basic"
 reportIncompatibleMethodOverride = "error"
 reportMissingImports = "warning"
 reportArgumentType = "error"
+reportUnnecessaryTypeIgnoreComment = "error"   # a suppression must hide something
 reportIndexIssue = false
 reportOperatorIssue = false
 reportOptionalIterable = false

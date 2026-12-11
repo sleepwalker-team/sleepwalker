@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -103,15 +103,15 @@ class NumpyDataset:
         self.initialized = True
         self.all_patients = list(meta.get("all_patients", []))
 
-    def load_array_shards(self, stem: str, mmap_mode: str | None, *, required: bool) -> list[np.ndarray] | None:
+    def load_array_shards(self, stem: str, mmap_mode: Literal["r"] | None, *, required: bool) -> list[np.ndarray] | None:
         """Load one array or a set of sharded arrays from the cache directory."""
         single_path = self.cache_path / f"{stem}.npy"
         if single_path.exists():
-            return [np.load(single_path, mmap_mode=mmap_mode)]  # pyright: ignore[reportArgumentType]
+            return [np.load(single_path, mmap_mode=mmap_mode)]
 
         shard_paths = sorted(self.cache_path.glob(f"{stem}.*.npy"))
         if shard_paths:
-            return [np.load(path, mmap_mode=mmap_mode) for path in shard_paths]  # pyright: ignore[reportArgumentType]
+            return [np.load(path, mmap_mode=mmap_mode) for path in shard_paths]
 
         if required:
             raise ValueError(f"Cache array not found for '{stem}' in {self.cache_path}")

@@ -330,7 +330,7 @@ def get_hsp_annotation_label_counts(annotation_path: str | Path) -> dict[str, in
         raise ValueError(f"Annotation file has no Label/event column: {annotation_path}")
     df["Label"] = df["Label"].astype(str).str.lower()
     df = map_hsp_sane_labels(df)
-    return df["Label"].value_counts().sort_index().astype(int).to_dict()  # pyright: ignore[reportReturnType]
+    return {str(label): int(count) for label, count in df["Label"].value_counts().sort_index().items()}
 
 
 def hsp_normalizer(channel_name: str, sample_frequency: float) -> Callable[..., Any] | None:

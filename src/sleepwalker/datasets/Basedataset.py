@@ -23,7 +23,6 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from pathlib import Path
 from typing import Any, cast
 
 import cloudpickle
@@ -65,9 +64,10 @@ def prepare_tensor_sample(  # noqa: C901
 ) -> dict[str, Any] | None:
     """Build the standard tensor sample with optional signal-quality checks."""
     if window_start is not None and window_end is not None:
-        data = fill_signal(data, window_start, window_end, fill=fill)  # pyright: ignore[reportAssignmentType]
-        if data is None:
+        filled = fill_signal(data, window_start, window_end, fill=fill)
+        if filled is None:
             return None
+        data = filled
         if quality_data is not None:
             quality_data = fill_signal(quality_data, window_start, window_end, fill=fill)
             if quality_data is None:
@@ -170,7 +170,7 @@ class ChannelConfig:
 
 
 
-def prepare_patient_worker(prepare: bytes, path: str) -> bytes:
+def prepare_patient_worker(prepare: bytes, path: str | os.PathLike) -> bytes:
     """Carry configured functions and fitted alias state across pool workers."""
     return cloudpickle.dumps(cloudpickle.loads(prepare)(path))
 
@@ -230,7 +230,7 @@ class EDFFile:
     channels: list[str]
     path: str
     start_date: pd.Timestamp
-    end_date: pd.Timestamp | None = None
+    end_date: pd.Timestamp
     start_offsets: np.ndarray | None = None
     length: int = 0
     X: pd.DataFrame | None = None
@@ -241,7 +241,7 @@ class EDFFile:
     preprocessors: dict[tuple[str, str], list] = field(default_factory=dict)
 
     @classmethod
-    def from_edf(cls, path: Path | str) -> EDFFile:
+    def from_edf(cls, path: str | os.PathLike) -> EDFFile:
         """Read only the source names, units and bounds needed after decoding."""
         with pyedflib.EdfReader(os.fspath(path), annotations_mode=pyedflib.DO_NOT_READ_ANNOTATIONS, check_file_size=pyedflib.DO_NOT_CHECK_FILE_SIZE) as reader:
             channels = reader.getSignalLabels()
@@ -279,11 +279,11 @@ class EDFFile:
                 return read_edf_native(self.path, names, interval_start, interval_end, verbose=True, read_mode=read_mode)
             if len(self.X.index) < 2:
                 raise ValueError("A preloaded EDFFile requires at least two samples to infer its native frequency.")
-            periods = np.diff(self.X.index.asi8)  # pyright: ignore[reportAttributeAccessIssue]
+            periods = np.diff(self.X.index.astype("int64").to_numpy())
             if not np.all(periods == periods[0]):
                 raise ValueError("A preloaded EDFFile must have a uniform sampling frequency.")
             frequency = 1e9 / float(periods[0])
-            return {frequency: self.X.loc[(self.X.index >= interval_start) & (self.X.index < interval_end), names].copy()}  # pyright: ignore[reportAttributeAccessIssue]
+            return {frequency: self.X.loc[(self.X.index >= interval_start) & (self.X.index < interval_end), names].copy()}
 
         return load_native(requested_channels, start_date, end_date)
 
@@ -400,10 +400,11 @@ class EventIndex:
             order = np.argsort(s, kind="mergesort")
             s, e = s[order], e[order]
 
-            self.starts[lab] = s  # pyright: ignore[reportArgumentType]
-            self.ends[lab] = e  # paired with starts, retaining individual boundaries  # pyright: ignore[reportArgumentType]
+            label = str(lab)
+            self.starts[label] = s
+            self.ends[label] = e  # paired with starts, retaining individual boundaries
             # Prefix maxima allow skipping expired intervals even when events nest.
-            self.max_ends[lab] = np.maximum.accumulate(e)  # pyright: ignore[reportArgumentType]
+            self.max_ends[label] = np.maximum.accumulate(e)
 
     def query(
         self,
@@ -435,7 +436,7 @@ class EventIndex:
         """
         # left-closed, right-open grid to match interval semantics
         idx = pd.date_range(start, end, freq=freq, inclusive="left")
-        t = idx.as_unit("ns").asi8  # ns since epoch  # pyright: ignore[reportAttributeAccessIssue]
+        t = idx.as_unit("ns").astype("int64").to_numpy()  # ns since epoch
 
         out = {}
         for lab in labels:
@@ -457,7 +458,7 @@ class EventIndex:
         if sparse:
             # drastically cuts memory when events are rare
             for c in df.columns:
-                df[c] = pd.arrays.SparseArray(df[c], dtype=dtype)  # pyright: ignore[reportArgumentType]
+                df[c] = pd.arrays.SparseArray(df[c], dtype=np.dtype(dtype))
         return df
 
 REJECTION_STRATEGIES = {"none", "patient", "global", "patient_then_global"}
@@ -1034,17 +1035,17 @@ class BaseDataset(WindowedDataset, ABC):
             return np.empty(0, dtype=np.int64)
         return np.concatenate(offsets)
 
-    def prepare_recording_labels(self, edf_path: Path | str, start: pd.Timestamp, end: pd.Timestamp) -> dict[str, Any] | None:
+    def prepare_recording_labels(self, edf_path: str | os.PathLike, start: pd.Timestamp, end: pd.Timestamp) -> dict[str, Any] | None:
         """Read, transform, validate and trim both annotators before indexing."""
         if not self.load_annotations:
             return {"start": start, "end": end, "label_df": None, "label_extra_df": None, "classes": set(), "extra_classes": set()}
         supported = validate_event_labels(self.supported_events(), context=f"{type(self).__name__}.supported_events()", allow_empty=True)
         try:
-            primary = self.get_event_df(edf_path, start)  # pyright: ignore[reportArgumentType]
+            primary = self.get_event_df(os.fspath(edf_path), start)
         except Exception as error:
             raise ValueError(f"{edf_path} primary annotation reader failed: {error}") from error
         try:
-            alternate = self.get_extra_event_df(edf_path, start) if self.has_extra_target() else None  # pyright: ignore[reportArgumentType]
+            alternate = self.get_extra_event_df(os.fspath(edf_path), start) if self.has_extra_target() else None
         except Exception as error:
             raise ValueError(f"{edf_path} alternate annotation reader failed: {error}") from error
         has_alternate = alternate is not None
@@ -1116,7 +1117,7 @@ class BaseDataset(WindowedDataset, ABC):
         if not to_fit:
             return True
         selected = [(self.channel_configs_by_logical_name[logical], name) for logical, name in to_fit]
-        raw = self.read_channels(file, file.start_date, file.end_date, selected)  # pyright: ignore[reportArgumentType]
+        raw = self.read_channels(file, file.start_date, file.end_date, selected)
         for cfg, name in selected:
             mode = cfg.read_mode_for(name)
             data, units = raw[mode]
@@ -1226,7 +1227,7 @@ class BaseDataset(WindowedDataset, ABC):
             raise ValueError(f"EDF has no eligible windows between {start} and {end}.")
         return offsets, len(offsets)
 
-    def prepare_patient(self, edf_path: Path | str, *, raise_errors: bool = False) -> EDFFile | None:
+    def prepare_patient(self, edf_path: str | os.PathLike, *, raise_errors: bool = False) -> EDFFile | None:
         """Prepare one patient recording for lazy window sampling.
 
         Args:
@@ -1250,7 +1251,7 @@ class BaseDataset(WindowedDataset, ABC):
                 raise ValueError(f"Cannot read EDF file {edf_path}: {error}") from error
             logger.warning(f"Cannot read EDF file {edf_path}: {error}")
             return None
-        labels = self.prepare_recording_labels(edf_path, file.start_date, file.end_date)  # pyright: ignore[reportArgumentType]
+        labels = self.prepare_recording_labels(edf_path, file.start_date, file.end_date)
         if labels is None:
             return None
         try:
@@ -1305,7 +1306,7 @@ class BaseDataset(WindowedDataset, ABC):
         logger.progress_start(len(patient_list), desc="Collecting patient stats", leave=True)
         if worker_count > 1:
             with multiprocessing.Pool(worker_count) as pool:
-                iter_objects = pool.imap_unordered(partial(self.summarize_patient, summarize_patient=summarize_patient), patient_list)  # pyright: ignore[reportArgumentType]
+                iter_objects = pool.imap_unordered(partial(self.summarize_patient, summarize_patient=summarize_patient), patient_list)
                 for result in iter_objects:
                     try:
                         if result is not None:
@@ -1315,7 +1316,7 @@ class BaseDataset(WindowedDataset, ABC):
         else:
             for patient in patient_list:
                 try:
-                    result = self.summarize_patient(patient, summarize_patient)  # pyright: ignore[reportArgumentType]
+                    result = self.summarize_patient(patient, summarize_patient)
                     if result is not None:
                         rows.append(result)
                 finally:
@@ -1325,20 +1326,20 @@ class BaseDataset(WindowedDataset, ABC):
         logger.info(f"Collected patient stats for {len(rows)}/{len(patient_list)} patients.")
         return pd.DataFrame(rows)
 
-    def summarize_patient(self, edf_path: str, summarize_patient: Callable[..., Any]) -> Any:
+    def summarize_patient(self, edf_path: str | os.PathLike, summarize_patient: Callable[..., Any]) -> Any:
         """Inspect read/resampled physical columns before fitting or transforms."""
         try:
             file = EDFFile.from_edf(edf_path)
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"Failed to read patient {edf_path} for summary: {exc}")
             return None
-        labels = self.prepare_recording_labels(edf_path, file.start_date, file.end_date)  # pyright: ignore[reportArgumentType]
+        labels = self.prepare_recording_labels(edf_path, file.start_date, file.end_date)
         if labels is None:
             return None
         try:
             selected = {name for cfg in self.channels for name in cfg.physical_names}
             file.channels = [name for name in file.channels if name in selected]
-            data_df = file.get_x(file.start_date, file.end_date, self.sample_frequency, self.resample_type)  # pyright: ignore[reportArgumentType]
+            data_df = file.get_x(file.start_date, file.end_date, self.sample_frequency, self.resample_type)
             row = summarize_patient(patient=edf_path, data_df=data_df, label_df=labels["label_df"], label_extra_df=labels["label_extra_df"])
             if row is None:
                 return None
@@ -1409,7 +1410,7 @@ class BaseDataset(WindowedDataset, ABC):
             context = multiprocessing if multiprocessing_start_method is None else multiprocessing.get_context(multiprocessing_start_method)
             with context.Pool(num_workers) as pool:
                 prepare = cloudpickle.dumps(partial(self.prepare_patient, raise_errors=strict))
-                results = pool.imap_unordered(partial(prepare_patient_worker, prepare), patients)  # pyright: ignore[reportArgumentType]
+                results = pool.imap_unordered(partial(prepare_patient_worker, prepare), patients)
                 collect(map(cloudpickle.loads, results), prepare_inline=False)
         else:
             collect(patients, prepare_inline=True)

@@ -27,4 +27,4 @@ class MultiTaskClassifierModel(BaseModel, ClassifierModel):
         return {name: self.heads[name](features).view(features.shape[0], output["sequence_len"], len(output["classes"])) for name, output in self.outputs.items()}
 
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
-        return self.encoder.input_spec()  # pyright: ignore[reportAttributeAccessIssue]
+        return self.encoder.input_spec()

@@ -10,7 +10,7 @@ import random
 from collections.abc import Callable
 from copy import deepcopy
 from functools import partial
-from typing import Any
+from typing import Any, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -81,7 +81,7 @@ class MulticlassTrainer(BaseTrainer):
         early_stopping: int | None = None,
         return_best: bool = True,
         train_transform: list[Callable[..., Any]] | None = None,
-        loss_mode: str = "regular",
+        loss_mode: Literal["regular", "inverse", "inverse-log"] = "regular",
         class_weights: dict[str, float] | None = None,
         class_counts: dict[str, float] | None = None,
         balance_batches: bool = False,
@@ -109,7 +109,7 @@ class MulticlassTrainer(BaseTrainer):
         self.num_classes = len(self.classes)
         self.loss_function = loss_function
         self.base_loss_function = loss_function
-        self.loss_mode = loss_mode
+        self.loss_mode: Literal["regular", "inverse", "inverse-log"] = loss_mode
         self.class_weights = dict(class_weights or {})
         self.class_counts = None if class_counts is None else {label: float(count) for label, count in class_counts.items()}
         if self.class_counts is not None:
@@ -204,7 +204,7 @@ class MulticlassTrainer(BaseTrainer):
         if self.loss_mode != "regular":
             if class_cnts is None:
                 raise ValueError("class counts are required for non-regular multiclass loss modes.")
-            class_weights = class_weights_for_loss(self.class_weights, class_cnts, self.loss_mode)  # pyright: ignore[reportArgumentType]
+            class_weights = class_weights_for_loss(self.class_weights, class_cnts, self.loss_mode)
         else:
             class_weights = self.class_weights
 
@@ -253,8 +253,9 @@ class MulticlassTrainer(BaseTrainer):
             A tuple ``(epoch_loss, confusion_matrix)``.
         """
         target_step_resolution = pd.to_timedelta(self.output_contract["step"])
-        if hasattr(model, "epoch_len_s") and model.epoch_len_s is not None:
-            model_step_resolution = pd.to_timedelta(model.epoch_len_s, unit="s")  # pyright: ignore[reportArgumentType, reportCallIssue]
+        epoch_len_s = getattr(model, "epoch_len_s", None)
+        if epoch_len_s is not None:
+            model_step_resolution = pd.to_timedelta(epoch_len_s, unit="s")
             if model_step_resolution != target_step_resolution:
                 raise ValueError(f"Model epoch_len={model_step_resolution} does not match output step={target_step_resolution}.")
         logger.progress_start(total=len(loader) * loader.batch_size, desc=prefix, leave=True)

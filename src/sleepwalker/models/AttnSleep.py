@@ -148,7 +148,7 @@ class TCE(nn.Module):
     def __init__(self, layer: EncoderLayer, N: int) -> None:
         super().__init__()
         self.layers = nn.ModuleList([layer for _ in range(N)])
-        self.norm = nn.LayerNorm(layer.self_attn.linears[0].in_features)  # pyright: ignore[reportArgumentType]
+        self.norm = nn.LayerNorm(layer.norm1.normalized_shape[-1])
 
     def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
         for layer in self.layers:

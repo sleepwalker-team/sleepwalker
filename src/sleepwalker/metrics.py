@@ -30,7 +30,7 @@ def probability_metrics(targets: list[int] | Int[np.ndarray, " samples"] | Float
         support, negative = int(positive.sum()), int((~positive).sum())
         per_class[label] = {
             "support": support, "negative_support": negative,
-            "auroc": float(roc_auc_score(positive, probabilities[:, index])) if support and negative else None,  # pyright: ignore[reportArgumentType]
+            "auroc": float(roc_auc_score(positive, probabilities[:, index])) if support and negative else None,
             "average_precision": float(average_precision_score(positive, probabilities[:, index])) if support else None,
             "auroc_reason": None if support and negative else "no_positive_targets" if not support else "no_negative_targets",
             "average_precision_reason": None if support else "no_positive_targets",

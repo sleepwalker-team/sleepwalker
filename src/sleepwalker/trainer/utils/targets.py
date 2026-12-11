@@ -14,6 +14,8 @@ import pandas as pd
 import torch
 from jaxtyping import Bool, Float
 
+from sleepwalker.datasets.window import index_step
+
 
 def passes_filters(target: pd.DataFrame, filters: list[dict[str, Any]] | None) -> bool:
     """Return whether a target window satisfies all configured filters.
@@ -94,7 +96,7 @@ def build_multiclass_sequence(target: pd.DataFrame, target_classes: Sequence[str
             return None
         return sequence_target
 
-    freq = pd.to_timedelta(target.index.freq).total_seconds()  # pyright: ignore[reportAttributeAccessIssue]
+    freq = index_step(target.index).total_seconds()
     threshold = np.float32(step_len * freq * percentage)
     durations = (np.nansum(values, axis=1) * freq).astype(np.float32)
     active = durations >= threshold
@@ -139,10 +141,7 @@ def select_interval(labels: pd.DataFrame, start: pd.Timestamp, span: pd.Timedelt
     """Select [start, start + span) by timestamp, or None if it is not fully annotated."""
     if labels.empty:
         return None
-    frequency = labels.index.freq or pd.infer_freq(labels.index)  # pyright: ignore[reportArgumentType, reportAttributeAccessIssue]
-    if frequency is None:
-        raise ValueError("Target selection requires a regular time index.")
-    frequency = pd.to_timedelta(frequency)
+    frequency = index_step(labels.index)
     first, count = (start - labels.index[0]) / frequency, span / frequency
     if not float(first).is_integer() or not float(count).is_integer():
         raise ValueError("The output offset and span must contain whole annotation samples.")
@@ -157,7 +156,7 @@ def annotation_coverage(target: pd.DataFrame, sequence_len: int, labels: Sequenc
     if len(target) % sequence_len != 0:
         raise ValueError(f"Annotation length {len(target)} is not divisible by sequence_len={sequence_len}.")
     step_len = len(target) // sequence_len
-    values = target.reindex(columns=labels, fill_value=0).to_numpy(dtype=np.float32)  # pyright: ignore[reportArgumentType]
+    values = target.reindex(columns=list(labels), fill_value=0).to_numpy(dtype=np.float32)
     return torch.from_numpy(values.reshape(sequence_len, step_len, len(labels)).mean(axis=1))
 
 

@@ -18,7 +18,7 @@ from sleepwalker.datasets.events import decode_event_labels
 from sleepwalker.utils import logger
 
 
-def convert_to_datetime(row: str, start_date: pd.Timestamp) -> datetime:
+def convert_to_datetime(row: str, start_date: datetime) -> datetime:
     """Convert CAP time-of-day strings into absolute datetimes."""
     try:
         row_ts = datetime.strptime(row, '%H:%M:%S')
@@ -228,8 +228,12 @@ class CAP(BaseDataset):
                     date = datetime.strptime(line.split("Recording Date:\t")[1].strip(), "%m/%d/%Y")
                 if line.startswith('Sleep Stage'):
                     break
+                if not line:
+                    raise ValueError(f"{label_path} has no 'Sleep Stage' table.")
                 to_skip += 1
 
+        if date is None:
+            raise ValueError(f"{label_path} has no 'Recording Date' line.")
         df = pd.read_csv(label_path, skiprows=to_skip, sep='\t').dropna()
         if "sdb1.edf" in edf_path:
             # "Recording Date" denotes the date when the recording started and SDB1.edf started after 0:00 h
@@ -240,7 +244,7 @@ class CAP(BaseDataset):
         #     # The dates in the EDF file do not match the dates in the txt file by exactly one year. Maybe a typo?
         #     date -= timedelta(days=365)
 
-        df['Starttime'] = df['Time [hh:mm:ss]'].apply(lambda row: convert_to_datetime(row, date))  # pyright: ignore[reportArgumentType]
+        df['Starttime'] = df['Time [hh:mm:ss]'].apply(lambda row: convert_to_datetime(row, date))
 
         if "Duration[s]" in df.columns:
             df['Endtime'] = df['Starttime'] + df['Duration[s]'].apply(lambda row: pd.to_timedelta(f'{row} s'))

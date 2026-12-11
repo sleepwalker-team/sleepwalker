@@ -112,17 +112,19 @@ class TransformerBlock(nn.Module):
         self.pos_enc = SinusoidalPositionalEncoding(input_dim, max_len=max_len)
         self.transformer = nn.Sequential(*[EncoderLayer(input_dim, num_heads, d_ff, dropout, attention_out_proj) for _ in range(num_layers)])
 
-        if self.use_attention_pooling and attn_size is None:
-            raise ValueError("attn_size must be set when use_attention_pooling=True")
-        self.attn_pool = AttentionPooling(input_dim, attn_size) if self.use_attention_pooling else None  # pyright: ignore[reportArgumentType]
+        self.attn_pool = None
+        if use_attention_pooling:
+            if attn_size is None:
+                raise ValueError("attn_size must be set when use_attention_pooling=True")
+            self.attn_pool = AttentionPooling(input_dim, attn_size)
 
     def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"] | tuple[Float[torch.Tensor, "batch width"], Float[torch.Tensor, "batch tokens"]]:
         if self.input_scaling:
             x = x * math.sqrt(x.shape[-1])
         x = self.pos_enc(x)
         x = self.transformer(x)
-        if self.use_attention_pooling:
-            x, alpha = self.attn_pool(x)  # pyright: ignore[reportOptionalCall]
+        if self.attn_pool is not None:
+            x, alpha = self.attn_pool(x)
             return x, alpha
         return x
 
@@ -219,7 +221,6 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
         self.classes = list(classes) if classes is not None else None
 
         self.ndim = ndim
-        self.ts_len = ts_len
         self.n_channels = n_channels
         self.nchannel = n_channels
         self.nclass = len(self.classes) if self.classes is not None else 0
@@ -231,8 +232,9 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
         if self.sequence_len > self.epoch_seq_len:
             raise ValueError(f"sequence_len={self.sequence_len} exceeds epoch_seq_len={self.epoch_seq_len}.")
         expected_ts_len = self.epoch_seq_len * self.epoch_len_samples
-        if self.ts_len is not None and self.ts_len != expected_ts_len:
-            raise ValueError(f"SleepTransformer expects epoch_seq_len * epoch_len = {expected_ts_len} samples, got ts_len={self.ts_len}.")
+        if ts_len is not None and ts_len != expected_ts_len:
+            raise ValueError(f"SleepTransformer expects epoch_seq_len * epoch_len = {expected_ts_len} samples, got ts_len={ts_len}.")
+        self.ts_len = expected_ts_len
 
         self.stft_n_fft = 2 * self.ndim
         self.stft_hop_length = frame_hop_samples
@@ -313,7 +315,7 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
 
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, int | str]]:
         """Describe the raw BTC input shape expected by ``forward``."""
-        return (  # pyright: ignore[reportReturnType]
+        return (
             (1, self.ts_len, self.n_channels),
             {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels},
         )

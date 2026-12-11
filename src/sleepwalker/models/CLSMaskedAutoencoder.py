@@ -44,7 +44,7 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
     ) -> None:
         spec = [
             WindowedSpectrogram(hop_length=window_step_size, win_length=window_size, token_length=token_size),
-            Normalize(stat_dims=(1, 3)),  # pyright: ignore[reportArgumentType]
+            Normalize(stat_dims=(1, 3)),
         ]
         super().__init__(preprocessors=spec)
 

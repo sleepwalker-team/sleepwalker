@@ -56,8 +56,8 @@ def test_basedataset_propagates_item_exceptions():
 
     dataset = FailingDataset()
     dataset.edf_files = [
-        EDFFile(channels=["EEG"], path="p1.edf", start_date=pd.Timestamp("2024-01-01"), length=1),
-        EDFFile(channels=["EEG"], path="p2.edf", start_date=pd.Timestamp("2024-01-01"), length=1),
+        EDFFile(channels=["EEG"], path="p1.edf", start_date=pd.Timestamp("2024-01-01"), end_date=pd.Timestamp("2024-01-02"), length=1),
+        EDFFile(channels=["EEG"], path="p2.edf", start_date=pd.Timestamp("2024-01-01"), end_date=pd.Timestamp("2024-01-02"), length=1),
     ]
     dataset.lower_bounds = [0, 1]
     dataset.upper_bounds = [1, 2]
@@ -158,7 +158,8 @@ class CacheReadyDataset(DummyDataset):
                 EDFFile(
                     channels=["eeg", "emg"],
                     path='patient-a' if idx < 2 else 'patient-b',
-                    start_date=base_time + pd.Timedelta(seconds=idx) - pd.Timedelta(milliseconds=500),
+                    start_date=signal.index[0],
+                    end_date=signal.index[-1] + pd.Timedelta(milliseconds=500),
                     length=1,
                     X=signal,
                 )

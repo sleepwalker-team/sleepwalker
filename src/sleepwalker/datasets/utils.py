@@ -125,12 +125,12 @@ def summarize_dataset(
         signal_coverage = dff.sort_values("coverage[%]", ascending=False)
 
         signal_summary = signal_coverage.copy()
-        signal_summary["sample_rate"] = [  # pyright: ignore[reportArgumentType, reportCallIssue]
+        signal_summary["sample_rate"] = pd.Series([
             sample_rates[0] if len(sample_rates) == 1 else sample_rates
             for sample_rates in (
                 sorted(signal_sample_rates[signal]) for signal in signal_summary.index
             )
-        ]
+        ], index=signal_summary.index)
     else:
         signal_coverage = pd.DataFrame(columns=["count", "coverage[%]"])
         signal_summary = pd.DataFrame(columns=["count", "coverage[%]", "sample_rate"])

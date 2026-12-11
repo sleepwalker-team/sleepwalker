@@ -14,18 +14,15 @@ def clip_to_intervals(
     if df is None or len(df) == 0 or len(intervals) == 0:
         return None
     clipped_rows = []
-    for row in df.itertuples(index=False):
-        row_start = pd.Timestamp(row.Starttime)  # pyright: ignore[reportArgumentType]
-        row_end = pd.Timestamp(row.Endtime)  # pyright: ignore[reportArgumentType]
+    for row in df.to_dict("records"):
+        row_start = pd.Timestamp(row["Starttime"])
+        row_end = pd.Timestamp(row["Endtime"])
         for keep_start, keep_end in intervals:
             clipped_start = max(row_start, keep_start)
             clipped_end = min(row_end, keep_end)
             if clipped_start >= clipped_end:
                 continue
-            clipped_row = dict(zip(df.columns, row))
-            clipped_row["Starttime"] = clipped_start
-            clipped_row["Endtime"] = clipped_end
-            clipped_rows.append(clipped_row)
+            clipped_rows.append({**row, "Starttime": clipped_start, "Endtime": clipped_end})
     if not clipped_rows:
         return None
     return pd.DataFrame(clipped_rows, columns=df.columns)
@@ -62,17 +59,17 @@ def keep_sleep_desaturations(
         return None
 
     overlap_intervals: list[tuple[pd.Timestamp, pd.Timestamp]] = []
-    sleep_rows = list(sleep.itertuples(index=False))
+    sleep_rows = sleep.to_dict("records")
     sleep_idx = 0
-    for desaturation in desaturations.itertuples(index=False):
-        desat_start = pd.Timestamp(desaturation.Starttime)  # pyright: ignore[reportArgumentType]
-        desat_end = pd.Timestamp(desaturation.Endtime)  # pyright: ignore[reportArgumentType]
-        while sleep_idx < len(sleep_rows) and pd.Timestamp(sleep_rows[sleep_idx].Endtime) <= desat_start:  # pyright: ignore[reportArgumentType]
+    for desaturation in desaturations.to_dict("records"):
+        desat_start = pd.Timestamp(desaturation["Starttime"])
+        desat_end = pd.Timestamp(desaturation["Endtime"])
+        while sleep_idx < len(sleep_rows) and pd.Timestamp(sleep_rows[sleep_idx]["Endtime"]) <= desat_start:
             sleep_idx += 1
         current = sleep_idx
         while current < len(sleep_rows):
-            sleep_start = pd.Timestamp(sleep_rows[current].Starttime)  # pyright: ignore[reportArgumentType]
-            sleep_end = pd.Timestamp(sleep_rows[current].Endtime)  # pyright: ignore[reportArgumentType]
+            sleep_start = pd.Timestamp(sleep_rows[current]["Starttime"])
+            sleep_end = pd.Timestamp(sleep_rows[current]["Endtime"])
             if sleep_start >= desat_end:
                 break
             overlap_start = max(desat_start, sleep_start)

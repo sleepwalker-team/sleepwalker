@@ -26,6 +26,8 @@ class Preprocessor(nn.Module, ABC):
             negative indices, or an empty list are rejected eagerly.
     """
 
+    channels: torch.Tensor
+
     def __init__(self, channels: Sequence[int] | None = None) -> None:
         super().__init__()
         if channels is None:
@@ -73,14 +75,14 @@ class Preprocessor(nn.Module, ABC):
         if not self._has_channel_selection:
             return transformed
 
-        if transformed.shape[:-1] != data.shape[:-1] or transformed.shape[-1] != len(self.channels):  # pyright: ignore[reportArgumentType]
+        if transformed.shape[:-1] != data.shape[:-1] or transformed.shape[-1] != len(self.channels):
             raise ValueError(
                 "Selective preprocessing requires the transformed tensor to preserve all "
                 "non-channel dimensions and return exactly one output channel per selected input channel."
             )
 
         out = data.clone()
-        out.index_copy_(-1, self.channels, transformed)  # pyright: ignore[reportArgumentType]
+        out.index_copy_(-1, self.channels, transformed)
         return out
 
     def forward(self, data: torch.Tensor) -> torch.Tensor:
@@ -102,7 +104,7 @@ class Preprocessor(nn.Module, ABC):
         """Return either the full tensor or the selected channel subset."""
         if not self._has_channel_selection:
             return data
-        return data.index_select(-1, self.channels)  # pyright: ignore[reportArgumentType]
+        return data.index_select(-1, self.channels)
 
     @abstractmethod
     def update_selected(self, data: torch.Tensor) -> None:

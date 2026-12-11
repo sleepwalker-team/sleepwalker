@@ -21,7 +21,7 @@ from sleepwalker.trainer.utils import (
 from sleepwalker.utils import logger
 
 
-def store_checkpoint(model: MaskedAutoencoder, optimizer: torch.optim.Optimizer, scheduler: torch.optim.lr_scheduler.LRScheduler, folder: str) -> str:
+def store_checkpoint(model: MaskedAutoencoder, optimizer: torch.optim.Optimizer, scheduler: torch.optim.lr_scheduler.LRScheduler | None, folder: str) -> str:
     os.makedirs(folder, exist_ok=True)
     torch.save(model.state_dict(), os.path.join(folder, "model.pt"))
     torch.save(optimizer.state_dict(), os.path.join(folder, "optimizer.pt"))
@@ -87,11 +87,11 @@ class MaskedAutoencoderTrainer:
         self.epoch_step = 0
         self.last_folder = None
 
-    def metrics_from_cm(self, cm: Int[np.ndarray, "classes classes"], mode: str, scope: str = "batch") -> dict[str, float] | None:
+    def metrics_from_cm(self, cm: Int[np.ndarray, "classes classes"], mode: str, scope: str = "batch") -> dict[str, float]:
         """Centralized metric logging from confusion matrix."""
         total = cm.sum()
         if total == 0:
-            return None
+            return {}
 
         acc = cm.trace() / total * 100.0
         f1_micro = f1_score_from_confusion_matrix(cm, macro=False)
@@ -122,11 +122,12 @@ class MaskedAutoencoderTrainer:
             if batch is None:
                 continue
             for modality in self.groups:
-                for idx in range(len(model.preprocessors[modality])):  # pyright: ignore[reportArgumentType]
-                    if model.preprocessors[modality][idx].requires_warmup():  # pyright: ignore[reportArgumentType, reportAttributeAccessIssue]
+                steps: list[Any] = list(model.preprocessor_steps(modality))
+                for idx, step in enumerate(steps):
+                    if step.requires_warmup():
                             x = batch[f'data_{modality}']
-                            x = model.apply_preprocessors(x, modality, idx)  # pyright: ignore[reportCallIssue]
-                            model.preprocessors[modality][idx].update(x)  # pyright: ignore[reportArgumentType, reportAttributeAccessIssue]
+                            x = model.apply_preprocessors(x, modality, idx)
+                            step.update(x)
             logger.progress_advance(batch_size)
         logger.progress_close()
 
@@ -270,12 +271,12 @@ class MaskedAutoencoderTrainer:
             X_train_embeddings = np.concatenate([X_train[emb_key][:, _from:_to].mean(1).cpu().numpy() for emb_key in self.downstream_tasks[k]['embeddings']], -1)
             X_test_embeddings = np.concatenate([X_test[emb_key][:, _from:_to].mean(1).cpu().numpy() for emb_key in self.downstream_tasks[k]['embeddings']], -1)
             clf_metrics = self.run_classification(X_train_embeddings, X_test_embeddings, y_train[k], y_test[k], cfg, label=k)
-            downstream_metrics.update(clf_metrics)  # pyright: ignore[reportArgumentType, reportCallIssue]
+            downstream_metrics.update(clf_metrics)
 
         return downstream_metrics
 
     @torch.inference_mode()
-    def run_classification(self, X_train: Float[np.ndarray, "train features"], X_test: Float[np.ndarray, "test features"], y_train: torch.Tensor | np.ndarray, y_test: torch.Tensor | np.ndarray, cfg: dict[str, Any], label: str = 'sleep') -> dict[str, float] | None:
+    def run_classification(self, X_train: Float[np.ndarray, "train features"], X_test: Float[np.ndarray, "test features"], y_train: torch.Tensor | np.ndarray, y_test: torch.Tensor | np.ndarray, cfg: dict[str, Any], label: str = 'sleep') -> dict[str, float]:
         if len(cfg['class_weights']) > 0:
             clf = LogisticRegression(max_iter=10000, class_weight=cfg['class_weights'])
         else:
@@ -318,7 +319,7 @@ class MaskedAutoencoderTrainer:
             if self.save_every > 0 and (epoch % self.save_every == 0) and epoch > 0:
                 logger.info(f"Logging intermediate model after {epoch} epochs.")
 
-                self.last_folder = store_checkpoint(model, opt, lr_scheduler, tempfile.mkdtemp(prefix=f"checkpoint_epoch_{epoch}_"))  # pyright: ignore[reportArgumentType]
+                self.last_folder = store_checkpoint(model, opt, lr_scheduler, tempfile.mkdtemp(prefix=f"checkpoint_epoch_{epoch}_"))
                 logger.artifact(path=os.path.join(self.last_folder, "model.pt"), dest=f"{epoch}")
                 logger.artifact(path=os.path.join(self.last_folder, "optimizer.pt"), dest=f"{epoch}")
                 if lr_scheduler:
@@ -345,7 +346,7 @@ class MaskedAutoencoderTrainer:
                         logger.info(f"Found old best model in {self.best_checkpoint}. Deleting it")
                         shutil.rmtree(self.best_checkpoint)
 
-                    self.best_checkpoint = store_checkpoint(model, opt, lr_scheduler, tempfile.mkdtemp(prefix="sleepwalker_best_model_"))  # pyright: ignore[reportArgumentType]
+                    self.best_checkpoint = store_checkpoint(model, opt, lr_scheduler, tempfile.mkdtemp(prefix="sleepwalker_best_model_"))
                     self.best_model_idx = imin
 
                 if self.early_stopping_patience and (epoch - imin >= self.early_stopping_patience):

@@ -33,7 +33,7 @@ class RandomResampleJitter:
 
         # resample each column
         X_new = np.vstack([
-            np.interp(new_t, t, X[col].values)  # pyright: ignore[reportArgumentType, reportCallIssue]
+            np.interp(new_t, t, X[col].to_numpy())
             for col in X.columns
         ]).T
 

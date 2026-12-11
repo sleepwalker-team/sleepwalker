@@ -92,7 +92,7 @@ class SpatialGatingUnit(nn.Module):
         super().__init__()
         self.norm = nn.LayerNorm(d_ffn)
         self.spatial_proj = nn.Conv1d(seq_len, seq_len, kernel_size=1)
-        nn.init.constant_(self.spatial_proj.bias, 1.0)  # pyright: ignore[reportArgumentType]
+        nn.init.constant_(self.spatial_proj.get_parameter("bias"), 1.0)
 
     def forward(self, x: Float[torch.Tensor, "batch time width"]) -> Float[torch.Tensor, "batch time gated"]:
         u, v = x.chunk(2, dim=-1)
@@ -139,9 +139,10 @@ class MRASleepNet(BaseModel, EmbeddingModel, ClassifierModel):
             classes: Optional output class names.
         """
         super().__init__(preprocessors=[NormalizeAlongDim(1)])
-        self.n_channels = n_channels if n_channels is not None else n_features
-        if self.n_channels is None:
+        n_channels = n_channels if n_channels is not None else n_features
+        if n_channels is None:
             raise ValueError("MRASleepNet requires n_channels or n_features.")
+        self.n_channels = n_channels
         self.ts_len = ts_len
         self.classes = list(classes) if classes is not None else None
         self.sequence_len = int(sequence_len)
@@ -192,7 +193,7 @@ class MRASleepNet(BaseModel, EmbeddingModel, ClassifierModel):
 
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, int | str]]:
         """Describe the raw BTC input shape expected by ``forward``."""
-        return (  # pyright: ignore[reportReturnType]
+        return (
             (1, self.ts_len, self.n_channels),
             {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels},
         )

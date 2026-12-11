@@ -14,6 +14,7 @@ import torch
 
 from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.PairedDataset import PairedDataset
+from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.deployment.package import PackagedModel
 from sleepwalker.models.ProbabilityCompositionModel import ProbabilityCompositionModel
@@ -118,7 +119,12 @@ def compose_experts(*, packages: dict[str, PackagedModel | str | Path], output_c
         target: {source: TimeSeriesResampler(*timelines[source], *grid) for source in loaded if source != target}
         for target, grid in output_grids.items()
     }
-    paired = PairedDataset({name: package.dataset.clone() for name, package in loaded.items()}, base=dataset, input_offsets=input_offsets)  # pyright: ignore[reportArgumentType]
+    inputs: dict[str, UnlabelledDataset] = {}
+    for name, package in loaded.items():
+        if isinstance(package.dataset, PairedDataset):
+            raise ValueError(f"Package '{name}' is itself a composition and cannot be composed again.")
+        inputs[name] = package.dataset.clone()
+    paired = PairedDataset(inputs, base=dataset, input_offsets=input_offsets)
     model = ProbabilityCompositionModel(
         experts={name: package.model for name, package in loaded.items()},
         input_shapes=paired.input_spec(),

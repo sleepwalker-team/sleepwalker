@@ -24,7 +24,7 @@ class RobustScaler(Preprocessor):
         self.upper_quantile = upper_quantile
 
         self.is_initialized = False
-        self.num_features = None
+        self.num_features = 0
         self.cnt = 0
 
         self.register_buffer("n", torch.zeros(0))                       # (F,)
@@ -59,7 +59,7 @@ class RobustScaler(Preprocessor):
 
         new_data_flat = new_data.view(-1, num_features)  # Shape: (batch_size * num_samples, num_features)
 
-        for feature in range(self.num_features):  # pyright: ignore[reportArgumentType]
+        for feature in range(self.num_features):
             feature_data = new_data_flat[:, feature]
             if not self.initialized[feature]:
                 # Initialize marker heights with the sorted feature data

@@ -575,16 +575,16 @@ class UnifiedLogger:
         self._sinks: list[Sink] = []
         self._context = LogContext()
         self._pbar: Progress = NullProgress()
-        self._level = level
+        self._level: int = level
 
     def set_level(self, level: str | int) -> None:
         """Change the active logging level (e.g. 'DEBUG', 'WARNING')."""
         if isinstance(level, str):
-            level = getattr(logging, level.upper(), logging.INFO)
+            level = logging.getLevelNamesMapping().get(level.upper(), logging.INFO)
         self._level = level
 
     def get_level(self) -> int:
-        return self._level  # pyright: ignore[reportReturnType]
+        return self._level
 
     def add_sink(self, sink: Sink) -> None: self._sinks.append(sink)
 
@@ -763,27 +763,14 @@ class UnifiedLogger:
 
 @contextmanager
 def suppress_stdout_logging(logger: UnifiedLogger) -> Iterator[None]:
-    for sink in logger._sinks:
-        if isinstance(sink, StdLogSink):
-            for handler in sink._logger.handlers:
-                levels = getattr(handler, "_suppressed_levels", None)
-                if levels is None:
-                    levels = []
-                    handler._suppressed_levels = levels  # pyright: ignore[reportAttributeAccessIssue]
-                levels.append(handler.level)
-                handler.setLevel(logging.CRITICAL + 1)
+    saved = [(handler, handler.level) for sink in logger._sinks if isinstance(sink, StdLogSink) for handler in sink._logger.handlers]
+    for handler, _ in saved:
+        handler.setLevel(logging.CRITICAL + 1)
     try:
         yield
     finally:
-        for sink in logger._sinks:
-            if isinstance(sink, StdLogSink):
-                for handler in sink._logger.handlers:
-                    levels = getattr(handler, "_suppressed_levels", None)
-                    if not levels:
-                        continue
-                    handler.setLevel(levels.pop())
-                    if len(levels) == 0:
-                        del handler._suppressed_levels  # pyright: ignore[reportAttributeAccessIssue]
+        for handler, level in saved:
+            handler.setLevel(level)
 
 # ---------------------------
 # Singleton
@@ -797,7 +784,8 @@ def get_logger(level: str | int = logging.INFO) -> UnifiedLogger:
         FMT_OTHER = "%(asctime)s | %(levelname)s | %(filename)s:%(lineno)3d | %(message)s"
         formatter = LevelAwareFormatter(FMT_INFO, FMT_OTHER)
 
-        _singleton = UnifiedLogger(formatter=formatter, level=level)  # pyright: ignore[reportArgumentType]
+        _singleton = UnifiedLogger(formatter=formatter)
+        _singleton.set_level(level)
         _singleton.add_sink(StdLogSink(path="sleepwalker.log", formatter=formatter))
         _singleton.add_sink(TqdmSink(formatter=formatter))
     else:

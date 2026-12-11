@@ -63,4 +63,4 @@ class BatchClassifierModel(BaseModel, ClassifierModel, EmbeddingModel):
         return self.embedding_model.feature_dim()
 
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
-        return self.embedding_model.input_spec()  # pyright: ignore[reportCallIssue]
+        return self.embedding_model.input_spec()

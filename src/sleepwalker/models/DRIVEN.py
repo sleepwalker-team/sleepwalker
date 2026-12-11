@@ -45,7 +45,7 @@ class SamePadConv2d(nn.Conv2d):
 def use_same_padding(module: nn.Module) -> None:
     for name, child in list(module.named_children()):
         if isinstance(child, nn.Conv2d) and child.kernel_size != (1, 1):
-            replacement = SamePadConv2d(child.in_channels, child.out_channels, child.kernel_size, stride=child.stride, dilation=child.dilation, groups=child.groups, bias=child.bias is not None)  # pyright: ignore[reportArgumentType]
+            replacement = SamePadConv2d(child.in_channels, child.out_channels, child.kernel_size, stride=child.stride, dilation=child.dilation, groups=child.groups, bias=child.bias is not None)  # pyright: ignore[reportArgumentType] (kernel_size and stride are pairs)
             replacement.load_state_dict(child.state_dict())
             setattr(module, name, replacement)
         else:
@@ -174,22 +174,23 @@ def associate_hypopneas(events: pd.DataFrame, *, desaturation_min_drop_pp: float
     labels = events["Label"].to_numpy(copy=True)
     starts = pd.DatetimeIndex(events["Starttime"])
     ends = pd.DatetimeIndex(events["Endtime"])
+    label_column = list(result.columns).index("Label")
     pending = None
-    for index in np.argsort(starts.asi8, kind="stable"):  # pyright: ignore[reportAttributeAccessIssue]
+    for index in np.argsort(starts.to_numpy(), kind="stable").tolist():
         label = labels[index]
         if label == "hypopnea":
-            result.iloc[index, result.columns.get_loc("Label")] = "hypopnea_unassociated"  # pyright: ignore[reportArgumentType, reportCallIssue]
+            result.iloc[index, label_column] = "hypopnea_unassociated"
             pending = index
         elif pending is not None and label == "desaturation":
             if starts[pending] <= starts[index] <= ends[pending] + pd.Timedelta(seconds=desaturation_after_seconds):
                 if np.isnan(drops[index]):
-                    result.iloc[pending, result.columns.get_loc("Label")] = "hypopnea_unknown"  # pyright: ignore[reportArgumentType, reportCallIssue]
+                    result.iloc[pending, label_column] = "hypopnea_unknown"
                 elif drops[index] >= desaturation_min_drop_pp:
-                    result.iloc[pending, result.columns.get_loc("Label")] = "hypopnea_associated"  # pyright: ignore[reportArgumentType, reportCallIssue]
+                    result.iloc[pending, label_column] = "hypopnea_associated"
                     pending = None
         elif pending is not None and label == "arousal":
             if starts[pending] <= starts[index] <= ends[pending] + pd.Timedelta(seconds=arousal_after_seconds):
-                result.iloc[pending, result.columns.get_loc("Label")] = "hypopnea_associated"  # pyright: ignore[reportArgumentType, reportCallIssue]
+                result.iloc[pending, label_column] = "hypopnea_associated"
                 pending = None
     return result
 

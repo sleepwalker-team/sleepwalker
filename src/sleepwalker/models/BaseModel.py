@@ -12,11 +12,21 @@ from torch import nn
 
 
 class EmbeddingModel(ABC):
-    """Capability for models that expose one embedding vector per sample."""
+    """Capability for models that expose one embedding vector per sample. List it after ``BaseModel``, which supplies the inherited members below."""
+
+    preprocessors: nn.ModuleList
+
+    @abstractmethod
+    def apply_preprocessors(self, x: torch.Tensor | dict[str, torch.Tensor], up: int | None = None) -> Any:
+        ...
+
+    @abstractmethod
+    def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
+        ...
 
     def features(self, x: torch.Tensor) -> Float[torch.Tensor, "batch features"]:
         """Apply preprocessors and return embeddings."""
-        return self.encode(self.apply_preprocessors(x))  # pyright: ignore[reportAttributeAccessIssue]
+        return self.encode(self.apply_preprocessors(x))
 
     @abstractmethod
     def encode(self, x: torch.Tensor) -> Float[torch.Tensor, "batch features"]:
@@ -34,6 +44,8 @@ class ClassifierModel:
 
 class BaseModel(nn.Module):
     """Apply model preprocessors before one model-specific computation."""
+
+    preprocessors: nn.ModuleList
 
     def __init__(self, preprocessors: Iterable[nn.Module] | None = None) -> None:
         super().__init__()

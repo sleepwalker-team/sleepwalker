@@ -101,23 +101,9 @@ def trim_event(
     upper = label_df["Endtime"].max()
 
     if label_extra_df is not None:
-        label_extra_df = label_extra_df.copy()
-        label_extra_df = label_extra_df[
-            (label_extra_df["Endtime"] > lower)
-            & (label_extra_df["Starttime"] < upper)
-        ]
-
-        if len(label_extra_df) > 0:  # pyright: ignore[reportArgumentType]
-            label_extra_df["Starttime"] = label_extra_df["Starttime"].clip(
-                lower=lower, upper=upper
-            )
-            label_extra_df["Endtime"] = label_extra_df["Endtime"].clip(
-                lower=lower, upper=upper
-            )
-            label_extra_df = label_extra_df[
-                label_extra_df["Endtime"] > label_extra_df["Starttime"]
-            ]
-        else:
-            label_extra_df = None
+        extra = label_extra_df.loc[(label_extra_df["Endtime"] > lower) & (label_extra_df["Starttime"] < upper)].copy()
+        extra["Starttime"] = extra["Starttime"].clip(lower=lower, upper=upper)
+        extra["Endtime"] = extra["Endtime"].clip(lower=lower, upper=upper)
+        label_extra_df = extra.loc[extra["Endtime"] > extra["Starttime"]] if len(extra) > 0 else None
 
     return label_df, label_extra_df

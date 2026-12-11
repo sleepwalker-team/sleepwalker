@@ -265,17 +265,17 @@ class UTime(BaseModel, EmbeddingModel, ClassifierModel):
         if isinstance(kernel, int):
             kernel = [kernel for _ in range(n_layers)]
 
-        if not isinstance(channel, list) and n_layers is not None:
+        if isinstance(channel, int):
             channel = [channel * 2 ** i for i in range(n_layers)]
 
-        if len(kernel) != len(maxpool) or len(kernel) != len(channel):  # pyright: ignore[reportArgumentType]
-            raise ValueError(f"UTime requires one kernel and pooling factor per channel level, got channels={len(channel)}, kernels={len(kernel)}, pools={len(maxpool)}.")  # pyright: ignore[reportArgumentType]
+        if len(kernel) != len(maxpool) or len(kernel) != len(channel):
+            raise ValueError(f"UTime requires one kernel and pooling factor per channel level, got channels={len(channel)}, kernels={len(kernel)}, pools={len(maxpool)}.")
 
         channel = [self.n_channels] + channel
 
         self.epoch_len_str = epoch_len
         if self.epoch_len_str is not None:
-            self.epoch_len_s = pd.to_timedelta(epoch_len).total_seconds()  # pyright: ignore[reportArgumentType, reportCallIssue]
+            self.epoch_len_s = pd.to_timedelta(self.epoch_len_str).total_seconds()
             samples_per_epoch = self.epoch_len_s / self.fs.total_seconds()
             rounded_samples = round(samples_per_epoch)
             if samples_per_epoch <= 0 or not math.isclose(samples_per_epoch, rounded_samples, rel_tol=0, abs_tol=1e-6):

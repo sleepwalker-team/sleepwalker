@@ -67,7 +67,7 @@ class BatchTrainer:
         """Keep only valid rows, in loader order, using RAM or two raw files."""
         dimension = model.feature_dim()
         capacity = len(loader.sampler) if hasattr(loader, "sampler") else None
-        path = Path(self.feature_path) if self.store_on_disk else None  # pyright: ignore[reportArgumentType]
+        path = None if self.feature_path is None else Path(self.feature_path)
         X = y = None
         chunks = []
         if path is not None:
@@ -119,14 +119,16 @@ class BatchTrainer:
             encoder.requires_grad_(False)
             if not self.prepared and self.prepare_features == "fit":
                 warmup_loader = build_warmup_loader(train_loader)
-                if hasattr(encoder, "warmup_preprocessor"):
-                    encoder.warmup_preprocessor(warmup_loader, self.device)  # pyright: ignore[reportCallIssue]
+                custom_warmup = getattr(encoder, "warmup_preprocessor", None)
+                if custom_warmup is not None:
+                    custom_warmup(warmup_loader, self.device)
                 else:
-                    for index, step in enumerate(encoder.preprocessors):  # pyright: ignore[reportArgumentType]
+                    steps: list[Any] = list(encoder.preprocessors)
+                    for index, step in enumerate(steps):
                         if hasattr(step, "requires_warmup") and step.requires_warmup():
                             for batch in warmup_loader:
                                 if batch is not None:
-                                    step.update(encoder.apply_preprocessors(batch["data"].to(self.device), index))  # pyright: ignore[reportCallIssue]
+                                    step.update(encoder.apply_preprocessors(batch["data"].to(self.device), index))
             self.prepared = True
             if self.checkpoint_path is not None:
                 self.save_checkpoint(self.checkpoint_path, model, metadata=checkpoint_metadata)

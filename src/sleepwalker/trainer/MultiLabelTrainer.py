@@ -163,9 +163,9 @@ class MultiLabelTrainer(BaseTrainer):
             if self.balance_batches or (self.task_losses[task].get("loss_mode", "none") or "none") != "none"
         ]
         class_cnts = {
-            task: dict(self.task_losses[task].get("class_counts"))  # pyright: ignore[reportArgumentType, reportCallIssue]
+            task: dict(counts)
             for task in tasks_needing_counts
-            if self.task_losses[task].get("class_counts") is not None
+            if (counts := self.task_losses[task].get("class_counts")) is not None
         }
         class_cnts.update({task: counts for task, counts in self.estimated_class_counts.items() if task in tasks_needing_counts and task not in class_cnts})
         missing_tasks = [task for task in tasks_needing_counts if task not in class_cnts]

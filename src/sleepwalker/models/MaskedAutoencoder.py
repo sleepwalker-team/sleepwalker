@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 import torch
 import torch.nn as nn
@@ -43,7 +43,7 @@ class MaskedAutoencoder(nn.Module):
                 modality:
                 nn.ModuleList([
                     WindowedSpectrogram(hop_length=window_step_size, win_length=window_size, token_length=token_size),
-                    Normalize(stat_dims=(1,3))  # pyright: ignore[reportArgumentType]
+                    Normalize(stat_dims=(1,3))
                 ])
                 for modality in groups.keys()
             })
@@ -110,11 +110,14 @@ class MaskedAutoencoder(nn.Module):
         self.mask_token = nn.Parameter(torch.zeros(1, 1, self.dec_dim))
         nn.init.trunc_normal_(self.mask_token, std=0.02)
 
+    def preprocessor_steps(self, modality: str) -> nn.ModuleList:
+        return cast(nn.ModuleList, self.preprocessors[modality])
+
     def apply_preprocessors(self, x: torch.Tensor, modality: str, up: int | None = None) -> torch.Tensor:
-        steps = self.preprocessors[modality]
-        up = len(steps) if up is None else up  # pyright: ignore[reportArgumentType]
-        if up < 0 or up > len(steps):  # pyright: ignore[reportArgumentType]
-            raise ValueError(f"up must be between 0 and {len(steps)}, got {up}.")  # pyright: ignore[reportArgumentType]
+        steps = self.preprocessor_steps(modality)
+        up = len(steps) if up is None else up
+        if up < 0 or up > len(steps):
+            raise ValueError(f"up must be between 0 and {len(steps)}, got {up}.")
         for p in steps[:up]:
             x = p(x)
         return x

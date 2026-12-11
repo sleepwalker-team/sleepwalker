@@ -58,9 +58,9 @@ def read_edf(source: Path, channels: Mapping[str, str | None], unit_overrides: M
 
         all_headers = reader.getSignalHeaders()
         signal_headers = [dict(all_headers[index]) for index, _ in selected]
-        file_header = dict(reader.getHeader())
+        file_header: dict[str, Any] = dict(reader.getHeader())
         annotations = zip(*reader.readAnnotations())
-        file_header["annotations"] = [[float(onset), float(duration), str(description)] for onset, duration, description in annotations]  # pyright: ignore[reportArgumentType]
+        file_header["annotations"] = [[float(onset), float(duration), str(description)] for onset, duration, description in annotations]
         file_type = int(reader.filetype)
 
         signals: dict[str, np.ndarray] = {}

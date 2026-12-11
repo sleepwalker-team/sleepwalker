@@ -487,7 +487,7 @@ NIGHT_END_WAKE = pd.Timedelta(hours=3)
 def read_lights_off_times(path: str) -> dict[tuple[int, int], pd.Timedelta]:
     """Read the lights-off clock time per (subject, night) from PhysioNet's SC-subjects.xls."""
     table = pd.read_excel(path)
-    return {(int(row.subject), int(row.night)): pd.to_timedelta(str(row.LightsOff)) for row in table.itertuples()}  # pyright: ignore[reportArgumentType]
+    return {(int(subject), int(night)): pd.to_timedelta(str(lights_off)) for subject, night, lights_off in zip(table["subject"], table["night"], table["LightsOff"])}
 
 
 def final_awakening(events: pd.DataFrame, sleep_onset: pd.Timestamp) -> pd.Timestamp:
@@ -652,8 +652,8 @@ class SleepEDFx(BaseDataset):
             return df
         begin, end = in_bed_window(df, start_datetime, self.lights_off(edf_path), self.in_bed_margin)
         df = df[(df["Endtime"] > begin) & (df["Starttime"] < end)].copy()
-        df["Starttime"] = df["Starttime"].clip(lower=begin)  # pyright: ignore[reportArgumentType]
-        df["Endtime"] = df["Endtime"].clip(upper=end)  # pyright: ignore[reportArgumentType]
+        df["Starttime"] = df["Starttime"].where(df["Starttime"] > begin, begin)
+        df["Endtime"] = df["Endtime"].where(df["Endtime"] < end, end)
         return df.reset_index(drop=True)
 
 if __name__ == '__main__':

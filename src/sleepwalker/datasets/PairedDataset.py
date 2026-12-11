@@ -62,9 +62,6 @@ class PairedDataset(WindowedDataset):
         self.initialized = False
         self.all_patients = []
 
-    def dataset_kwargs(self) -> dict[str, Any]:
-        return self.base.dataset_kwargs()  # pyright: ignore[reportAttributeAccessIssue]
-
     def get_input_channels(self) -> dict[str, list[str]]:
         return {name: dataset.get_input_channels() for name, dataset in self.datasets.items()}
 
@@ -121,16 +118,9 @@ class PairedDataset(WindowedDataset):
             valid = np.ones(len(offsets), dtype=bool)
             for name, dataset in self.datasets.items():
                 local = self.component_files[name][str(base_file.path)]
-                if local.end_date is None:
-                    local_offsets = np.arange(local.length, dtype=np.int64) if local.start_offsets is None else np.asarray(local.start_offsets, dtype=np.int64)
-                    first = local.start_date + int(local_offsets.min()) * dataset.stride
-                    last = local.start_date + int(local_offsets.max()) * dataset.stride
                 for offset in self.input_offsets[name]:
                     starts = anchors + pd.Timedelta(offset, unit="ns")
-                    if local.end_date is not None:
-                        valid &= dataset.window_available(starts - dataset.offset_left, starts + dataset.offset_right, local.start_date, local.end_date)
-                    else:
-                        valid &= (starts >= first) & (starts <= last)
+                    valid &= dataset.window_available(starts - dataset.offset_left, starts + dataset.offset_right, local.start_date, local.end_date)
             if valid.any():
                 copied = copy.copy(base_file)
                 copied.start_offsets = offsets[valid]

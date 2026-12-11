@@ -38,7 +38,7 @@ from sleepwalker.metrics import (
     recall_from_confusion_matrix,
     support_from_confusion_matrix,
 )
-from sleepwalker.prediction_transforms import apply_pipeline
+from sleepwalker.prediction_transforms import apply_pipeline, prefixed_columns
 from sleepwalker.trainer.utils.disk import NumpyEncoder
 from sleepwalker.trainer.utils.targets import prepare_target
 from sleepwalker.utils import logger
@@ -225,10 +225,10 @@ def patient_classification_metrics(frame: pd.DataFrame, classes: list[str]) -> d
 
 def mean_patient_metrics(values: list[dict[str, Any]], classes: list[str]) -> dict[str, Any]:
     fields = ["accuracy", "f1_micro", "f1_macro", "cohen_kappa", "precision_macro", "recall_macro", "sensitivity_macro", "auroc_macro", "average_precision_macro"]
-    result = {field: float(np.mean([value[field] for value in values])) if values and all(value.get(field) is not None for value in values) else None for field in fields}
+    result: dict[str, Any] = {field: float(np.mean([value[field] for value in values])) if values and all(value.get(field) is not None for value in values) else None for field in fields}
     result["n_patients"] = len(values)
-    result["probability_mean_policy"] = "all_evaluated_patients; undefined constituent yields null"  # pyright: ignore[reportArgumentType]
-    result["per_class"] = {  # pyright: ignore[reportArgumentType]
+    result["probability_mean_policy"] = "all_evaluated_patients; undefined constituent yields null"
+    result["per_class"] = {
         name: {
             field: float(np.mean([value["per_class"][name][field] for value in values])) if values and all(value["per_class"][name].get(field) is not None for value in values) else None
             for field in ["precision", "recall", "sensitivity", "f1", "auroc", "average_precision"]
@@ -268,14 +268,14 @@ def predict_package(package: PackagedModel, data: Mapping[str, Any], test: Mappi
     if dataset.get_n_patients() == 0 or len(dataset) == 0:
         raise ValueError(f"Package '{package.name}' produced no evaluable windows.")
     expected = expected_windows_by_patient(dataset)
-    predictions, received = package.predict_dataset(dataset, batch_size=int(test.get("batch_size", 64)), num_workers=int(test.get("num_workers_dataloader", 0)), n_repeat=1, device=device, seed=seed, rejection_strategy="none", progress=True, progress_label=progress_label, return_received_windows=True)
+    predictions, received = package.predict_with_window_counts(dataset, batch_size=int(test.get("batch_size", 64)), num_workers=int(test.get("num_workers_dataloader", 0)), n_repeat=1, device=device, seed=seed, rejection_strategy="none", progress=True, progress_label=progress_label)
     if prediction_output is not None:
-        write_prediction_feather(prediction_output, predictions)  # pyright: ignore[reportArgumentType]
+        write_prediction_feather(prediction_output, predictions)
     coverage = {}
     for patient in patients:
         patient = str(patient)
         expected_count = int(expected.get(patient, 0))
-        received_count = int(received.get(patient, 0))  # pyright: ignore[reportAttributeAccessIssue]
+        received_count = int(received.get(patient, 0))
         missing = max(0, expected_count - received_count) if expected_count else 0
         coverage[patient] = {
             "initialized": patient in expected,
@@ -287,12 +287,12 @@ def predict_package(package: PackagedModel, data: Mapping[str, Any], test: Mappi
     package.model.to("cpu")
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
-    return predictions, coverage, task_resolutions(package), [str(patient) for patient in patients]  # pyright: ignore[reportReturnType]
+    return predictions, coverage, task_resolutions(package), [str(patient) for patient in patients]
 
 
 def merged_active_intervals(frame: pd.DataFrame, resolution: pd.Timedelta, active_classes: list[str]) -> tuple[Int[np.ndarray, " intervals"], Int[np.ndarray, " intervals"]]:
-    probability_columns = [column for column in frame if column.startswith("prob__")]  # pyright: ignore[reportAttributeAccessIssue]
-    classes = [column.removeprefix("prob__") for column in probability_columns]  # pyright: ignore[reportAttributeAccessIssue]
+    probability_columns = prefixed_columns(frame, "prob__")
+    classes = [column.removeprefix("prob__") for column in probability_columns]
     predictions = np.asarray(classes, dtype=object)[frame[probability_columns].to_numpy(dtype=float).argmax(axis=1)]
     active = np.isin(predictions, active_classes)
     starts = frame.loc[active, "time"].astype("int64").to_numpy()
@@ -334,7 +334,7 @@ def condition_endpoint(child: pd.DataFrame, parent: pd.DataFrame, *, child_resol
     child_ends = child_starts + int(child_resolution.value)
     active_duration = active_duration_at(child_ends, starts, ends) - active_duration_at(child_starts, starts, ends)
     active = active_duration >= int(child_resolution.value * minimum_coverage)
-    probability_columns = [column for column in result if column.startswith("prob__")]  # pyright: ignore[reportAttributeAccessIssue]
+    probability_columns = prefixed_columns(result, "prob__")
     default_column = f"prob__{target_default}"
     result.loc[~active, probability_columns] = 0.0
     result.loc[~active, default_column] = 1.0

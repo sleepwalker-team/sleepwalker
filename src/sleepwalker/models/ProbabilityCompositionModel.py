@@ -56,10 +56,10 @@ class ProbabilityCompositionModel(BaseModel, ClassifierModel):
             self.experts.eval()
         return self
 
-    def input_spec(self) -> tuple:  # pyright: ignore[reportIncompatibleMethodOverride]
+    def input_spec(self) -> tuple:
         return self.input_shapes, {"layout": "mapping", "inputs": list(self.expert_names)}
 
-    def compute(self, x: dict[str, Float[torch.Tensor, "batch _ _ _"]]) -> dict[str, Float[torch.Tensor, "batch _ _"]]:  # pyright: ignore[reportIncompatibleMethodOverride]
+    def compute(self, x: dict[str, Float[torch.Tensor, "batch _ _ _"]]) -> dict[str, Float[torch.Tensor, "batch _ _"]]:
         if set(x) != set(self.expert_names):
             raise ValueError(f"Probability composition expected inputs {self.expert_names}, got {sorted(x)}.")
         logits, probabilities = {}, {}

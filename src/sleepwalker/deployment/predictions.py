@@ -57,7 +57,9 @@ def format_prediction_batch(contract: dict[str, Any], batch: dict[str, Any], out
     if contract_type == "single-head-multiclass":
         if contract.get("task") is None:
             raise ValueError("A single-head classification contract must include task when formatting predictions.")
-        return format_task_predictions(contract["task"], contract, batch, outputs, (...,), annotation_labels)  # pyright: ignore[reportArgumentType]
+        if isinstance(outputs, dict):
+            raise TypeError("A single-head model must return one logits tensor, not a mapping.")
+        return format_task_predictions(contract["task"], contract, batch, outputs, (...,), annotation_labels)
     if contract_type == "multitask":
         frames = []
         for task_idx, (task, output) in enumerate(contract["tasks"].items()):

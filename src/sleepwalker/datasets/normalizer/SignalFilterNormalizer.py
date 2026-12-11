@@ -109,7 +109,7 @@ class SignalFilterNormalizer(Normalizer):
 
         return filtered
 
-    def __call__(self, values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple[np.ndarray, str | None]:
+    def __call__(self, values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple[np.ndarray, str | None] | None:
         """Filter and optionally standardize a single-channel signal.
 
         Args:

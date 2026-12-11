@@ -26,6 +26,7 @@ from sleepwalker.deployment.contract import (
 )
 from sleepwalker.deployment.predictions import format_prediction_batch
 from sleepwalker.models.BaseModel import ClassifierModel, EmbeddingModel
+from sleepwalker.models.BatchClassifierModel import BatchClassifierModel
 from sleepwalker.trainer.utils.disk import CloudpickleAdapter, NumpyEncoder, json_ready
 from sleepwalker.training.execution import RepeatedViewModel
 from sleepwalker.training.loader import build_loader
@@ -101,16 +102,16 @@ class PackagedModel:
             if contract["type"] == "single-head-multiclass":
                 if self.task is None:
                     raise ValueError("A single-head classifier package requires task.")
-                if hasattr(self.model, "classes") and list(self.model.classes) != list(contract["classes"]):  # pyright: ignore[reportArgumentType]
+                if list(getattr(self.model, "classes", contract["classes"])) != list(contract["classes"]):
                     raise ValueError("Model classes must match the output contract in order.")
-            elif hasattr(self.model, "outputs"):
+            elif (outputs := getattr(self.model, "outputs", None)) is not None:
                 expected = {name: (list(spec["classes"]), spec["sequence_len"]) for name, spec in contract["tasks"].items()}
-                actual = {name: (list(spec["classes"]), spec["sequence_len"]) for name, spec in self.model.outputs.items()}  # pyright: ignore[reportAttributeAccessIssue, reportCallIssue]
+                actual = {name: (list(spec["classes"]), spec["sequence_len"]) for name, spec in outputs.items()}
                 if actual != expected:
                     raise ValueError("Model task outputs do not match packaged classes and sequence lengths.")
 
-        if hasattr(self.model, "validate_fitted"):
-            self.model.validate_fitted()  # pyright: ignore[reportCallIssue]
+        if isinstance(self.model, BatchClassifierModel):
+            self.model.validate_fitted()
         validate_model_input(self.model, self.dataset)
 
     @property
@@ -142,7 +143,7 @@ class PackagedModel:
             return
         assert_single_dataset_compatible(self.dataset, dataset)
 
-    def predict_dataset(self, dataset: BaseDataset | PairedDataset, *, batch_size: int = 64, num_workers: int = 0, n_repeat: int = 1, device: str | torch.device = "cpu", seed: int = 0, rejection_strategy: str = "none", progress: bool = True, progress_label: str | None = None, return_received_windows: bool = False, pin_memory: bool = False) -> pd.DataFrame | tuple[pd.DataFrame, dict[str, int]]:
+    def predict_dataset(self, dataset: BaseDataset | PairedDataset, *, batch_size: int = 64, num_workers: int = 0, n_repeat: int = 1, device: str | torch.device = "cpu", seed: int = 0, rejection_strategy: str = "none", progress: bool = True, progress_label: str | None = None, pin_memory: bool = False) -> pd.DataFrame:
         """Run this classifier on an initialized compatible dataset.
 
         The dataset must already contain its patient cohort. Predictions are
@@ -151,6 +152,10 @@ class PackagedModel:
         requests repeated views of each window for stochastic preprocessing.
         Use ``predict_patient`` when starting from one raw EDF.
         """
+        return self.predict_with_window_counts(dataset, batch_size=batch_size, num_workers=num_workers, n_repeat=n_repeat, device=device, seed=seed, rejection_strategy=rejection_strategy, progress=progress, progress_label=progress_label, pin_memory=pin_memory)[0]
+
+    def predict_with_window_counts(self, dataset: BaseDataset | PairedDataset, *, batch_size: int = 64, num_workers: int = 0, n_repeat: int = 1, device: str | torch.device = "cpu", seed: int = 0, rejection_strategy: str = "none", progress: bool = True, progress_label: str | None = None, pin_memory: bool = False) -> tuple[pd.DataFrame, dict[str, int]]:
+        """Like ``predict_dataset``, and also count the windows delivered per patient."""
         if self.output_contract is None:
             raise TypeError(f"Package '{self.name}' has no classification contract.")
         self.assert_compatible(dataset)
@@ -190,9 +195,7 @@ class PackagedModel:
             if progress:
                 logger.progress_close()
         predictions = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
-        if return_received_windows:
-            return predictions, dict(received_windows)
-        return predictions
+        return predictions, dict(received_windows)
 
     def predict_patient(self, edf_path: str | os.PathLike, *, batch_size: int = 64, num_workers_dataset: int = 0, num_workers_loader: int = 0, n_repeat: int = 1, device: str | torch.device = "cpu", seed: int = 0, rejection_strategy: str = "none", progress: bool = True) -> pd.DataFrame:
         """Apply the stored input contract to one EDF and return predictions.
@@ -212,7 +215,7 @@ class PackagedModel:
         dataset.initialize([str(edf_path)], num_workers=num_workers_dataset, strict=True)
         if dataset.get_n_patients() != 1:
             raise ValueError(f"Could not prepare EDF file {edf_path}.")
-        return self.predict_dataset(dataset, batch_size=batch_size, num_workers=num_workers_loader, n_repeat=n_repeat, device=device, seed=seed, rejection_strategy=rejection_strategy, progress=progress, progress_label=Path(edf_path).name)  # pyright: ignore[reportReturnType]
+        return self.predict_dataset(dataset, batch_size=batch_size, num_workers=num_workers_loader, n_repeat=n_repeat, device=device, seed=seed, rejection_strategy=rejection_strategy, progress=progress, progress_label=Path(edf_path).name)
 
     def save(self, path: str | os.PathLike) -> Path:
         """Write ``manifest.json`` and a checksummed ``model.pt`` payload."""

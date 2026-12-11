@@ -23,6 +23,7 @@ import torch
 from torch.optim.lr_scheduler import CyclicLR, OneCycleLR
 from torch.utils.data import DataLoader
 
+from sleepwalker.models.BaseModel import BaseModel
 from sleepwalker.trainer.utils.disk import CloudpickleAdapter, load_checkpoint
 from sleepwalker.training.loader import build_warmup_loader
 from sleepwalker.utils import logger
@@ -166,7 +167,7 @@ class BaseTrainer(ABC):
     @classmethod
     def load_checkpoint(cls, path: str | os.PathLike, map_location: str | torch.device | None = None) -> tuple["BaseTrainer", torch.nn.Module]:
         """Return the validated trainer/model pair. disk.load_checkpoint also exposes metadata."""
-        checkpoint = load_checkpoint(path, map_location)  # pyright: ignore[reportArgumentType]
+        checkpoint = load_checkpoint(path, map_location)
         trainer, model = checkpoint["trainer"], checkpoint["model"]
         if not isinstance(trainer, cls):
             raise TypeError(f"Expected a {cls.__name__} checkpoint, got {type(trainer).__name__}.")
@@ -205,12 +206,15 @@ class BaseTrainer(ABC):
         Returns:
             The warmed model. The object is mutated in place.
         """
-        if hasattr(model, "warmup_preprocessor"):
-            return model.warmup_preprocessor(data_loader, device)  # pyright: ignore[reportCallIssue]
+        custom_warmup = getattr(model, "warmup_preprocessor", None)
+        if custom_warmup is not None:
+            return custom_warmup(data_loader, device)
+        if not isinstance(model, BaseModel):
+            raise TypeError(f"{type(model).__name__} must be a BaseModel or define warmup_preprocessor().")
 
         model.to(device)
         total_batches = len(data_loader)
-        steps = list(model.preprocessors)  # pyright: ignore[reportArgumentType]
+        steps: list[Any] = list(model.preprocessors)
         for idx, step in enumerate(steps):
             logger.progress_start(total_batches, desc=f" {idx}/{len(steps) - 1}", leave=True)
             if hasattr(step, "requires_warmup") and step.requires_warmup():
@@ -218,7 +222,7 @@ class BaseTrainer(ABC):
                     if batch is None:
                         continue
                     x = batch["data"].to(device)
-                    x = model.apply_preprocessors(x, idx)  # pyright: ignore[reportCallIssue]
+                    x = model.apply_preprocessors(x, idx)
                     step.update(x)
                     logger.progress_advance(1)
             else:
@@ -338,15 +342,15 @@ class BaseTrainer(ABC):
                 logger.info(f"Logging training checkpoint after {epoch_number} epochs.")
                 with tempfile.TemporaryDirectory(prefix="sleepwalker_training_checkpoint_") as temporary_directory:
                     checkpoint_path = self.save_checkpoint(Path(temporary_directory) / "checkpoint.pt", model, metadata=checkpoint_metadata)
-                    logger.artifact(path=checkpoint_path, dest=str(epoch_number))  # pyright: ignore[reportArgumentType]
+                    logger.artifact(path=checkpoint_path, dest=str(epoch_number))
 
             if stopped_early:
                 break
 
-        result = {"losses": self.losses, "outputs": self.outputs}
+        result: dict[str, Any] = {"losses": self.losses, "outputs": self.outputs}
         if self.return_best and self.best_model_state is not None:
-            result["best_model"] = self.best_model_idx  # pyright: ignore[reportArgumentType]
-            result["best_model_state"] = self.best_model_state  # pyright: ignore[reportArgumentType]
+            result["best_model"] = self.best_model_idx
+            result["best_model_state"] = self.best_model_state
         return result
 
     @abstractmethod

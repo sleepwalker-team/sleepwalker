@@ -293,7 +293,7 @@ def test_get_item_reads_only_selected_physical_aliases_and_quality_channels():
     file = EDFFile(channels=list(signal.columns), path="patient.edf", start_date=start, length=1)
     reads = []
 
-    def get_native(start_date, end_date, channels=None, cache=None, read_mode="physical"):
+    def get_native(start_date, end_date, channels=None, read_mode="physical"):
         reads.append(list(channels))
         return {1.0: signal.loc[:, channels].copy()}
 
@@ -313,7 +313,7 @@ def test_get_items_matches_separate_reads(resample_type):
     file = EDFFile(channels=["EEG"], path="patient.edf", start_date=start, length=1, preprocessors={("eeg", "EEG"): [CenterNormalizer()]})
     reads = []
 
-    def get_native(start_date, end_date, channels=None, cache=None, read_mode="physical"):
+    def get_native(start_date, end_date, channels=None, read_mode="physical"):
         reads.append((start_date, end_date))
         return {20.0: signal.loc[(signal.index >= start_date) & (signal.index < end_date), channels].copy()}
 

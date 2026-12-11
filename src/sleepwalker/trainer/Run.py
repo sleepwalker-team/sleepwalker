@@ -73,6 +73,7 @@ class RunCfg:
     train_sampling: str | None = None
     n_samples_validation: int | None = None
     validation_sampling: str = "sequential"
+    validation_stride: int = 1
 
 
 @dataclass
@@ -239,11 +240,12 @@ def run(cfg: RunCfg) -> RunResult:
                 val_dataset,
                 batch_size=cfg.batch_size,
                 num_workers=cfg.num_workers_dataloader,
-                n_samples=cfg.n_samples_validation if batch_fit else cfg.n_samples,
+                n_samples=cfg.n_samples_validation if batch_fit or cfg.n_samples_validation is not None else cfg.n_samples,
                 collate_fn=cfg.collate_fn,
                 sampling=cfg.validation_sampling,
                 seed=loader_seed + 1,
                 rejection_strategy="none",
+                stride=cfg.validation_stride,
             )
 
         if batch_fit:

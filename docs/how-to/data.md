@@ -247,6 +247,12 @@ Channel processors run on available signal before boundary filling. Existing
 annotation-gap filtering is retained; target callbacks decide which labels to
 use within a requested input.
 
+![A continuous recording divided into fixed-duration overlapping windows](../assets/figures/data-windowing.png)
+*Thirty-second windows with a 15-second stride.*
+
+!!! important
+    Filters and window-dependent normalization receive the actual requested window, so filter boundary effects and window statistics can differ between overlapping windows. Recording fitting gives preceding filters the complete recording.
+
 ## What happens when a dataset is initialized
 
 Constructing a [`BaseDataset`](../reference/api.md#base-dataset) stores configuration but does not inspect any recordings. This allows us to handle large datasets and cohorts without copying index data structures and only initialize the dataset right before we use it. The explicit call
@@ -280,8 +286,8 @@ Adapters that expose a secondary annotation timeline can add `target_extra` (see
 
 `strict=True` makes an invalid patient fail initialization. With `strict=False`, invalid headers, annotations, and explicitly rejected recordings are logged and skipped. Processor errors always propagate. Stateless steps run during window access, so their rejection is handled there.
 
-!!! warning "Data loading pressures I/O bandwidth"
-    Data is loaded lazily from disk and is *not* held in memory. Each requested window means we are reading some part of an EDF file into main memory. This allows us to process even terabytes of data on fairly small machines, but also pressures I/O. In many cases, I/O bandwidth will be the limiting factor and not GPU speed. We highly recommend storing data on local SSDs for good performance rather than on a networked file system.
+!!! note "Measure the complete loading path"
+    Lazy access reads requested intervals without retaining complete recordings. Reads may hit the OS page cache; physical storage traffic is not implied by the number of window requests. Storage, CPU preparation, startup or model execution may dominate, depending on the workload and worker count. Measure exposed batch waiting before attributing a slowdown to I/O or changing storage. See [Performance](performance.md) for measured examples and limitations.
 
 ## A complete example
 

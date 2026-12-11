@@ -139,5 +139,5 @@ def test_package_preserves_extraction_and_timestamps_predictions_from_input_star
     restored = PackagedModel.load(package.save(tmp_path / "package"))
     assert restored.dataset.offset_left == pd.Timedelta("5s")
     assert restored.dataset.allow_partial_window
-    frame = restored.predict_dataset(data, batch_size=4, device="cpu", progress=False, edf_cache_patients=0)
+    frame = restored.predict_dataset(data, batch_size=4, device="cpu", progress=False)
     assert frame.time.tolist() == list(pd.date_range(ORIGIN, periods=4, freq="30s"))

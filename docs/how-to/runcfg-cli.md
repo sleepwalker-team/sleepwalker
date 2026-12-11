@@ -24,7 +24,10 @@ Optional fields:
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `n_samples_test` | `None` | Candidate budget for test loaders. |
-| `patients_per_epoch` | `None` | If set, training sampling becomes `patient_balanced` instead of `random` (see [Performance](performance.md#patientsampler-fewer-files-per-epoch)). |
+| `n_samples_validation` | `None` | Candidate budget for the validation loader. Unset, ordinary training uses `n_samples` and batch training the whole validation set. |
+| `validation_sampling` | `"sequential"` | How validation windows are picked: `sequential` (the first `n_samples`) or `random`. |
+| `validation_stride` | `1` | With `sequential`, take every `validation_stride`-th validation window: the same subset at every validation, spread over the whole set. |
+| `patients_per_epoch` | `None` | If set, training sampling becomes `patient_balanced` instead of `random` (see [Performance](performance.md#patientsampler-an-exposure-policy)). |
 | `patient_group_size` | `None` | Locality group size passed through to the patient sampler. |
 | `test_repeats` | `[1]` | Each repeat `r` evaluates with `n_views=r` repeated overlapping views per window via a `RepeatedViewModel`. |
 | `use_mlflow` | `False` | Additionally log to MLflow at `sqlite:///<log_path>/mlflow.sqlite`. |

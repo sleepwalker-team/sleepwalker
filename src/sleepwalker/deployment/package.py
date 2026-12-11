@@ -101,12 +101,12 @@ class PackagedModel:
                     raise ValueError("Model classes must match the output contract in order.")
             elif hasattr(self.model, "outputs"):
                 expected = {name: (list(spec["classes"]), spec["sequence_len"]) for name, spec in contract["tasks"].items()}
-                actual = {name: (list(spec["classes"]), spec["sequence_len"]) for name, spec in self.model.outputs.items()}
+                actual = {name: (list(spec["classes"]), spec["sequence_len"]) for name, spec in self.model.outputs.items()}  # pyright: ignore[reportAttributeAccessIssue, reportCallIssue]
                 if actual != expected:
                     raise ValueError("Model task outputs do not match packaged classes and sequence lengths.")
 
         if hasattr(self.model, "validate_fitted"):
-            self.model.validate_fitted()
+            self.model.validate_fitted()  # pyright: ignore[reportCallIssue]
         validate_model_input(self.model, self.dataset)
 
     @property
@@ -208,7 +208,7 @@ class PackagedModel:
         dataset.initialize([str(edf_path)], num_workers=num_workers_dataset, strict=True)
         if dataset.get_n_patients() != 1:
             raise ValueError(f"Could not prepare EDF file {edf_path}.")
-        return self.predict_dataset(dataset, batch_size=batch_size, num_workers=num_workers_loader, n_repeat=n_repeat, device=device, seed=seed, rejection_strategy=rejection_strategy, progress=progress, progress_label=Path(edf_path).name)
+        return self.predict_dataset(dataset, batch_size=batch_size, num_workers=num_workers_loader, n_repeat=n_repeat, device=device, seed=seed, rejection_strategy=rejection_strategy, progress=progress, progress_label=Path(edf_path).name)  # pyright: ignore[reportReturnType]
 
     def save(self, path: str | os.PathLike) -> Path:
         """Write ``manifest.json`` and a checksummed ``model.pt`` payload."""

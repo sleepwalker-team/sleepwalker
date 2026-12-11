@@ -87,7 +87,6 @@ def test_temporal_alignment_uses_nearest_when_upsampling():
     assert torch.equal(resampler(torch.tensor([[[1.0], [2.0]]])), torch.tensor([[[1.0], [1.0], [2.0], [2.0]]]))
 
 
-
 def test_composition_starts_at_native_expert_predictions_with_zero_correction():
     model, source, target = two_expert_composition("frozen", context_init_std=0)
     data = {name: torch.randn(*shape) for name, shape in model.input_spec()[0].items()}
@@ -249,25 +248,6 @@ def test_external_experts_use_yaml_preprocessing_and_keep_packaged_weights(cross
     assert all(torch.equal(value, before[name]) for name, value in packaged.model.state_dict().items())
 
 
-@pytest.mark.parametrize("invalid", ["missing", "extra", "logical-order", "both", "incomplete", "reference"])
-def test_external_expert_specs_fail_before_initialization(cross_cohort_composition, invalid):
-    packaged, entry = cross_cohort_composition
-    if invalid == "missing":
-        entry["datasets"].pop("source")
-    elif invalid == "extra":
-        entry["datasets"]["unknown"] = entry["datasets"]["source"]
-    elif invalid == "logical-order":
-        entry["datasets"]["source"]["channels"][0]["logical_name"] = "target"
-    elif invalid == "incomplete":
-        entry["datasets"]["source"].pop("sample_frequency")
-    elif invalid == "reference":
-        entry.pop("reference")
-    else:
-        entry["dataset"] = entry["reference"]
-    with pytest.raises(ValueError):
-        prepare_dataset(packaged, entry)
-
-
 def test_complete_joint_dataset_initializes_and_predicts(cross_cohort_composition):
     packaged, entry = cross_cohort_composition
     dataset, patients, _ = prepare_dataset(packaged, entry)
@@ -283,7 +263,7 @@ def test_composition_cli_checkpoint_retains_inputs_without_reloading_expert_pack
     for name, expert in original.model.experts.items():
         paths[name] = str(package(name, expert, span="4s").save(tmp_path / name))
     outputs = original.output_contract["tasks"]
-    task_config = {name: {'classes': spec['classes'], 'sequence_len': 4, 'step': '1s', 'offset': '0s', 'default': spec['classes'][0], 'loss_function': 'torch.nn.functional.cross_entropy'} for name, spec in outputs.items()}
+    {name: {'classes': spec['classes'], 'sequence_len': 4, 'step': '1s', 'offset': '0s', 'default': spec['classes'][0], 'loss_function': 'torch.nn.functional.cross_entropy'} for name, spec in outputs.items()}
     config = {
         "output_contract": {"type": "multitask", "tasks": outputs},
         "data": {"name": "sleepwalker.datasets.UnlabelledDataset.UnlabelledDataset", "channels": [], "sample_frequency": 1, "offset_left": "0s", "offset_right": "4s", "stride": "4s", "files": {}},

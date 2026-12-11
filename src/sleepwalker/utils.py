@@ -1,11 +1,14 @@
 # unified_logger.py
 from __future__ import annotations
 import json
-import os, sys, logging, inspect, shutil
+import os, sys, logging, inspect, shutil, tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional, List, Protocol
 from dataclasses import dataclass, field
 from contextlib import contextmanager
+
+import yaml
+from tqdm import tqdm
 
 # (Pretty-print) Number of learnable parameters for PyTorch models
 def count_parameters(model, pretty=True):
@@ -98,13 +101,12 @@ class NullProgress:
 
 class TqdmProgress:
     def __init__(self, total: int, desc: str, leave: bool, formatter: logging.Formatter):
-        import tqdm
-        self._pbar = tqdm.tqdm(total=total, desc=desc, leave=leave)
+        self._pbar = tqdm(total=total, desc=desc, leave=leave)
         self._formatter = formatter
         self.total = total
         self.consumed = 0
 
-    def _format_with_fmt(self, msg: str, level: str = "INFO") -> str:
+    def format_with_fmt(self, msg: str, level: str = "INFO") -> str:
         frame = inspect.currentframe().f_back.f_back
         filename = os.path.basename(frame.f_code.co_filename)
         lineno = frame.f_lineno
@@ -123,12 +125,12 @@ class TqdmProgress:
         return self._pbar.desc
 
     def set_description(self, desc: str) -> None:
-        formatted = self._format_with_fmt(desc)
+        formatted = self.format_with_fmt(desc)
         self._pbar.set_description_str(formatted)
         self._pbar.refresh()
 
     def status(self, message: str, level: str = "INFO") -> None:
-        formatted = self._format_with_fmt(message, level)
+        formatted = self.format_with_fmt(message, level)
         self._pbar.set_description_str(formatted)
         self._pbar.refresh()
 
@@ -145,7 +147,7 @@ class TqdmProgress:
 # Sink interface
 # ---------------------------
 
-class Sink(Protocol):
+class Sink:
     def start(self, run_name: Optional[str],
               params: Optional[Dict[str, Any]], tags: Optional[Dict[str, Any]]) -> None: ...
     def end(self, status: str = "FINISHED") -> None: ...
@@ -155,7 +157,8 @@ class Sink(Protocol):
     def hparams(self, values: Dict[str, Any], context: str) -> None: ...
     def figure(self, name: str, figure: Any, context: str) -> None: ...
     def artifact(self, path: str, dest: Optional[str], context: str) -> None: ...
-    def progress(self, total: int, desc: str, leave: bool, formatter: logging.Formatter) -> Progress: ...
+    def progress(self, total: int, desc: str, leave: bool, formatter: logging.Formatter) -> Progress:
+        return NullProgress()
     def batch_received(self, batch: Any, context: str) -> None:
         """Observe a delivered batch; sinks that do not inspect batches may ignore it."""
         pass
@@ -170,7 +173,6 @@ class ConsoleTqdmHandler(logging.Handler):
         try:
             msg = self.format(record)
             try:
-                from tqdm import tqdm
                 tqdm.write(msg)
             except Exception:
                 sys.stderr.write(msg + "\n")
@@ -178,7 +180,7 @@ class ConsoleTqdmHandler(logging.Handler):
             self.handleError(record)
 
 
-class StdLogSink:
+class StdLogSink(Sink):
     def batch_received(self, batch, context):
         pass
 
@@ -244,7 +246,7 @@ class StdLogSink:
 # TqdmSink
 # ---------------------------
 
-class TqdmSink:
+class TqdmSink(Sink):
     def batch_received(self, batch, context):
         pass
 
@@ -269,12 +271,12 @@ class TqdmSink:
 # MlflowSink
 # ---------------------------
 
-class MlflowSink:
+class MlflowSink(Sink):
     def batch_received(self, batch, context):
         pass
 
     def __init__(self, tracking_uri: Optional[str] = None, experiment: Optional[str] = None, artifact_uri:Optional[str]= None):
-        import mlflow
+        import mlflow  # noqa: PLC0415 (optional dependency)
         self.mlflow = mlflow
         if tracking_uri:
             self.mlflow.set_tracking_uri(tracking_uri)
@@ -355,7 +357,6 @@ class MlflowSink:
         )
 
     def figure(self, name: str, figure: Any, context: str):
-        import tempfile, os
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
         tmp.close()
         try:
@@ -386,12 +387,12 @@ class MlflowSink:
         # MLflow has no progress bar concept
         return NullProgress()
 
-class WandbSink:
+class WandbSink(Sink):
     def batch_received(self, batch, context):
         pass
 
     def __init__(self, tracking_uri: Optional[str] = None, experiment: Optional[str] = None, artifact_uri: Optional[str] = None):
-        import wandb
+        import wandb  # noqa: PLC0415 (optional dependency)
         self.wandb = wandb
         self.base_url = tracking_uri
         self.project = experiment
@@ -451,13 +452,12 @@ class WandbSink:
         if flat_params:
             self._run.config.update(flat_params, allow_val_change=True)
         # Full structured copy as an artifact-style text file
-        self._save_text(
+        self.save_text(
             json.dumps(values, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
             "hparams.json",
         )
 
     def figure(self, name: str, figure: Any, context: str):
-        import tempfile, os
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
         tmp.close()
         try:
@@ -489,8 +489,7 @@ class WandbSink:
         # W&B has no progress bar concept
         return NullProgress()
 
-    def _save_text(self, text: str, filename: str):
-        import os
+    def save_text(self, text: str, filename: str):
         out_dir = self._run.dir
         full = os.path.join(out_dir, filename)
         with open(full, "w", encoding="utf-8") as f:
@@ -498,7 +497,7 @@ class WandbSink:
         self._run.save(full, base_path=out_dir)
 
 
-class LocalArtifactSink:
+class LocalArtifactSink(Sink):
     def batch_received(self, batch, context):
         pass
 
@@ -523,16 +522,10 @@ class LocalArtifactSink:
     def hparams(self, values: Dict[str, Any], context: str):
         self.base_path.mkdir(parents=True, exist_ok=True)
         path = self.base_path / "hparams.yml"
-        try:
-            import yaml  # type: ignore
+        with path.open("w", encoding="utf-8") as f:
+            yaml.safe_dump(values, f, sort_keys=False, allow_unicode=True)
 
-            with path.open("w", encoding="utf-8") as f:
-                yaml.safe_dump(values, f, sort_keys=False, allow_unicode=True)
-        except ModuleNotFoundError:
-            with path.open("w", encoding="utf-8") as f:
-                f.write(json.dumps(values, ensure_ascii=False, indent=2) + "\n")
-
-    def _dest_path(self, name: str, dest: Optional[str]) -> Path:
+    def dest_path(self, name: str, dest: Optional[str]) -> Path:
         if dest:
             return self.base_path / dest / name
         return self.base_path / name
@@ -551,7 +544,7 @@ class LocalArtifactSink:
         source = Path(path)
         if not source.exists():
             raise FileNotFoundError(path)
-        target = self._dest_path(source.name, dest)
+        target = self.dest_path(source.name, dest)
         target.parent.mkdir(parents=True, exist_ok=True)
         if source.is_dir():
             if target.exists():
@@ -583,7 +576,7 @@ class UnifiedLogger:
         self._level = level
 
     def get_level(self) -> int:
-        return self._level
+        return self._level  # pyright: ignore[reportReturnType]
 
     def add_sink(self, sink: Sink): self._sinks.append(sink)
 
@@ -609,7 +602,7 @@ class UnifiedLogger:
     # ---- Context management ----
     def context(self, label: str): self._context.push(label)
     def uncontext(self): self._context.pop()
-    def _ctx_str(self) -> str: return self._context.as_str()
+    def context_label(self) -> str: return self._context.as_str()
 
     # ---- Run lifecycle ----
     def start_run(self, run_name: Optional[str] = None,
@@ -654,57 +647,57 @@ class UnifiedLogger:
         batch as read-only and should not retain it. Notification errors
         propagate to the caller.
         """
-        context = self._ctx_str()
+        context = self.context_label()
         for sink in self._sinks:
             sink.batch_received(batch, context=context)
 
     # ---- Events ----
-    def _event(self, level: str, msg: str):
+    def log_event(self, level: str, msg: str):
         lvl = getattr(logging, level.upper(), logging.INFO)
         if lvl < self._level:
             return  # below threshold → skip
 
-        prefix = self._ctx_str()
+        prefix = self.context_label()
         full_msg = f"{prefix} | {msg}" if prefix else msg
-        ctx = self._ctx_str()
+        ctx = self.context_label()
         for s in self._sinks:
             try:
                 s.event(level, full_msg, context=ctx)
             except Exception:
                 pass
-    def info(self, msg): self._event("INFO", msg)
-    def warning(self, msg): self._event("WARNING", msg)
-    def error(self, msg): self._event("ERROR", msg)
-    def debug(self, msg): self._event("DEBUG", msg)
+    def info(self, msg): self.log_event("INFO", msg)
+    def warning(self, msg): self.log_event("WARNING", msg)
+    def error(self, msg): self.log_event("ERROR", msg)
+    def debug(self, msg): self.log_event("DEBUG", msg)
     
     # ---- Metrics ----
     def metric(self, name: str, value: float, step:int = 0):
-        ctx = self._ctx_str()
+        ctx = self.context_label()
         for s in self._sinks:
             try: s.metric(name, float(value), step=step, context=ctx)
             except Exception: pass
 
     def metrics(self, values: dict, step: int, context: str): 
-        ctx = self._ctx_str()
+        ctx = self.context_label()
         for s in self._sinks:
             try: s.metrics(values, step=step, context=ctx)
             except Exception: pass
 
     def hparams(self, values: Dict[str, Any]):
-        ctx = self._ctx_str()
+        ctx = self.context_label()
         for s in self._sinks:
             try: s.hparams(values, context=ctx)
             except Exception: pass
 
     # ---- Figures / Artifacts ----
     def figure(self, name: str, figure: Any):
-        ctx = self._ctx_str()
+        ctx = self.context_label()
         for s in self._sinks:
             try: s.figure(name, figure, context=ctx)
             except Exception: pass
 
     def artifact(self, path: str, dest: Optional[str] = None):
-        ctx = self._ctx_str()
+        ctx = self.context_label()
         for s in self._sinks:
             try: s.artifact(path, dest, context=ctx)
             except Exception: pass
@@ -721,7 +714,7 @@ class UnifiedLogger:
         except Exception:
             pass
 
-        prefix = self._ctx_str()
+        prefix = self.context_label()
         combined = f"{prefix} | {desc}" if desc and prefix else (desc or prefix)
         frame = inspect.currentframe().f_back
         filename = os.path.basename(frame.f_code.co_filename)
@@ -751,7 +744,7 @@ class UnifiedLogger:
         if lvl < self._level:
             return 
     
-        desc = self._ctx_str()
+        desc = self.context_label()
         full_msg = f"{desc} | {msg}" if desc else msg
         self._pbar.status(full_msg, level)
 
@@ -768,7 +761,7 @@ def suppress_stdout_logging(logger: UnifiedLogger):
                 levels = getattr(handler, "_suppressed_levels", None)
                 if levels is None:
                     levels = []
-                    handler._suppressed_levels = levels
+                    handler._suppressed_levels = levels  # pyright: ignore[reportAttributeAccessIssue]
                 levels.append(handler.level)
                 handler.setLevel(logging.CRITICAL + 1)
     try:
@@ -782,7 +775,7 @@ def suppress_stdout_logging(logger: UnifiedLogger):
                         continue
                     handler.setLevel(levels.pop())
                     if len(levels) == 0:
-                        del handler._suppressed_levels
+                        del handler._suppressed_levels  # pyright: ignore[reportAttributeAccessIssue]
 
 # ---------------------------
 # Singleton

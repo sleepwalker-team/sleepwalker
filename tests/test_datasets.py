@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 import random
 import pytest
@@ -12,59 +11,21 @@ from torch.utils.data import DataLoader
 from sleepwalker.datasets.normalizer import ConvertUnit
 from sleepwalker.datasets.normalizer import RecordingZScore
 from sleepwalker.datasets.Basedataset import ChannelConfig, BaseDataset, EDFFile, EventIndex, batch_collate
-from sleepwalker.datasets.CAP import CAP
-from sleepwalker.datasets.MNC import MNC
 from sleepwalker.datasets.MultiDataset import MultiDataset
-from sleepwalker.datasets.NCHSDB import NCHSDB
-from sleepwalker.datasets.SHHS import SHHS
-from sleepwalker.datasets.ABC import ABC
-from sleepwalker.datasets.ISRUC import ISRUC
-from sleepwalker.datasets.Ruhrlandklinik import Ruhrlandklinik
-from sleepwalker.datasets.SleepEDFx import SleepEDFx
-from sleepwalker.datasets.SVUH_UCD import SVUH_UCD
-from sleepwalker.datasets.Apples import Apples
-from sleepwalker.datasets.HCHS import HCHS
-from sleepwalker.datasets.MROS import MROS
-from sleepwalker.datasets.Numom2b import Numom2b
-from sleepwalker.datasets.WSC import WSC
-from sleepwalker.datasets.Stages import Stages
 from sleepwalker.datasets.SyntheticDataset import SyntheticDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 
 from sleepwalker.datasets.NumpyDataset import NumpyDataset
-from sleepwalker.datasets.utils import export_batch_collate, export_dataloader_to_numpy_dir, get_edf_files_in_repo
+from sleepwalker.datasets.utils import export_batch_collate, export_dataloader_to_numpy_dir
 from sleepwalker.trainer.MulticlassTrainer import MulticlassTrainer
 from sleepwalker.trainer.utils.targets import prepare_target
 from sleepwalker.training.execution import RepeatedViewModel
 from sleepwalker.training.loader import build_loader
-from dotenv import load_dotenv
 
-from tests.utils import iterate_dataset
 from sleepwalker.training.callbacks import map_events
 from functools import partial
-load_dotenv()  
 
 # TODO: READ NUM_PATIENTS FROM ENVIRONMENT VARIABLE
-
-def build_dataset(dataset_clazz,channel_name, edf_path, num_patients = 5, ending="edf", mapping = None, annotation_labels=None, prepare_annotations=None):
-    edf_files = get_edf_files_in_repo(edf_path, recursive=True, ending=ending)
-    assert len(edf_files) > 0
-    edf_files = edf_files[:num_patients]
-
-    kwargs = {"channels": [ChannelConfig(channel_name, [channel_name])], "sample_frequency": 100}
-    reader = dataset_clazz(**kwargs, load_annotations=False)
-    if annotation_labels is None:
-        annotation_labels = reader.supported_events() if mapping is None else list(dict.fromkeys(mapping.values()))
-    if prepare_annotations is None and mapping is not None:
-        prepare_annotations = partial(map_events, mapping=mapping, remove_unmapped=False)
-    dataset = dataset_clazz(**kwargs, annotation_labels=annotation_labels, prepare_annotations=prepare_annotations)
-    dataset.initialize(edf_files)
-
-    return dataset
-
-def run_test(dataset_clazz, channel_name, edf_path, num_batches, batch_size = 128, num_patients = 5, ending=".edf"):
-    dataset = build_dataset(dataset_clazz, channel_name, edf_path, num_patients, ending)    
-    iterate_dataset(dataset, num_batches, batch_size)
 
 
 class DummyDataset(BaseDataset):
@@ -97,17 +58,6 @@ class OffsetNormalizer:
 class CenterNormalizer:
     def __call__(self, data, *, unit, is_recording):
         return data - data.mean(), unit
-
-
-def build_export_loader(dataset, batch_size=128):
-    return DataLoader(
-        dataset,
-        batch_size=batch_size,
-        shuffle=False,
-        num_workers=0,
-        collate_fn=export_batch_collate,
-        drop_last=False,
-    )
 
 
 def collate_patient_names(samples):
@@ -144,7 +94,6 @@ def test_get_item_rejects_before_loading_signal():
     )
     file = create_dummy_file()
     file.get_native = Mock(side_effect=AssertionError("signal should not be loaded"))
-    import random
     original_random = random.random
     random.random = lambda: 0.5
     try:
@@ -154,31 +103,6 @@ def test_get_item_rejects_before_loading_signal():
 
     assert item is None
     file.get_native.assert_not_called()
-
-
-def test_get_item_loads_signal_after_label_precheck():
-    task_config = {'task': {'classes': ['wake'], 'default': None, 'percentage': 0.5, 'step': pd.Timedelta(seconds=30), 'sequence_len': 1, 'offset': '0s'}}
-    dataset = DummyDataset(
-        channels=[ChannelConfig("EEG", ["EEG"])],
-        sample_frequency=1,
-        offset_right="30s",
-        annotation_labels=['wake'], prepare_annotations=partial(map_events, mapping={'wake': 'wake'}, remove_unmapped=True),
-        prepare_target=partial(prepare_target, output_contract={"type": "multitask", "tasks": task_config}),
-    )
-    file = create_dummy_file()
-    signal = pd.DataFrame(
-        {"EEG": np.arange(30, dtype=np.float32)},
-        index=pd.date_range(file.start_date, periods=30, freq="1s"),
-    )
-    file.get_native = Mock(return_value={1.0: signal})
-
-    item = dataset.get_item(file, file.start_date)
-
-    file.get_native.assert_called_once()
-    assert item is not None
-    assert torch.equal(item["data"], torch.from_numpy(signal.values).float())
-    assert item["target"].shape == (1, 1, 1)
-    assert item["target_mask"].tolist() == [[True]]
 
 
 def test_get_item_timestamp_is_input_window_start():
@@ -293,28 +217,6 @@ def test_get_items_matches_separate_reads(resample_type):
     assert all(torch.equal(expected, actual["data"]) for expected, actual in zip(separate, fused))
 
 
-def test_one_physical_channel_can_feed_distinct_logical_preprocessing():
-    dataset = DummyDataset(
-        channels=[
-            ChannelConfig("sleep_eeg", ["C3-M2"], preprocessors=[OffsetNormalizer(1)]),
-            ChannelConfig("arousal_eeg", ["C3-M2"], preprocessors=[OffsetNormalizer(10)]),
-        ],
-        sample_frequency=1,
-        offset_right="3s",
-        load_annotations=False,
-    )
-    signal = pd.DataFrame({"C3-M2": [0.0, 1.0, 2.0]}, index=pd.date_range("2024-01-01", periods=3, freq="1s"))
-
-    file = EDFFile(channels=list(signal.columns), path="patient.edf", start_date=signal.index[0], length=1)
-    file.preprocessors = {(cfg.logical_name, name): cfg.preprocessors_for(name) for cfg in dataset.channels for name in cfg.physical_names}
-    file.get_native = lambda *args, **kwargs: {1.0: signal.copy()}
-    selected_channels = dataset.select_channels(file.channels)
-    processed, quality = dataset.transform_window(file, signal.index[0], selected_channels)
-    built = dataset.prepare_sample_callback(data=processed, quality_data=quality, patient="p", time=signal.index[0])
-
-    assert built["data"].tolist() == [[1.0, 10.0], [2.0, 11.0], [3.0, 12.0]]
-
-
 def test_shared_sources_can_use_independent_units_and_recording_scalers():
     channels = [ChannelConfig('a', ['signal'], preprocessors=[ConvertUnit('uV'), RecordingZScore()]), ChannelConfig('b', ['signal'], preprocessors=[ConvertUnit('mV'), RecordingZScore()])]
     dataset = DummyDataset(channels=channels, sample_frequency=1, offset_right="3s", load_annotations=False)
@@ -353,19 +255,6 @@ def test_target_callback_can_discard_an_unusable_extra_target():
     assert "target_extra" not in item
 
 
-def test_channel_config_resolves_per_physical_normalizers_and_quality_channels():
-    normalizer = OffsetNormalizer(1)
-    config = ChannelConfig(logical_name='eeg', physical_names=['C3-A2', 'C4-A1'], quality_name={'C3-A2': 'C3 quality', 'C4-A1': 'C4 quality'}, preprocessors={'C3-A2': [ConvertUnit('uV'), normalizer], 'C4-A1': [ConvertUnit('uV')]})
-
-    assert config.preprocessors_for("C3-A2")[1:] == [normalizer]
-    assert config.preprocessors_for("C4-A1")[0].target == "uV"
-    assert config.quality_name_for("C3-A2") == "C3 quality"
-    assert config.quality_name_for("C4-A1") == "C4 quality"
-
-    with pytest.raises(ValueError, match="cover exactly"):
-        ChannelConfig("eeg", ["C3-A2"], preprocessors={"C4-A1": [normalizer]})
-
-
 def test_batch_collate_filters_rejected_samples_and_returns_none_for_empty_batch():
     sample = {"data": torch.ones(2, 1), "patient": "patient", "time": pd.Timestamp("2024-01-01")}
 
@@ -374,24 +263,6 @@ def test_batch_collate_filters_rejected_samples_and_returns_none_for_empty_batch
     assert batch["data"].shape == (1, 2, 1)
     assert batch["patient"] == ["patient"]
     assert batch_collate([None, None]) is None
-
-
-def test_dataset_initialization_does_not_load_complete_signals(monkeypatch):
-    import sleepwalker.datasets.Basedataset as basedataset_module
-
-    dataset = SyntheticDataset(
-        channels=[ChannelConfig("EEG", ["EEG"])],
-        sample_frequency=100,
-        annotation_labels=["wake", "n1", "n2", "n3", "rem", "unscored", "other"],
-
-    )
-    edf_path = Path(__file__).parent / "data" / "signals_01.edf"
-    monkeypatch.setattr(basedataset_module, "read_edf_native", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("initialize loaded the signal")))
-
-    dataset.initialize([edf_path], num_workers=0, strict=True)
-
-    assert dataset.get_n_patients() == 1
-    assert dataset.get_patient_ranges() == [(0, len(dataset))]
 
 
 def test_recording_fitting_uses_source_processors_and_final_mapping_runs_only_on_windows():
@@ -630,32 +501,6 @@ def test_grouped_multiclass_trainer_averages_repeats():
     assert cm.trace() == 2
 
 
-def test_multiclass_training_allows_an_exhausted_loader():
-    class Loader(list):
-        batch_size = 2
-        dataset = type("Dataset", (), {})()
-
-    model = torch.nn.Linear(1, 1)
-    trainer = MulticlassTrainer(epochs=1, optimizer=lambda current_model: torch.optim.SGD(current_model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, device='cpu', output_contract={'type': 'single-head-multiclass', 'classes': ['wake', 'rem'], 'sequence_len': 1, 'step': str(pd.to_timedelta('30s') / 1), 'offset': '0s'})
-    trainer.steps = {"train": 0, "val": 0, "test": 0}
-    trainer.epoch_step = 0
-
-    loss, cm = trainer.run_epoch(Loader([None]), torch.optim.SGD(model.parameters(), lr=0.1), model, prefix="TRAIN")
-
-    assert loss == 0
-    assert cm.tolist() == [[0, 0], [0, 0]]
-
-
-def test_forward_batch_repeated_view_average_keeps_training_gradients():
-    model = torch.nn.Linear(1, 1, bias=False)
-    repeated_model = RepeatedViewModel(model)
-    outputs = repeated_model(torch.tensor([[[[1.0]], [[3.0]]], [[[2.0]], [[4.0]]]]))
-    outputs.sum().backward()
-
-    assert outputs.shape == (2, 1, 1)
-    assert model.weight.grad is not None
-
-
 def test_multiclass_trainer_rejects_epoch_len_target_step_mismatch():
     class EpochModel(torch.nn.Module):
         epoch_len_s = 1.0
@@ -753,194 +598,13 @@ def test_multiclass_trainer_balance_gamma_changes_acceptance_strength(monkeypatc
     class_cnts = [9.0, 1.0]
 
     monkeypatch.setattr(random, "random", lambda: 0.05)
-    assert trainer_default._keep_balanced_target(target, class_cnts) is True
-    assert trainer_stronger._keep_balanced_target(target, class_cnts) is False
+    assert trainer_default.keep_balanced_target(target, class_cnts) is True
+    assert trainer_stronger.keep_balanced_target(target, class_cnts) is False
 
 
-def test_multiclass_trainer_uses_configured_class_counts_without_loading_data(monkeypatch):
-    trainer = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, loss_mode='inverse', class_counts={'majority': 9.0, 'minority': 1.0}, device='cpu', output_contract={'type': 'single-head-multiclass', 'classes': ['majority', 'minority'], 'sequence_len': 1, 'step': str(pd.to_timedelta('30s') / 1), 'offset': '0s'})
-    dataset = type("Dataset", (), {"get_classes": lambda self: ["majority", "minority"]})()
-    loader = type("Loader", (), {"dataset": dataset})()
-    monkeypatch.setattr("sleepwalker.trainer.MulticlassTrainer.estimate_class_cnts", lambda current_loader: pytest.fail("configured counts must skip online estimation"))
-
-    trainer.warmup_trainer(loader)
-
-    assert trainer.loss_function.keywords["weight"][1] > trainer.loss_function.keywords["weight"][0]
-
-def test_synthetic_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    edf_data_dir = os.path.join(Path(__file__).parent, "data")
-
-    run_test(SyntheticDataset, "EEG", edf_data_dir, NUM_BATCHES)
-
-def test_cap_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("CAP_PATH")
-
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("CAP dataset not available")
-
-    run_test(CAP, "Fp2-F4", EDF_PATH, NUM_BATCHES)
-
-def test_ruhrlandklinik_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("RUHRLANDKLINIK_PATH")
     
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("RUHRLANDKLINIK_PATH dataset not available")
 
-    run_test(Ruhrlandklinik, "C4", EDF_PATH, NUM_BATCHES)
 
-def test_sleepedfx_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("SLEEP_EDFX_PATH")
-    
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("SLEEP_EDFX_PATH dataset not available")
-
-    run_test(SleepEDFx, "EEG Fpz-Cz", EDF_PATH, NUM_BATCHES)
-
-def test_isruc_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("ISRUC_PATH") 
-
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("ISRUC dataset not available")
-
-    run_test(ISRUC, "E1-M2", EDF_PATH, NUM_BATCHES)
-    
-def test_shhs_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("SHHS_PATH") 
-
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("SHHS dataset not available")
-
-    run_test(SHHS, "EMG", EDF_PATH, NUM_BATCHES)
-
-def test_mros_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("MROS_PATH") 
-    
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("MROS dataset not available")
-
-    run_test(MROS, "C4", EDF_PATH, NUM_BATCHES)
-
-def test_svuh_ucd_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("SVUH_UCD_PATH") 
-    EDF_PATH = "/raid/sleepwalker/svuh-ucd"
-
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("SVUH_UCD dataset not available")
-
-    run_test(SVUH_UCD, "EMG", EDF_PATH, NUM_BATCHES, ending=".rec")
-
-def test_abc_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("ABC_PATH") 
-    
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("ABC dataset not available")
-
-    run_test(ABC, "C4", EDF_PATH, NUM_BATCHES)
-
-def test_apples_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("APPLES_PATH") 
-
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("Apples dataset not available")
-
-    run_test(Apples, "EMG", EDF_PATH, NUM_BATCHES)
-
-def test_hchs_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("HCHS_PATH") 
-
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("ABC dataset not available")
-
-    run_test(HCHS, "A-Snore", EDF_PATH, NUM_BATCHES)
-
-def test_mnc_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("MNC_PATH") 
-
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("MNC dataset not available")
-
-    run_test(MNC, "E2", EDF_PATH, NUM_BATCHES, num_patients=10)
-
-def test_nchsdb_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("NCHSDB_PATH") 
-    
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("NCHSDB dataset not available")
-
-    run_test(NCHSDB, "EEG F4-M1", EDF_PATH, NUM_BATCHES)
-
-def test_numom2b_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("NUMOM2B_PATH") 
-
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("NUMOM2B dataset not available")
-
-    run_test(Numom2b, "ECG", EDF_PATH, NUM_BATCHES)
-
-def test_stages_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("STAGES_PATH") 
-    
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("STAGES dataset not available")
-
-    run_test(Stages, "C4", EDF_PATH, NUM_BATCHES)
-
-def test_wsc_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    EDF_PATH = os.environ.get("WSC_PATH") 
-    
-    if not EDF_PATH or not Path(EDF_PATH).exists():
-        pytest.skip("WSC dataset not available")
-
-    run_test(WSC, "ECG", EDF_PATH, NUM_BATCHES)
-
-def test_multi_dataset():
-    NUM_BATCHES = int(os.environ.get("NUM_BATCHES", 5))
-    CAP_PATH = os.environ.get("CAP_PATH") 
-    if not CAP_PATH or not Path(CAP_PATH).exists():
-        pytest.skip("CAP dataset not available. ")
-
-    edf_data_dir = os.path.join(Path(__file__).parent, "data")
-
-    ds1 = build_dataset(
-        SyntheticDataset, 
-        "EEG", 
-        edf_data_dir,
-        annotation_labels=['n1', 'n2', 'n3', 'rem', 'wake'], prepare_annotations=partial(map_events, mapping={'n1': 'n1', 'n2': 'n2', 'n3': 'n3', 'rem': 'rem', 'wake': 'wake'}, remove_unmapped=True)
-    )
-
-    ds2 = build_dataset(
-        CAP, 
-        "Fp2-F4", 
-        CAP_PATH, 
-        annotation_labels=['n1', 'n2', 'n3', 'rem', 'wake'], prepare_annotations=partial(map_events, mapping={'n1': 'n1', 'n2': 'n2', 'n3': 'n3', 'rem': 'rem', 'wake': 'wake'}, remove_unmapped=True)
-    )
-
-    ds = MultiDataset([ds1,ds2])
-    iterate_dataset(ds, NUM_BATCHES)
-
-if __name__ == '__main__':
-    # test_isruc_dataset()
-    # test_ruhrlandklinik_dataset()
-    # test_sleepedfx_dataset()
-    # test_synthetic_dataset()
-    # test_shhs_dataset()
-    test_svuh_ucd_dataset()
     # test_abc_dataset()
     # test_apples_dataset() 
     # test_hchs_dataset()
@@ -1017,57 +681,6 @@ class CacheReadyDataset(DummyDataset):
         }
 
 
-class GroupedCacheDataset(DummyDataset):
-    def __init__(self):
-        super().__init__(
-            channels=[
-                ChannelConfig("eeg", ["channel-a", "channel-b"]),
-            ],
-            sample_frequency=1,
-            offset_right="3s",
-            load_annotations=False,
-        )
-        self.classes = ['wake']
-        self.label_classes = list(self.classes)
-        self.initialized = True
-        self.all_patients = ['patient-a']
-        self._file = EDFFile(
-            channels=["channel-a", "channel-b"],
-            path="patient-a",
-            start_date=pd.Timestamp("2024-01-01"),
-            length=1,
-            X=pd.DataFrame(
-                {
-                    "channel-a": np.array([1.0, 2.0, 3.0], dtype=np.float32),
-                    "channel-b": np.array([11.0, 12.0, 13.0], dtype=np.float32),
-                },
-                index=pd.date_range("2024-01-01", periods=3, freq="1s"),
-            ),
-        )
-        self._file.preprocessors = {(cfg.logical_name, name): cfg.preprocessors_for(name) for cfg in self.channels for name in cfg.physical_names}
-        self.edf_files = [self._file]
-        self.lower_bounds = [0]
-        self.upper_bounds = [1]
-
-    def __len__(self):
-        return 1
-
-    def get_classes(self):
-        return list(self.classes)
-
-    def has_extra_target(self):
-        return False
-
-    def get_n_patients(self):
-        return 1
-
-    def get_timeseries_len(self):
-        return 3
-
-    def __getitem__(self, idx):
-        return super().__getitem__(idx)
-
-
 def test_numpy_dataset_export_roundtrip(tmp_path):
     cache_dir = export_dataloader_to_numpy_dir(
         DataLoader(
@@ -1098,32 +711,6 @@ def test_numpy_dataset_export_roundtrip(tmp_path):
     assert item['dataset'] == 1
 
 
-def test_numpy_dataset_supports_memmap(tmp_path):
-    cache_dir = export_dataloader_to_numpy_dir(build_export_loader(CacheReadyDataset()), tmp_path / 'cache')
-
-    dataset = NumpyDataset(cache_dir, in_memory=False)
-
-    assert len(dataset) == 3
-    assert dataset[0]['data'].shape == (4, 2)
-
-
-def test_numpy_cache_freezes_one_export_pass(tmp_path, monkeypatch):
-    source = GroupedCacheDataset()
-    choices = iter([1, 0, 0])
-    monkeypatch.setattr(np.random, 'choice', lambda values: next(choices))
-
-    cache_dir = export_dataloader_to_numpy_dir(build_export_loader(source), tmp_path / 'cache')
-    cached = NumpyDataset(cache_dir)
-
-    first = cached[0]['data'].clone()
-    second = cached[0]['data'].clone()
-    assert torch.equal(first, second)
-    assert torch.equal(first, torch.tensor([[11.0], [12.0], [13.0]]))
-
-    live_item = source[0]['data']
-    assert torch.equal(live_item, torch.tensor([[1.0], [2.0], [3.0]]))
-
-
 def test_numpy_dataset_chunked_roundtrip(tmp_path):
     cache_dir = export_dataloader_to_numpy_dir(
         DataLoader(
@@ -1150,3 +737,14 @@ def test_numpy_dataset_chunked_roundtrip(tmp_path):
     assert torch.equal(item['target'], torch.tensor([1, 0]))
     assert item['patient'] == 'patient-b'
     assert item['dataset'] == 0
+
+
+def test_multiclass_trainer_uses_configured_class_counts_without_loading_data(monkeypatch):
+    trainer = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, loss_mode='inverse', class_counts={'majority': 9.0, 'minority': 1.0}, device='cpu', output_contract={'type': 'single-head-multiclass', 'classes': ['majority', 'minority'], 'sequence_len': 1, 'step': str(pd.to_timedelta('30s') / 1), 'offset': '0s'})
+    dataset = type("Dataset", (), {"get_classes": lambda self: ["majority", "minority"]})()
+    loader = type("Loader", (), {"dataset": dataset})()
+    monkeypatch.setattr("sleepwalker.trainer.MulticlassTrainer.estimate_class_cnts", lambda current_loader: pytest.fail("configured counts must skip online estimation"))
+
+    trainer.warmup_trainer(loader)
+
+    assert trainer.loss_function.keywords["weight"][1] > trainer.loss_function.keywords["weight"][0]

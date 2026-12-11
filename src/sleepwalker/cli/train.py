@@ -90,10 +90,11 @@ from typing import Any, Mapping
 
 os.environ.setdefault("MPLCONFIGDIR", "/tmp/sleepwalker-matplotlib")
 
+import pandas as pd
 import torch
 
 from sleepwalker.config import apply_patient_filter, build_callback, build_channel, build_component, build_factory, build_value, import_name, read_yaml, select_fold
-from sleepwalker.datasets.Basedataset import batch_collate
+from sleepwalker.datasets.Basedataset import BaseDataset, batch_collate
 from sleepwalker.datasets.MultiDataset import combine_datasets
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.datasets.NumpyDataset import NumpyDataset
@@ -101,7 +102,7 @@ from sleepwalker.deployment import PackagedModel
 from sleepwalker.deployment.contract import validate_model_input, validate_output_contract
 from sleepwalker.trainer.BatchTrainer import BatchTrainer
 from sleepwalker.trainer.utils.disk import load_checkpoint
-from sleepwalker.trainer.Run import RunCfg, run, seed_everything
+from sleepwalker.trainer.Run import RunCfg, require_export_contract, run, seed_everything
 from sleepwalker.utils import logger
 
 #TODO: Sometimes delayed output -> review
@@ -112,6 +113,7 @@ DATA_FIELDS = {
     "label",
     "patient_filter",
 }
+CONFIG_FIELDS = {"seed", "fold", "data", "output_contract", "model", "trainer", "run"}
 DRY_RUN_PATIENTS = {"train": 30, "validation": 10, "test": 10}
 
 
@@ -212,12 +214,11 @@ def run_options_from_dict(config: Mapping[str, Any], dry_run: bool, fold: str | 
     return run_options
 
 
-def runcfg_from_dict(config: Mapping[str, Any], dry_run: bool = False, fold: str | None = None) -> RunCfg:
-    """Build a new model, trainer, datasets, and ``RunCfg`` from configuration."""
+def build_training(config: Mapping[str, Any], dry_run: bool = False):
+    """Build the model and trainer without opening any recording."""
     contract = config.get("output_contract")
     if contract is not None:
         validate_output_contract(contract)
-    selected_fold = fold if fold is not None else config.get("fold")
     seed_everything(int(config.get("seed", 17)))
     entries = config["data"] if isinstance(config["data"], list) else [config["data"]]
     context_dataset = build_dataset(entries[0], contract)
@@ -242,14 +243,7 @@ def runcfg_from_dict(config: Mapping[str, Any], dry_run: bool = False, fold: str
     batch_fit = isinstance(trainer_type, type) and issubclass(trainer_type, BatchTrainer)
     model = build_component(config["model"], context)
     packaged_model = model if isinstance(model, PackagedModel) else None
-    input_template = packaged_model.dataset if packaged_model is not None else None
     model = model.model if isinstance(model, PackagedModel) else model
-    train_datasets, validation_datasets, test_datasets = initialize_datasets(config, dry_run=dry_run, fold=selected_fold, input_template=input_template)
-    training_dataset = combine_datasets(train_datasets)
-    validate_model_input(model, training_dataset)
-    if packaged_model is not None:
-        for dataset in train_datasets + validation_datasets + [dataset for _, dataset in test_datasets]:
-            packaged_model.assert_compatible(dataset)
     trainer_spec = copy.deepcopy(config["trainer"])
     if batch_fit:
         if "optimizer" in trainer_spec or "epochs" in trainer_spec or "lr_scheduler" in trainer_spec:
@@ -268,12 +262,61 @@ def runcfg_from_dict(config: Mapping[str, Any], dry_run: bool = False, fold: str
         trainer_spec["device"] = "cuda:0" if torch.cuda.is_available() else "cpu"
         trainer_spec["warmup_device"] = "cpu"
     trainer = build_component(trainer_spec, context)
-    run_options = run_options_from_dict(config, dry_run, selected_fold)
-    run_options["output_contract"] = copy.deepcopy(contract)
-    deployment_index = run_options.pop("deployment_dataset", None)
-    if len(train_datasets) > 1 and deployment_index is None and run_options.get("export_package", True):
+    return model, packaged_model, trainer, context_dataset
+
+
+def select_deployment_dataset(run_options: dict[str, Any], datasets: list) -> Any:
+    """Take the configured deployment index out of run_options and return that dataset."""
+    index = run_options.pop("deployment_dataset", None)
+    if len(datasets) > 1 and index is None and run_options.get("export_package", True):
         raise ValueError("Multi-dataset runs must select run.deployment_dataset by training dataset index.")
-    run_options["deployment_dataset"] = train_datasets[deployment_index or 0]
+    return datasets[index or 0]
+
+
+def check_outputs_inside_window(contract: Mapping[str, Any], dataset: BaseDataset) -> None:
+    for output in contract["tasks"].values() if contract["type"] == "multitask" else [contract]:
+        start = pd.to_timedelta(output["offset"])
+        stop = start + pd.to_timedelta(output["step"]) * output["sequence_len"]
+        if start < -dataset.offset_left or stop > dataset.offset_right:
+            raise ValueError(f"Outputs cover {start} to {stop} around the anchor, outside the signal window {-dataset.offset_left} to {dataset.offset_right}.")
+
+
+def check_config(config: Mapping[str, Any]) -> None:
+    """Build everything a training run needs except its data; raise on the first mistake."""
+    unknown = sorted(set(config) - CONFIG_FIELDS)
+    if unknown:
+        raise ValueError(f"Unknown top-level keys {unknown}; expected some of {sorted(CONFIG_FIELDS)}.")
+    contract = config.get("output_contract")
+    entries = config["data"] if isinstance(config["data"], list) else [config["data"]]
+    datasets = [build_dataset(entry, contract) for entry in entries]
+    for entry in entries:
+        filters = entry.get("patient_filter") or []
+        for patient_filter in filters if isinstance(filters, list) else [filters]:
+            build_callback(patient_filter)
+    model, packaged_model, trainer, context_dataset = build_training(config)
+    for dataset in datasets:
+        if contract is not None and isinstance(dataset, BaseDataset):
+            check_outputs_inside_window(contract, dataset)
+    if packaged_model is None:
+        validate_model_input(model, context_dataset)
+    run_options = run_options_from_dict(config, False, None)
+    deployment_dataset = select_deployment_dataset(run_options, datasets)
+    require_export_contract(RunCfg(**run_options, output_contract=contract, deployment_dataset=deployment_dataset, model=model, trainer=trainer, train_datasets=[], val_datasets=[], test_datasets=[]))
+
+
+def runcfg_from_dict(config: Mapping[str, Any], dry_run: bool = False, fold: str | None = None) -> RunCfg:
+    """Build a new model, trainer, datasets, and ``RunCfg`` from configuration."""
+    selected_fold = fold if fold is not None else config.get("fold")
+    model, packaged_model, trainer, _ = build_training(config, dry_run)
+    input_template = packaged_model.dataset if packaged_model is not None else None
+    train_datasets, validation_datasets, test_datasets = initialize_datasets(config, dry_run=dry_run, fold=selected_fold, input_template=input_template)
+    validate_model_input(model, combine_datasets(train_datasets))
+    if packaged_model is not None:
+        for dataset in train_datasets + validation_datasets + [dataset for _, dataset in test_datasets]:
+            packaged_model.assert_compatible(dataset)
+    run_options = run_options_from_dict(config, dry_run, selected_fold)
+    run_options["output_contract"] = copy.deepcopy(config.get("output_contract"))
+    run_options["deployment_dataset"] = select_deployment_dataset(run_options, train_datasets)
 
     return RunCfg(
         **run_options,
@@ -303,10 +346,7 @@ def runcfg_from_checkpoint(path: str | Path) -> RunCfg:
     train_datasets, validation_datasets, test_datasets = initialize_datasets(config, fold=fold, input_template=metadata.get("input_template"))
     run_options = run_options_from_dict(config, False, fold)
     run_options["output_contract"] = copy.deepcopy(config.get("output_contract"))
-    deployment_index = run_options.pop("deployment_dataset", None)
-    if len(train_datasets) > 1 and deployment_index is None and run_options.get("export_package", True):
-        raise ValueError("Multi-dataset runs must select run.deployment_dataset by training dataset index.")
-    run_options["deployment_dataset"] = train_datasets[deployment_index or 0]
+    run_options["deployment_dataset"] = select_deployment_dataset(run_options, train_datasets)
     if run_options.get("telemetry") is not None:
         telemetry_root = Path(run_options["telemetry"].get("output", Path(run_options.get("log_path", "sleepwalker")) / run_options["experiment_name"] / "telemetry"))
         telemetry_root.mkdir(parents=True, exist_ok=True)

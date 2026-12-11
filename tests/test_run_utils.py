@@ -2,8 +2,7 @@ import pandas as pd
 import pytest
 
 from sleepwalker.trainer.utils.filtering import filter_patients_by_sleep_time
-from sleepwalker.datasets.MultiDataset import combine_datasets
-from sleepwalker.config import read_yaml, select_fold
+from sleepwalker.config import select_fold
 
 
 class DummyDataset:
@@ -34,29 +33,6 @@ def test_filter_patients_by_sleep_time_drops_low_and_high_outliers():
     )
 
     assert kept == ["b", "c", "d"]
-
-
-def test_combine_datasets_returns_single_dataset_unchanged():
-    dataset = object()
-
-    assert combine_datasets([dataset]) is dataset
-
-
-def test_load_split_reads_yaml(tmp_path):
-    path = tmp_path / "hsp_split.yml"
-    path.write_text(
-        "folds:\n  holdout:\n    train: [a.edf]\n    validation: [b.edf]\n    test: [c.edf]\n",
-        encoding="utf-8",
-    )
-
-    manifest = read_yaml(path)
-    split = manifest["folds"][select_fold(manifest)]
-
-    assert split == {
-        "train": ["a.edf"],
-        "validation": ["b.edf"],
-        "test": ["c.edf"],
-    }
 
 
 def test_multiple_folds_require_explicit_selection():

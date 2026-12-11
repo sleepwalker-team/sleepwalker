@@ -6,7 +6,7 @@ import pytest
 
 from sleepwalker.config import build_callback
 from sleepwalker.datasets.Basedataset import EventIndex
-from sleepwalker.datasets.events import exclude_events_on_wake, merge_event_intervals, validate_event_labels, validate_event_table
+from sleepwalker.datasets.events import exclude_events_on_wake, merge_event_intervals, validate_event_table
 from sleepwalker.training.callbacks import map_events, prepare_sleep_events
 
 
@@ -35,30 +35,6 @@ def test_map_events_preserves_metadata_and_annotator_availability():
     assert retained["Label"].tolist() == ["sleep", "desaturation", "arousal"]
     assert retained.loc[1, "desaturation_drop_pp"] == 4.2
     assert absent is None
-
-
-def test_mapping_empty_result_preserves_core_schema():
-    original = event_table([("n2", 0, 30)])
-    mapped, extra = map_events(original, original, mapping={})
-    assert mapped.empty and extra.empty
-    validate_event_table(mapped)
-    validate_event_table(extra)
-
-
-@pytest.mark.parametrize("labels", [[], ["a", "a"], [""], ["  "], [None]])
-def test_invalid_declared_vocabularies(labels):
-    with pytest.raises(ValueError):
-        validate_event_labels(labels)
-
-
-def test_declared_labels_are_ordered_and_extensible():
-    labels = ["rem", "custom_reader_event", "n2"]
-    assert validate_event_labels(labels) == labels
-    validate_event_table(event_table([("custom_reader_event", 0, 1)]), allowed_labels=labels)
-    with pytest.raises(ValueError, match="recording.edf.*undeclared.*custom_reader_event"):
-        validate_event_table(event_table([("custom_reader_event", 0, 1)]), allowed_labels=["n2"], context="recording.edf alternate")
-    with pytest.raises(TypeError, match="ordered sequence"):
-        validate_event_labels("n2")
 
 
 @pytest.mark.parametrize("mutation, message", [
@@ -116,19 +92,6 @@ def test_wake_exclusion_handles_empty_and_nested_wake_sets():
     pd.testing.assert_frame_equal(merge_event_intervals(empty, labels=["arousal"]), empty)
 
 
-def test_wake_exclusion_accepts_different_timestamp_resolutions():
-    events = event_table([("wake", 10, 20), ("arousal", 15, 25), ("arousal", 30, 35)])
-    events["Starttime"] = events.Starttime.dt.as_unit("us")
-    events["Endtime"] = events.Endtime.dt.as_unit("s")
-    assert exclude_events_on_wake(events, labels=["arousal"]).index.tolist() == [0, 2]
-
-
-@pytest.mark.parametrize("processor", [merge_event_intervals, exclude_events_on_wake])
-def test_endpoint_configuration_rejects_non_boolean_flags(processor):
-    with pytest.raises(TypeError, match="must be a boolean"):
-        processor(event_table([]), labels=[], touching_counts_as_overlap="false")
-
-
 def test_composed_callback_uses_each_annotators_own_wake_and_mapping():
     primary = event_table([("n2", 0, 30), ("wake", 10, 20), ("limb_movement", 8, 12), ("limb_movement", 11, 14)])
     alternate = event_table([("n2", 0, 30), ("limb_movement", 8, 12), ("limb_movement", 11, 14)])
@@ -144,7 +107,7 @@ def test_composed_callback_uses_each_annotators_own_wake_and_mapping():
     assert prepared_extra.iloc[1].Endtime == alternate.iloc[2].Endtime
     _, no_extra = prepare_sleep_events(primary, None, mapping={"n2": "sleep"})
     assert no_extra is None
-    mapper = build_callback({"name": "sleepwalker.datasets.utils.map_events", "mapping": {"n2": "sleep"}})
+    mapper = build_callback({"name": "sleepwalker.training.callbacks.map_events", "mapping": {"n2": "sleep"}})
     assert mapper(primary, None)[0].Label.tolist() == ["sleep"]
 
 

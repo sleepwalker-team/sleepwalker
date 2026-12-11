@@ -15,7 +15,7 @@ class EmbeddingModel(ABC):
 
     def features(self, x: torch.Tensor) -> torch.Tensor:
         """Apply preprocessors and return embeddings."""
-        return self.encode(self.apply_preprocessors(x))
+        return self.encode(self.apply_preprocessors(x))  # pyright: ignore[reportAttributeAccessIssue]
 
     @abstractmethod
     def encode(self, x: torch.Tensor) -> torch.Tensor:

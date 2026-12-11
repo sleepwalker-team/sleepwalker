@@ -146,13 +146,13 @@ class NumpyDataset:
         """Return the cached input channel names."""
         return list(self.input_channels)
 
-    def _to_tensor(self, value: np.ndarray) -> torch.Tensor:
+    def to_tensor(self, value: np.ndarray) -> torch.Tensor:
         arr = np.asarray(value)
         if not arr.flags.writeable:
             arr = np.array(arr, copy=True)
         return torch.as_tensor(arr)
 
-    def _restore_extra_value(self, value: Any) -> Any:
+    def restore_extra_value(self, value: Any) -> Any:
         arr = np.asarray(value)
         if arr.ndim == 0:
             scalar = arr.item()
@@ -161,7 +161,7 @@ class NumpyDataset:
             return scalar
         if arr.dtype.kind in {"U", "S", "O"}:
             return arr.tolist()
-        return self._to_tensor(arr)
+        return self.to_tensor(arr)
 
     def __getitem__(self, idx: int) -> Dict[str, Any]:
         """Return one cached sample.
@@ -182,17 +182,17 @@ class NumpyDataset:
         shard_idx, local_idx = self.resolve_index(idx)
 
         item: Dict[str, Any] = {
-            "data": self._to_tensor(self.data_shards[shard_idx][local_idx]).float(),
+            "data": self.to_tensor(self.data_shards[shard_idx][local_idx]).float(),
             "patient": str(self.patient_shards[shard_idx][local_idx]),
             "time": pd.Timestamp(int(self.time_shards[shard_idx][local_idx])),
         }
 
         if self.target_shards is not None:
-            item["target"] = self._to_tensor(self.target_shards[shard_idx][local_idx])
+            item["target"] = self.to_tensor(self.target_shards[shard_idx][local_idx])
         if self.target_extra_shards is not None:
-            item["target_extra"] = self._to_tensor(self.target_extra_shards[shard_idx][local_idx])
+            item["target_extra"] = self.to_tensor(self.target_extra_shards[shard_idx][local_idx])
 
         for key, shards in self.extra_shards.items():
-            item[key] = self._restore_extra_value(shards[shard_idx][local_idx])
+            item[key] = self.restore_extra_value(shards[shard_idx][local_idx])
 
         return item

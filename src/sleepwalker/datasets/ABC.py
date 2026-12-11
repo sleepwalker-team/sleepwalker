@@ -10,7 +10,6 @@ import os
 
 import pandas as pd
 from sleepwalker.datasets.Basedataset import BaseDataset
-from sleepwalker.utils import logger
 from sleepwalker.datasets.utils import NSRR_EVENT_LABELS, read_nsrr, read_profusion
 from pathlib import Path
 
@@ -141,13 +140,13 @@ class ABC(BaseDataset):
         """Return whether the alternate annotator is exposed as extra target."""
         return True
 
-    def get_extra_event_df(self, fpath, start_date):
+    def get_extra_event_df(self, edf_path, start_datetime):
         """Load the alternate annotation source as ``target_extra``."""
         try:
             if self.annotator == "profusion":
-                df = read_xml(fpath, "nsrr", start_date)
+                df = read_xml(edf_path, "nsrr", start_datetime)
             else:
-                df = read_xml(fpath, "profusion", start_date)
+                df = read_xml(edf_path, "profusion", start_datetime)
 
             return df
         except FileNotFoundError:
@@ -156,8 +155,8 @@ class ABC(BaseDataset):
     def supported_events(self) -> list[str]:
         return list(dict.fromkeys([*NSRR_EVENT_LABELS.values(), "other"]))
 
-    def get_event_df(self, fpath, start_date):
+    def get_event_df(self, edf_path, start_datetime):
         """Load the primary annotation source for one ABC recording."""
-        df = read_xml(fpath, self.annotator, start_date)
+        df = read_xml(edf_path, self.annotator, start_datetime)
 
         return df

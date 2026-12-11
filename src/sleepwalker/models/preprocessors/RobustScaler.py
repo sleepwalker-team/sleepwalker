@@ -71,9 +71,9 @@ class RobustScaler(Preprocessor):
 
             else:
                 # Incrementally update the marker positions and heights using the P² algorithm
-                self._update_markers(feature, feature_data)
+                self.update_markers(feature, feature_data)
 
-    def _update_markers(self, feature: int, feature_data: torch.Tensor):
+    def update_markers(self, feature: int, feature_data: torch.Tensor):
         """
         Vectorized incremental update of the 5 markers using the P² algorithm for the specified feature,
         ensuring that marker heights are adjusted based on data influence.
@@ -93,9 +93,9 @@ class RobustScaler(Preprocessor):
             mask = (k_values == i)
             if mask.any():
                 # Vectorized adjustment for marker positions
-                self._adjust_marker_positions(feature, i, sorted_data[mask])
+                self.adjust_marker_positions(feature, i, sorted_data[mask])
 
-    def _adjust_marker_positions(self, feature: int, k: int,  values: torch.Tensor):
+    def adjust_marker_positions(self, feature: int, k: int,  values: torch.Tensor):
         """
         Adjust marker heights in a vectorized manner based on the batch influence.
         """
@@ -109,12 +109,12 @@ class RobustScaler(Preprocessor):
         self.marker_heights[feature, k] += parabolic_adjustment.mean()  # Use mean adjustment for the batch
         self.marker_positions[feature, k] += values.size(0)  # Shift marker position by the batch size
 
-    def _update(self, data: torch.Tensor):
+    def update_selected(self, data: torch.Tensor):
         """Alias `push` and increment the update counter."""
         self.push(data)
         self.cnt += 1
 
-    def _transform(self, data: torch.Tensor) -> torch.Tensor:
+    def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
         """Scale data using the current median and IQR estimates."""
         if self.is_initialized: #and self.cnt > 100
             batch_size, num_samples, num_features = data.shape

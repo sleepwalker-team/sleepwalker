@@ -10,11 +10,9 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from functools import partial
 from pathlib import Path
 import os
-import multiprocessing
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -26,7 +24,6 @@ from sklearn.model_selection import KFold
 
 from sleepwalker.datasets.Basedataset import BaseDataset, ChannelConfig, batch_collate
 from sleepwalker.datasets.events import validate_event_labels
-from sleepwalker.training.callbacks import map_events
 from sleepwalker.core.signal import read_edf_meta
 from sleepwalker.utils import logger
 
@@ -99,22 +96,22 @@ def summarize_dataset(
     # --- (1) Duration statistics & histogram ---
     duration_s = df_meta["duration[s]"].dropna()
 
-    def _format_hms(seconds: float) -> str:
+    def format_hms(seconds: float) -> str:
         return str(pd.to_timedelta(seconds, unit="s"))
 
     if len(duration_s) > 0:
         duration_stats = {
-            "min": _format_hms(duration_s.min()),
-            "max": _format_hms(duration_s.max()),
-            "mean": _format_hms(duration_s.mean()),
-            "median": _format_hms(duration_s.median()),
-            "q25": _format_hms(duration_s.quantile(0.25)),
-            "q75": _format_hms(duration_s.quantile(0.75)),
+            "min": format_hms(duration_s.min()),
+            "max": format_hms(duration_s.max()),
+            "mean": format_hms(duration_s.mean()),
+            "median": format_hms(duration_s.median()),
+            "q25": format_hms(duration_s.quantile(0.25)),
+            "q75": format_hms(duration_s.quantile(0.75)),
         }
         bins = np.linspace(duration_s.min(), duration_s.max(), num=11)
         hist, edges = np.histogram(duration_s, bins=bins)
         duration_hist = {
-            f"[{_format_hms(edges[i])} - {_format_hms(edges[i+1])})": int(hist[i])
+            f"[{format_hms(edges[i])} - {format_hms(edges[i+1])})": int(hist[i])
             for i in range(len(hist))
         }
     else:
@@ -128,7 +125,7 @@ def summarize_dataset(
         signal_coverage = dff.sort_values("coverage[%]", ascending=False)
 
         signal_summary = signal_coverage.copy()
-        signal_summary["sample_rate"] = [
+        signal_summary["sample_rate"] = [  # pyright: ignore[reportCallIssue]
             sample_rates[0] if len(sample_rates) == 1 else sample_rates
             for sample_rates in (
                 sorted(signal_sample_rates[signal]) for signal in signal_summary.index
@@ -184,7 +181,7 @@ def summarize_dataset(
     label_counter = Counter()
     extra_label_counter = Counter()
 
-    logger.progress_start(len(loader)*batch_size, desc=f"Estimating class frequencies", leave=True)
+    logger.progress_start(len(loader)*batch_size, desc="Estimating class frequencies", leave=True)
     for batch in loader:
         if batch is None:
             continue
@@ -296,7 +293,7 @@ def get_edf_files_in_repo(root: str|os.PathLike, recursive: bool = True, ending:
 
     return edfs
 
-def _matches_any(path: str, patterns: Optional[Sequence[str]]) -> bool:
+def matches_any(path: str, patterns: Optional[Sequence[str]]) -> bool:
     if patterns is None:
         return True
     if len(patterns) == 0:
@@ -310,8 +307,8 @@ def fixed_split(
     exclude_patterns: Optional[Sequence[str]] = None,
 ) -> Tuple[List[str], List[str]]:
     """Split patients by substring matching against path patterns."""
-    train = [p for p in all_patients if _matches_any(p, train_patterns) and not _matches_any(p, exclude_patterns)]
-    test = [p for p in all_patients if _matches_any(p, test_patterns) and not _matches_any(p, exclude_patterns)]
+    train = [p for p in all_patients if matches_any(p, train_patterns) and not matches_any(p, exclude_patterns)]
+    test = [p for p in all_patients if matches_any(p, test_patterns) and not matches_any(p, exclude_patterns)]
     return train, test
 
 def random_split(
@@ -353,7 +350,7 @@ def kfold_split(paths: list[str], n_splits: int = 5, *, dataset=BaseDataset) -> 
     return folds
 
 # def publish_split(all_patients: Sequence[str], include_patterns: Optional[Sequence[str]] = None) -> Tuple[List[List[str]], List[List[str]]]:
-#     pats = [p for p in all_patients if _matches_any(p, include_patterns)]
+#     pats = [p for p in all_patients if matches_any(p, include_patterns)]
 #     return [pats], [[]]
 
 def estimate_class_cnts(loader: DataLoader, classes: Sequence[str] | None = None):
@@ -367,7 +364,7 @@ def estimate_class_cnts(loader: DataLoader, classes: Sequence[str] | None = None
     Returns:
         A mapping from class name to observed count over one realized pass.
     """
-    dataset = loader.dataset
+    dataset: Any = loader.dataset
     classes = validate_event_labels(dataset.get_classes() if classes is None else classes, context="target/output classes for count estimation")
     total_batches = len(loader)
     batch_size = loader.batch_size or 1
@@ -513,7 +510,7 @@ def export_dataloader_to_numpy_dir(
         ``tests/test_datasets.py`` confirm round-tripping, memmap loading, and
         chunked exports.
     """
-    dataset = loader.dataset
+    dataset: Any = loader.dataset
     if hasattr(dataset, 'initialized') and not dataset.initialized:
         raise ValueError(f"{dataset.__class__.__name__} is not initialized. Call initialize(...) before exporting.")
 
@@ -579,7 +576,7 @@ def export_dataloader_to_numpy_dir(
     all_patients = sorted(set(fallback_patients))
 
     meta = {
-        'sample_frequency': float(getattr(dataset, 'sample_frequency')),
+        'sample_frequency': float(dataset.sample_frequency),
         'resample_type': str(getattr(dataset, 'resample_type', 'cached')),
         'offset_left': str(dataset.offset_left),
         'offset_right': str(dataset.offset_right),
@@ -588,7 +585,7 @@ def export_dataloader_to_numpy_dir(
         'all_patients': [str(p) for p in all_patients],
         'extra_keys': list(extras.keys()),
         'n_items': int(data_arr.shape[0]),
-        'stride': str(getattr(dataset, 'stride')),
+        'stride': str(dataset.stride),
     }
     with (out_path / 'meta.json').open('w', encoding='utf-8') as f:
         json.dump(meta, f, indent=2)

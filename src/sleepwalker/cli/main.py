@@ -5,11 +5,12 @@ from __future__ import annotations
 import argparse
 import sys
 
-from sleepwalker.cli import evaluate, evaluate_system, mirror_edf_repo, split, train
+from sleepwalker.cli import check, evaluate, evaluate_system, mirror_edf_repo, split, train
 from sleepwalker.utils import logger
 
 
 COMMANDS = {
+    "check": check.main,
     "dry": lambda arguments, run_id=None: train.main(["dry", *arguments], run_id=run_id),
     "evaluate": evaluate.main,
     "evaluate-system": evaluate_system.main,

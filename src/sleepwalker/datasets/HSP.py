@@ -1,5 +1,4 @@
 from __future__ import annotations
-from datetime import datetime, timedelta
 import multiprocessing
 
 from typing import Sequence
@@ -8,7 +7,7 @@ from sleepwalker.datasets.events import SLEEP_STAGE_LABELS
 from sleepwalker.datasets.normalizer import ConvertUnit
 import pandas as pd
 from .Basedataset import BaseDataset, ChannelConfig
-from os.path import basename, dirname, join, exists
+from os.path import basename
 from pathlib import Path
 
 from sleepwalker.datasets.normalizer.EEGFilterNormalizer import EEGFilterNormalizer
@@ -178,7 +177,7 @@ def hsp_record_key(edf_path: str | Path) -> str:
         raise ValueError(f"Expected HSP path with sub-* and ses-* components, got: {path}")
     return f"{subject}/{session}/{path.name}"
 
-def _hsp_path_preference(edf_path: str) -> tuple[int, str]:
+def hsp_path_preference(edf_path: str) -> tuple[int, str]:
     """Prefer the direct subject tree over the optional ``HSP/`` mirror."""
     parts = Path(edf_path).parts
     subject_idx = next((idx for idx, part in enumerate(parts) if part.startswith("sub-")), None)
@@ -189,7 +188,7 @@ def get_annotated_hsp_edf_files(root: str | Path, recursive: bool = True) -> lis
     """List unique HSP EDF records that have an annotation sidecar."""
 
     records: dict[str, str] = {}
-    for edf_path in sorted(get_edf_files_in_repo(str(root), recursive=recursive),key=_hsp_path_preference):
+    for edf_path in sorted(get_edf_files_in_repo(str(root), recursive=recursive),key=hsp_path_preference):
         if get_hsp_annotation_path(edf_path) is None:
             continue
         records.setdefault(hsp_record_key(edf_path), edf_path)
@@ -322,7 +321,7 @@ def get_hsp_annotation_label_counts(annotation_path: str | Path) -> dict[str, in
         raise ValueError(f"Annotation file has no Label/event column: {annotation_path}")
     df["Label"] = df["Label"].astype(str).str.lower()
     df = map_hsp_sane_labels(df)
-    return df["Label"].value_counts().sort_index().astype(int).to_dict()
+    return df["Label"].value_counts().sort_index().astype(int).to_dict()  # pyright: ignore[reportReturnType]
 
 
 def hsp_normalizer(channel_name: str, sample_frequency: float):
@@ -2170,7 +2169,7 @@ class HSP(BaseDataset):
         embedded_duration = df['Label'].str.extract(r'\bdur:\s*([0-9]+(?:\.[0-9]+)?)\s*sec\b', expand=False)
         df['Duration'] = pd.to_numeric(df['Duration'], errors="raise").fillna(pd.to_numeric(embedded_duration))
 
-        base_date = f'{start_datetime._date_repr}'
+        base_date = start_datetime.strftime("%Y-%m-%d")
         df['Starttime'] = pd.to_datetime(base_date + ' ' + df['Starttime'])
 
         # Any time earlier than the first timestamp has rolled over to the next day

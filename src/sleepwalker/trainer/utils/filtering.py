@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 
-def _summarize_sleep_time(
+def summarize_sleep_time(
     patient: str,
     label_df: Optional[pd.DataFrame],
     *,
@@ -43,7 +43,7 @@ def filter_patients_by_sleep_time(
         return patients
     stats = dataset.get_patient_stats(
         patients,
-        partial(_summarize_sleep_time, sleep_labels=tuple(sleep_labels)),
+        partial(summarize_sleep_time, sleep_labels=tuple(sleep_labels)),
         num_workers=num_workers,
     )
     if len(stats) < 3 or "sleep_seconds" not in stats.columns:
@@ -84,10 +84,9 @@ def trim_event(
     if keep_events is None:
         keep_mask = ~label_df["Label"].isin({"wake", "wach"})
     else:
-        keep_events = set(keep_events)
         if not keep_events:
             return None
-        keep_mask = label_df["Label"].isin(keep_events)
+        keep_mask = label_df["Label"].isin(set(keep_events))
     if not keep_mask.any():
         return None
 

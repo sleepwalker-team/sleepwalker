@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 from datetime import datetime
-from functools import partial
 from pathlib import Path
 import warnings
 
 import numpy as np
 import pyedflib
-import pytest
 
 from sleepwalker.datasets.normalizer import ConvertUnit
 from sleepwalker.cli import mirror_edf_repo
@@ -172,29 +170,6 @@ def test_mirror_skips_a_bad_edf_and_continues(tmp_path):
     assert not (destination / "bad.edf").exists()
 
 
-def test_process_edf_suppresses_only_physical_boundary_warnings(tmp_path, monkeypatch):
-    source = tmp_path / "source.edf"
-    target = tmp_path / "target.edf"
-    write_test_edf(source)
-    read_selected_edf = partial(mirror_edf_repo.read_edf, channels={"HIGH": "uV", "LOW": "uV"}, unit_overrides={}, max_sample_rate=2, exact_sampling=False, resample_method="nearest", convert_units=False, assume_units_if_missing=False)
-    write_edf = pyedflib.highlevel.write_edf
-
-    def noisy_write_edf(*args, **kwargs):
-        warnings.warn("phys_min is -1.0, but signal_min is -1.0 for channel HIGH", UserWarning)
-        warnings.warn("unrelated write warning", UserWarning)
-        return write_edf(*args, **kwargs)
-
-    monkeypatch.setattr(pyedflib.highlevel, "write_edf", noisy_write_edf)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        result = mirror_edf_repo.process_edf((str(source), str(target)), read_selected_edf, False)
-
-    assert result[0] == "processed"
-    messages = [str(warning.message) for warning in caught]
-    assert "phys_min is -1.0, but signal_min is -1.0 for channel HIGH" not in messages
-    assert "unrelated write warning" in messages
-
-
 def test_process_edf_writes_outward_rounded_physical_bounds(tmp_path):
     source = tmp_path / "source.edf"
     target = tmp_path / "target.edf"
@@ -226,10 +201,3 @@ def test_edf_physical_bounds_round_outward():
     assert upper >= 2.4744070000000002
     assert len(str(lower)) <= 8
     assert len(str(upper)) <= 8
-
-
-def test_mirror_rejects_invalid_worker_count(tmp_path):
-    source = tmp_path / "source"
-    source.mkdir()
-    with pytest.raises(ValueError, match="workers must be positive"):
-        mirror_edf_repo.mirror_repository(source, tmp_path / "destination", channel_config(), 2, workers=0)

@@ -2,7 +2,6 @@ import os
 
 import pandas as pd
 from sleepwalker.datasets.Basedataset import BaseDataset
-from sleepwalker.utils import logger
 from sleepwalker.datasets.utils import NSRR_EVENT_LABELS, read_profusion
 from pathlib import Path
 
@@ -11,7 +10,7 @@ def read_xml(fpath, start_date):
     subset = Path(fpath).parent.name
     repo_folder = fpath.split("edfs")[0]
     
-    xml_path = os.path.join(repo_folder, f"annotations-events-profusion", subset, f"{name}-profusion.xml")
+    xml_path = os.path.join(repo_folder, "annotations-events-profusion", subset, f"{name}-profusion.xml")
     
     xml_df = read_profusion(xml_path)
 
@@ -76,7 +75,7 @@ class Numom2b(BaseDataset):
     def supported_events(self) -> list[str]:
         return list(dict.fromkeys([*NSRR_EVENT_LABELS.values(), "other"]))
 
-    def get_event_df(self, fpath, start_date):
-        df = read_xml(fpath, start_date)
+    def get_event_df(self, edf_path, start_datetime):
+        df = read_xml(edf_path, start_datetime)
 
         return df

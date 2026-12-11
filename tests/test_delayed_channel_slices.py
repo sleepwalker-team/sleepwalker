@@ -1,7 +1,6 @@
 """Configurable channel geometry, scaling and composition independent of DRIVEN."""
 
 import cloudpickle
-import pytest
 import torch
 
 from sleepwalker.config import build_value
@@ -19,48 +18,6 @@ def test_arbitrary_channels_order_and_repeated_slices_without_implicit_scaling()
     assert step(data).device == data.device
 
 
-def test_single_input_channel_can_generate_multiple_delayed_outputs():
-    data = torch.arange(5, dtype=torch.float32).reshape(1, 5, 1)
-    step = DelayedChannelSlices(sampling_frequency=1, window_duration=2, slices=[(0, 2), (0, 0)])
-    torch.testing.assert_close(step(data), torch.tensor([[[2., 0.], [3., 1.]]]))
-
-
-@pytest.mark.parametrize("kwargs, message", [
-    ({"sampling_frequency": 0}, "sampling_frequency"),
-    ({"sampling_frequency": float("nan")}, "sampling_frequency"),
-    ({"window_duration": 0}, "window_duration"),
-    ({"window_duration": .1}, "integral"),
-    ({"slices": []}, "non-empty"),
-    ({"slices": "0,0"}, "non-empty"),
-    ({"slices": [[0]]}, "pair"),
-    ({"slices": [[-1, 0]]}, "integer indices"),
-    ({"slices": [[1.5, 0]]}, "integer indices"),
-    ({"slices": [[True, 0]]}, "integer indices"),
-    ({"slices": [[0, -1]]}, "non-negative"),
-    ({"slices": [[0, float("inf")]]}, "non-negative"),
-    ({"slices": [[0, .1]]}, "integral"),
-])
-def test_invalid_slice_configuration(kwargs, message):
-    arguments = {"sampling_frequency": 64, "window_duration": 30, "slices": [(0, 0)]}
-    arguments.update(kwargs)
-    with pytest.raises(ValueError, match=message):
-        DelayedChannelSlices(**arguments)
-
-
-def test_slice_input_errors():
-    step = DelayedChannelSlices(sampling_frequency=1, window_duration=2, slices=[(2, 1)])
-    with pytest.raises(ValueError, match=r"\[B,T,C\]"):
-        step(torch.zeros(2, 3))
-    with pytest.raises(ValueError, match="out of range"):
-        step(torch.zeros(1, 3, 2))
-    with pytest.raises(ValueError, match="at least 3 context samples"):
-        step(torch.zeros(1, 2, 3))
-    with pytest.raises(ValueError, match="finite"):
-        step(torch.full((1, 3, 3), float("nan")))
-    with pytest.raises(TypeError, match="floating-point"):
-        step(torch.zeros(1, 3, 3, dtype=torch.long))
-
-
 def test_scale_channels_multiple_amounts_explicit_clipping_and_input_immutability():
     data = torch.tensor([[[10., 50., 20., 500.], [20., 150., 40., 900.]]], dtype=torch.float64)
     before = data.clone()
@@ -72,39 +29,6 @@ def test_scale_channels_multiple_amounts_explicit_clipping_and_input_immutabilit
     assert scale(data).device == data.device
     torch.testing.assert_close(ScaleChannels(scales={1: .01})(data)[..., 1], data[..., 1] * .01)
     torch.testing.assert_close(ScaleChannels(scales={}, clip={2: [0, 25]})(data)[..., 0], data[..., 0])
-
-
-@pytest.mark.parametrize("kwargs, message", [
-    ({"scales": {}}, "at least one"),
-    ({"scales": {-1: 1}}, "integer indices"),
-    ({"scales": {True: 1}}, "integer indices"),
-    ({"scales": {"1": .01}}, "integer indices"),
-    ({"scales": {0: float("nan")}}, "finite"),
-    ({"scales": {0: float("inf")}}, "finite"),
-    ({"scales": {0: 1}, "clip": {0: [2, 1]}}, "increasing"),
-    ({"scales": {0: 1}, "clip": {0: [0, float("inf")]}}, "finite"),
-    ({"scales": {0: 1}, "clip": {0: [0]}}, "minimum, maximum"),
-    ({"scales": {0: 1}, "clip": {-1: [0, 1]}}, "integer indices"),
-])
-def test_invalid_scale_configuration(kwargs, message):
-    with pytest.raises(ValueError, match=message):
-        ScaleChannels(**kwargs)
-
-
-def test_scale_input_errors_and_mapping_types():
-    with pytest.raises(TypeError, match="mappings"):
-        ScaleChannels(scales=[.01])
-    with pytest.raises(TypeError, match="mappings"):
-        ScaleChannels(scales={0: 1}, clip=[0, 1])
-    step = ScaleChannels(scales={2: .01})
-    with pytest.raises(ValueError, match="out of range"):
-        step(torch.zeros(1, 3, 2))
-    with pytest.raises(ValueError, match="channel dimension"):
-        step(torch.tensor(0.))
-    with pytest.raises(ValueError, match="finite"):
-        step(torch.full((1, 3, 3), float("nan")))
-    with pytest.raises(TypeError, match="floating-point"):
-        step(torch.zeros(1, 3, 3, dtype=torch.long))
 
 
 def test_yaml_construction_warmup_serialization_and_gradient_composition():

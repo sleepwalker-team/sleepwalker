@@ -113,7 +113,7 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
             'use_cls': self.use_cls,
         }
 
-    def _random_mask(self, B, N, device):
+    def random_mask(self, B, N, device):
         rand_indices = torch.stack([torch.randperm(N) for _ in range(B)], 0).to(device)
         n_reconstruct = int((1 - self.mask_fraction) * N)
         ids_reconstruct = rand_indices[:, :n_reconstruct]
@@ -157,7 +157,7 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
         cls_z = z[:, 0:1]  # (B*D, 1, enc_dim)
 
         # Sample positions to reconstruct — one shared mask per batch item across all channels
-        ids_reconstruct, _ = self._random_mask(B, N, x.device)  # (B, n_reconstruct)
+        ids_reconstruct, _ = self.random_mask(B, N, x.device)  # (B, n_reconstruct)
         ids_reconstruct_bd = ids_reconstruct.repeat_interleave(D, dim=0)  # (B*D, n_reconstruct)
         n_reconstruct = ids_reconstruct.shape[1]
 

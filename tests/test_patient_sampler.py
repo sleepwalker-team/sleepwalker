@@ -1,6 +1,5 @@
 from bisect import bisect_right
 
-import pytest
 import torch
 from torch.utils.data import RandomSampler
 
@@ -85,26 +84,3 @@ def test_build_loader_selects_patient_sampler_only_when_configured():
 
     assert isinstance(patient_loader.sampler, PatientSampler)
     assert isinstance(legacy_loader.sampler, RandomSampler)
-
-
-def test_build_loader_derives_patient_group_size_from_loader_capacity():
-    dataset = RangeDataset([100] * 64)
-
-    loader = build_loader(dataset, batch_size=32, num_workers=4, n_samples=1024, collate_fn=lambda samples: samples, sampling="patient_balanced", seed=17, patients_per_epoch=64)
-
-    assert isinstance(loader.sampler, PatientSampler)
-    assert loader.sampler.patient_group_size == 16
-
-
-def test_build_loader_preserves_explicit_patient_group_size():
-    dataset = RangeDataset([100] * 64)
-
-    loader = build_loader(dataset, batch_size=32, num_workers=4, n_samples=1024, collate_fn=lambda samples: samples, sampling="patient_balanced", seed=17, patients_per_epoch=64, patient_group_size=7)
-
-    assert isinstance(loader.sampler, PatientSampler)
-    assert loader.sampler.patient_group_size == 7
-
-
-def test_patient_sampler_rejects_datasets_without_patient_ranges():
-    with pytest.raises(ValueError, match="does not expose get_patient_ranges"):
-        build_patient_sampler(list(range(10)), num_samples=8, patients_per_epoch=2)

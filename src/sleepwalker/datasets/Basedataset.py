@@ -272,11 +272,11 @@ class EDFFile:
                 return read_edf_native(self.path, names, interval_start, interval_end, verbose=True, read_mode=read_mode)
             if len(self.X.index) < 2:
                 raise ValueError("A preloaded EDFFile requires at least two samples to infer its native frequency.")
-            periods = np.diff(self.X.index.asi8)
+            periods = np.diff(self.X.index.asi8)  # pyright: ignore[reportAttributeAccessIssue]
             if not np.all(periods == periods[0]):
                 raise ValueError("A preloaded EDFFile must have a uniform sampling frequency.")
             frequency = 1e9 / float(periods[0])
-            return {frequency: self.X.loc[(self.X.index >= interval_start) & (self.X.index < interval_end), names].copy()}
+            return {frequency: self.X.loc[(self.X.index >= interval_start) & (self.X.index < interval_end), names].copy()}  # pyright: ignore[reportAttributeAccessIssue]
 
         return load_native(requested_channels, start_date, end_date)
 
@@ -407,7 +407,7 @@ class EventIndex:
         freq: str|pd.Timedelta,
         dtype: str = "int8",
         sparse: bool = False,
-        labels: list = []
+        labels: Sequence[str] = ()
     ) -> pd.DataFrame:
         """Sample active labels on a regular time grid.
 
@@ -430,7 +430,7 @@ class EventIndex:
         """
         # left-closed, right-open grid to match interval semantics
         idx = pd.date_range(start, end, freq=freq, inclusive="left")
-        t = idx.as_unit("ns").asi8  # ns since epoch
+        t = idx.as_unit("ns").asi8  # ns since epoch  # pyright: ignore[reportAttributeAccessIssue]
 
         out = {}
         for lab in labels:
@@ -464,6 +464,18 @@ class WindowedDataset(Dataset):
     Subclasses provide edf_files, lower_bounds, upper_bounds, stride,
     online_max_tries, initialized and get_item(file, time).
     """
+
+    edf_files: list[EDFFile]
+    lower_bounds: list[int]
+    upper_bounds: list[int]
+    stride: pd.Timedelta
+    online_max_tries: int
+    initialized: bool
+    classes: list[str]
+
+    def get_item(self, file: EDFFile, time: pd.Timestamp) -> Optional[Dict[str, Any]]:
+        """Load one window, or return None to reject it."""
+        raise NotImplementedError
 
     def set_rejection_strategy(self, strategy: str) -> None:
         if strategy not in REJECTION_STRATEGIES:
@@ -922,14 +934,14 @@ class BaseDataset(WindowedDataset, ABC):
         """
         ...
 
-    def get_extra_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
+    def get_extra_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame | None:
         """Return optional secondary event intervals.
 
         Notes:
             The default implementation signals that extra targets are not
             supported for this dataset.
         """
-        raise ValueError(f"This function should not be called")
+        raise ValueError("This function should not be called")
 
     def has_extra_target(self) -> bool:
         """Report whether this dataset exposes a secondary target timeline."""
@@ -946,7 +958,7 @@ class BaseDataset(WindowedDataset, ABC):
     def __len__(self):
         return sum([f.length for f in self.edf_files])
 
-    def _build_connected_segments(self, label_df: pd.DataFrame) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    def build_connected_segments(self, label_df: pd.DataFrame) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
         """Collapse filtered labels into connected timestamp segments.
 
         The function treats intervals as connected when they overlap in time.
@@ -974,7 +986,7 @@ class BaseDataset(WindowedDataset, ABC):
         segments.append((seg_start, seg_end))
         return segments
 
-    def _segment_to_offsets(
+    def segment_to_offsets(
         self,
         base_start: pd.Timestamp,
         seg_start: pd.Timestamp,
@@ -998,15 +1010,15 @@ class BaseDataset(WindowedDataset, ABC):
 
         return np.arange(first_offset, last_offset + 1, dtype=np.int64)
 
-    def _build_start_offsets(
+    def build_start_offsets(
         self,
         base_start: pd.Timestamp,
         label_df: pd.DataFrame,
     ) -> np.ndarray:
         """Build sparse valid window starts from the filtered patient labels."""
-        segments = self._build_connected_segments(label_df)
+        segments = self.build_connected_segments(label_df)
         offsets = [
-            self._segment_to_offsets(base_start=base_start, seg_start=seg_start, seg_end=seg_end)
+            self.segment_to_offsets(base_start=base_start, seg_start=seg_start, seg_end=seg_end)
             for seg_start, seg_end in segments
         ]
         offsets = [arr for arr in offsets if len(arr) > 0]
@@ -1201,7 +1213,7 @@ class BaseDataset(WindowedDataset, ABC):
         valid = self.window_available(anchors - self.offset_left, anchors + self.offset_right, start, end)
         offsets = np.flatnonzero(valid)
         if labels["label_df"] is not None and not labels["label_df"].empty:
-            offsets = np.intersect1d(offsets, self._build_start_offsets(start, labels["label_df"]))
+            offsets = np.intersect1d(offsets, self.build_start_offsets(start, labels["label_df"]))
         if not len(offsets):
             raise ValueError(f"EDF has no eligible windows between {start} and {end}.")
         return offsets, len(offsets)

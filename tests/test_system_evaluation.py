@@ -126,7 +126,7 @@ def test_system_evaluation_telemetry_and_completed_output(tmp_path, monkeypatch,
     if telemetry_enabled:
         config["test"]["telemetry"] = {"resources": False}
     sinks = list(system_cli.logger._sinks)
-    context = system_cli.logger._ctx_str()
+    context = system_cli.logger.context_label()
 
     assert system_cli.execute(config) == output
     records = [json.loads(line) for line in output.read_text().splitlines()]
@@ -145,4 +145,4 @@ def test_system_evaluation_telemetry_and_completed_output(tmp_path, monkeypatch,
     if telemetry_enabled:
         assert json.loads((telemetry_output / "summary.json").read_text()) == summary
     assert system_cli.logger._sinks == sinks
-    assert system_cli.logger._ctx_str() == context
+    assert system_cli.logger.context_label() == context

@@ -255,7 +255,7 @@ def predict_package(package: PackagedModel, data: Mapping[str, Any], test: Mappi
     for patient in patients:
         patient = str(patient)
         expected_count = int(expected.get(patient, 0))
-        received_count = int(received.get(patient, 0))
+        received_count = int(received.get(patient, 0))  # pyright: ignore[reportAttributeAccessIssue]
         missing = max(0, expected_count - received_count) if expected_count else 0
         coverage[patient] = {
             "initialized": patient in expected,
@@ -267,12 +267,12 @@ def predict_package(package: PackagedModel, data: Mapping[str, Any], test: Mappi
     package.model.to("cpu")
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
-    return predictions, coverage, task_resolutions(package), [str(patient) for patient in patients]
+    return predictions, coverage, task_resolutions(package), [str(patient) for patient in patients]  # pyright: ignore[reportReturnType]
 
 
 def merged_active_intervals(frame: pd.DataFrame, resolution: pd.Timedelta, active_classes: list[str]) -> tuple[np.ndarray, np.ndarray]:
-    probability_columns = [column for column in frame if column.startswith("prob__")]
-    classes = [column.removeprefix("prob__") for column in probability_columns]
+    probability_columns = [column for column in frame if column.startswith("prob__")]  # pyright: ignore[reportAttributeAccessIssue]
+    classes = [column.removeprefix("prob__") for column in probability_columns]  # pyright: ignore[reportAttributeAccessIssue]
     predictions = np.asarray(classes, dtype=object)[frame[probability_columns].to_numpy(dtype=float).argmax(axis=1)]
     active = np.isin(predictions, active_classes)
     starts = frame.loc[active, "time"].astype("int64").to_numpy()
@@ -314,7 +314,7 @@ def condition_endpoint(child: pd.DataFrame, parent: pd.DataFrame, *, child_resol
     child_ends = child_starts + int(child_resolution.value)
     active_duration = active_duration_at(child_ends, starts, ends) - active_duration_at(child_starts, starts, ends)
     active = active_duration >= int(child_resolution.value * minimum_coverage)
-    probability_columns = [column for column in result if column.startswith("prob__")]
+    probability_columns = [column for column in result if column.startswith("prob__")]  # pyright: ignore[reportAttributeAccessIssue]
     default_column = f"prob__{target_default}"
     result.loc[~active, probability_columns] = 0.0
     result.loc[~active, default_column] = 1.0

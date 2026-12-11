@@ -12,7 +12,7 @@ from contextlib import redirect_stdout
 from fractions import Fraction
 import io
 import os
-from typing import Any, Dict, Hashable, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Hashable, List, Mapping, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
@@ -84,7 +84,7 @@ def unit_conversion_factor(
     return source_scale / target_scale
 
 
-def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = False) -> Tuple[bool, List[str]]:
+def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = False) -> bool:
     """
     Attempt to repair common header and consistency issues in an EDF file.
 
@@ -114,7 +114,7 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
     - Always verify the output file manually for scientific use.
     """
 
-    def _format_float(x, l):
+    def format_float(x, l):
         s = f"{x:.{l}g}"
         if len(s) <= l:
             return f"{s:<{l}}"
@@ -122,10 +122,10 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
             return s[: l - 1] + " "
         return s[:l]
 
-    def _format_int(x, l):
+    def format_int(x, l):
         return f"{x:<{l}}"[:l]
 
-    def _load_edf(path):
+    def load_edf(path):
         fields = {}
         with open(path, "rb") as f:
             fields["version"] = f.read(8).decode()
@@ -141,19 +141,19 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
             fields["num_signals"] = ns
 
             # signal headers
-            def _read_block(size):
+            def read_block(size):
                 return [f.read(size).decode() for _ in range(ns)]
 
-            fields["sig_label"] = _read_block(16)
-            fields["sig_type"] = _read_block(80)
-            fields["sig_phys_dim"] = _read_block(8)
+            fields["sig_label"] = read_block(16)
+            fields["sig_type"] = read_block(80)
+            fields["sig_phys_dim"] = read_block(8)
             fields["sig_phys_min"] = [float(f.read(8).decode()) for _ in range(ns)]
             fields["sig_phys_max"] = [float(f.read(8).decode()) for _ in range(ns)]
             fields["sig_dig_min"] = [int(f.read(8).decode()) for _ in range(ns)]
             fields["sig_dig_max"] = [int(f.read(8).decode()) for _ in range(ns)]
-            fields["sig_prefilter"] = _read_block(80)
+            fields["sig_prefilter"] = read_block(80)
             fields["sig_num_samples"] = [int(f.read(8).decode()) for _ in range(ns)]
-            fields["sig_reserved"] = _read_block(32)
+            fields["sig_reserved"] = read_block(32)
 
             # read data records
             rec_size = 2 * sum(fields["sig_num_samples"])
@@ -173,7 +173,7 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
 
         return fields
 
-    def _save_edf(path, fields):
+    def save_edf(path, fields):
         with open(path, "wb") as f:
             for x in [
                 "version",
@@ -184,22 +184,21 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
             ]:
                 f.write(fields[x].encode())
 
-            f.write(_format_int(fields["header_bytes"], 8).encode())
+            f.write(format_int(fields["header_bytes"], 8).encode())
             f.write(fields["reserved"].encode())
-            f.write(_format_int(fields["num_data_records"], 8).encode())
-            f.write(_format_int(fields["dur_data_records"], 8).encode())
-            f.write(_format_int(fields["num_signals"], 4).encode())
+            f.write(format_int(fields["num_data_records"], 8).encode())
+            f.write(format_int(fields["dur_data_records"], 8).encode())
+            f.write(format_int(fields["num_signals"], 4).encode())
 
-            ns = fields["num_signals"]
             f.write("".join(fields["sig_label"]).encode())
             f.write("".join(fields["sig_type"]).encode())
             f.write("".join(fields["sig_phys_dim"]).encode())
-            f.write("".join(_format_float(x, 8) for x in fields["sig_phys_min"]).encode())
-            f.write("".join(_format_float(x, 8) for x in fields["sig_phys_max"]).encode())
-            f.write("".join(_format_int(x, 8) for x in fields["sig_dig_min"]).encode())
-            f.write("".join(_format_int(x, 8) for x in fields["sig_dig_max"]).encode())
+            f.write("".join(format_float(x, 8) for x in fields["sig_phys_min"]).encode())
+            f.write("".join(format_float(x, 8) for x in fields["sig_phys_max"]).encode())
+            f.write("".join(format_int(x, 8) for x in fields["sig_dig_min"]).encode())
+            f.write("".join(format_int(x, 8) for x in fields["sig_dig_max"]).encode())
             f.write("".join(fields["sig_prefilter"]).encode())
-            f.write("".join(_format_int(x, 8) for x in fields["sig_num_samples"]).encode())
+            f.write("".join(format_int(x, 8) for x in fields["sig_num_samples"]).encode())
             f.write("".join(fields["sig_reserved"]).encode())
 
             for rec in fields["records"]:
@@ -208,7 +207,7 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
 
             f.write(fields["rest"])
 
-    def _check_if_readable(path):
+    def check_if_readable(path):
         try:
             reader = EdfReader(path)
             reader.close()
@@ -217,7 +216,7 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
             logger.info(str(e))
             return False
 
-    def _try_fix_via_mne(path, path_out):
+    def try_fix_via_mne(path, path_out):
         try:
             raw = mne.io.read_raw_edf(path, preload=False, verbose="ERROR")
             raw.export(path_out, fmt="edf", physical_range=(-32768, 32767), verbose="ERROR", overwrite=True)
@@ -228,7 +227,7 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
             return False
 
     # --- main repair logic ---
-    edf = _load_edf(path_in)
+    edf = load_edf(path_in)
     name = os.path.basename(path_in)
 
     # fix num_data_records
@@ -276,11 +275,9 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
     # --- Dry-run mode ---
     if dry:
         # Still check if file can be read by pyedflib or MNE, but don't modify anything
-        readable_pyedflib = _check_if_readable(path_in)
-        readable_mne = False
+        check_if_readable(path_in)
         try:
             _ = mne.io.read_raw_edf(path_in, preload=False, verbose="ERROR")
-            readable_mne = True
         except Exception as e:
             logger.info(f"MNE read test failed: {e}")
 
@@ -288,14 +285,14 @@ def fix_edf_header(path_in: str, path_out: Optional[str] = None, dry: bool = Fal
 
     # determine output path
     path_out = path_out or path_in
-    _save_edf(path_out, edf)
+    save_edf(path_out, edf)
 
     # verify readability
-    readable = _check_if_readable(path_out)
+    readable = check_if_readable(path_out)
     if not readable:
-        success = _try_fix_via_mne(path_out, path_out)
+        success = try_fix_via_mne(path_out, path_out)
         if success:
-            readable = _check_if_readable(path_out)
+            readable = check_if_readable(path_out)
 
     if readable:    # fallback: try reloading via MNE and re-exporting
         logger.info(f"{name}: successfully fixed and verified")
@@ -329,7 +326,7 @@ def read_edf_meta(
 
     f = None
     try:
-        if close_after:
+        if isinstance(edf, str):
             text_trap = io.StringIO()
             with redirect_stdout(text_trap):
                 f = pyedflib.EdfReader(
@@ -453,7 +450,7 @@ def read_edf_native(
     reader = None
 
     try:
-        if close_after:
+        if isinstance(edf, str):
             reader = pyedflib.EdfReader(edf, annotations_mode=DO_NOT_READ_ANNOTATIONS, check_file_size=DO_NOT_CHECK_FILE_SIZE)
         else:
             reader = edf

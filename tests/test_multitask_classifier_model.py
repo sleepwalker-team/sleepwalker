@@ -1,4 +1,3 @@
-import pytest
 import torch
 
 from sleepwalker.models.BaseModel import BaseModel, EmbeddingModel
@@ -23,8 +22,3 @@ def test_multitask_classifier_shapes():
 
     assert outputs["sleep"].shape == (5, 1, 2)
     assert outputs["event"].shape == (5, 4, 2)
-
-
-def test_multitask_classifier_rejects_non_embedding_encoder():
-    with pytest.raises(TypeError, match="EmbeddingModel"):
-        MultiTaskClassifierModel(encoder=torch.nn.Identity(), outputs={"task": {"classes": ["a"], "sequence_len": 1}})

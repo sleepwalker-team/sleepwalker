@@ -11,7 +11,6 @@ from typing import Sequence
 
 import yaml
 
-from sleepwalker.utils import logger
 from sleepwalker.config import apply_patient_filter, import_name, read_yaml
 from sleepwalker.datasets.Basedataset import BaseDataset
 

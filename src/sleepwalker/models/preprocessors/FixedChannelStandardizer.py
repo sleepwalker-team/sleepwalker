@@ -9,6 +9,9 @@ from torch import nn
 class FixedChannelStandardizer(nn.Module):
     """Standardize the last tensor dimension with fixed channel statistics."""
 
+    means: torch.Tensor
+    standard_deviations: torch.Tensor
+
     def __init__(self, means: Sequence[float], standard_deviations: Sequence[float]):
         super().__init__()
         means_tensor = torch.as_tensor(list(means), dtype=torch.float32)

@@ -44,11 +44,12 @@ Three things the CLI does for you that the Python version did by hand:
 Save the config (for example `configs/examples/sleep_edfx_tutorial.yml`) and run it. Always smoke-test first:
 
 ```bash
+sleepwalker check configs/examples/sleep_edfx_tutorial.yml  # find mistakes in the YAML, without reading recordings
 sleepwalker dry configs/examples/sleep_edfx_tutorial.yml    # one epoch, capped patients and samples
 sleepwalker train configs/examples/sleep_edfx_tutorial.yml  # the real run
 ```
 
-`dry` caps patients (≤30/10/10), forces one epoch, disables MLflow and package export, and logs to a temporary directory — it exercises dataset loading, model input checks, fitting, evaluation, and export without touching your real `artifacts/`. Fix missing recordings, channel errors, and incompatible shapes before the real run.
+`dry` caps patients (≤30/10/10), forces one epoch, disables MLflow, and writes everything, including the package, to a temporary directory. It exercises dataset loading, fitting, evaluation, and export without touching your real `artifacts/`. Fix missing recordings, channel errors, and incompatible shapes before the real run.
 
 The real run writes the same artifacts the Python tutorial produced — a resumable `checkpoint.pt` and an inference `package/` — under `<log_path>/<experiment_name>/`:
 

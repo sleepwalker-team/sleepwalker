@@ -35,7 +35,7 @@ def map_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, pati
 
     if label_df is None:
         raise TypeError("primary annotations must be a pandas DataFrame.")
-    return transform(label_df, "primary annotations"), transform(label_extra_df, "alternate annotations")
+    return transform(label_df, "primary annotations"), transform(label_extra_df, "alternate annotations")  # pyright: ignore[reportReturnType]
 
 
 def prepare_sleep_events(label_df, label_extra_df, patient=None, *, mapping, merge_labels=(), exclude_on_wake=(), touching_counts_as_overlap=False, remove_unmapped=True):

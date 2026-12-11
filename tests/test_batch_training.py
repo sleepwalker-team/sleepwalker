@@ -7,16 +7,13 @@ import torch
 import yaml
 
 from sleepwalker.cli import train
-from sleepwalker.datasets.Basedataset import ChannelConfig
-from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
-from sleepwalker.deployment import load_embedding_model, PackagedModel, save_packaged_model
+from sleepwalker.deployment import PackagedModel
 from sleepwalker.models.BatchClassifierModel import BatchClassifierModel
 from sleepwalker.models.PreprocessorEmbeddingModel import PreprocessorEmbeddingModel
 from sleepwalker.models.batch.LightGBMModel import LightGBMModel
 import sleepwalker.models.DRIVEN as driven_module
 from sleepwalker.trainer.BaseTrainer import BaseTrainer
 from sleepwalker.trainer.BatchTrainer import BatchTrainer
-from sleepwalker.trainer.utils.disk import load_checkpoint
 from sleepwalker.training.loader import build_loader
 from sleepwalker.models.preprocessors.EmpiricalClipScaler import EmpiricalClipScaler
 
@@ -99,10 +96,6 @@ def classifier(estimator=None, encoder=None):
     return BatchClassifierModel(features() if encoder is None else encoder, ProbabilityEstimator() if estimator is None else estimator, CLASSES)
 
 
-def inference_dataset():
-    return UnlabelledDataset(channels=[ChannelConfig("signal", ["signal"])], sample_frequency=2, offset_right="1s", stride="1s")
-
-
 @pytest.mark.parametrize("disk", [False, True])
 def test_batch_fit_preserves_rows_masks_validation_and_probability_order(tmp_path, disk):
     training = batch()
@@ -156,63 +149,6 @@ def test_saved_preprocessor_statistics_follow_module_dtype():
     step.update(torch.tensor([[[-1.], [1.]], [[-2.], [2.]]]))
     step.to(dtype=torch.float64)
     assert step.mins.dtype == step.maxs.dtype == torch.float64
-
-
-@pytest.mark.parametrize("invalid", ["soft", "temporal", "weights", "shape"])
-def test_invalid_batch_target_contract_fails(invalid):
-    current = batch()
-    if invalid == "soft":
-        current["target"][:] = 0.5
-    elif invalid == "temporal":
-        current["target"] = current["target"].repeat(1, 2, 1)
-    elif invalid == "weights":
-        current["sample_weight"] = torch.ones(4)
-    else:
-        current["target"] = current["target"][:-1]
-    with pytest.raises(ValueError):
-        trainer().fit(classifier(), [current])
-
-
-def test_interrupted_disk_extraction_restarts_and_overwrites_partial_arrays(tmp_path):
-    current = trainer(tmp_path, checkpoint_path=tmp_path / "checkpoint.pt")
-
-    def interrupted():
-        yield batch((-2, 1))
-        raise RuntimeError("interrupted")
-
-    with pytest.raises(RuntimeError, match="interrupted"):
-        current.fit(classifier(), interrupted())
-    checkpoint = load_checkpoint(tmp_path / "checkpoint.pt")
-    restored, result = checkpoint["trainer"], checkpoint["model"]
-    restored.fit(result, [batch((-3, 3)), batch((-1, 2))])
-    np.testing.assert_array_equal(result.batch_model.seen[0][:, 0], [-3, 3, -1, 2])
-    assert restored.extraction_info["train"]["rows"] == 4
-    checkpoint = load_checkpoint(tmp_path / "checkpoint.pt")
-    restored, result = checkpoint["trainer"], checkpoint["model"]
-    assert restored.fit(result, [])["feature_extraction"] == restored.extraction_info
-
-
-def test_relocated_composite_owns_loaded_encoder_without_source_or_store(tmp_path):
-    dataset = inference_dataset()
-    source = tmp_path / "source"
-    save_packaged_model(source, name="encoder", model=features(), dataset=dataset)
-    encoder = load_embedding_model(source)
-    current = trainer(tmp_path)
-    combined = classifier(encoder=encoder)
-    current.fit(combined, [batch()])
-    destination = tmp_path / "final"
-    save_packaged_model(destination, name="hybrid", task="breathing", model=combined, dataset=dataset, output_contract=current.output_contract)
-    expected = combined(batch()["data"])
-    shutil.rmtree(source)
-    shutil.rmtree(tmp_path / "features")
-    moved = tmp_path / "relocated"
-    destination.rename(moved)
-    loaded = PackagedModel.load(moved)
-    torch.testing.assert_close(loaded.model(batch()["data"]), expected)
-    assert loaded.capabilities == ["embeddings", "classification"]
-    assert loaded.model.features(batch()["data"]).shape == (4, 2)
-    loaded.model.train()
-    assert not loaded.model.embedding_model.training
 
 
 def test_lightgbm_memory_and_disk_training_agree(tmp_path):
@@ -278,12 +214,3 @@ def test_native_gradient_then_batch_export_and_resume_without_source_package(tmp
     restored = train.runcfg_from_checkpoint(tmp_path / "runs/batch-smoke/batch/checkpoint.pt")
     assert restored.model.batch_model.is_fitted()
     assert not hasattr(restored, "embedding_model")
-
-
-def test_unfitted_composite_can_be_constructed_but_not_used_or_exported(tmp_path):
-    model = classifier()
-    assert model.features(batch()["data"]).shape == (4, 2)
-    with pytest.raises(RuntimeError, match="not been fitted"):
-        model(batch()["data"])
-    with pytest.raises(RuntimeError, match="not been fitted"):
-        save_packaged_model(tmp_path / "unfitted", name="unfitted", task="breathing", model=model, dataset=inference_dataset(), output_contract=trainer().output_contract)

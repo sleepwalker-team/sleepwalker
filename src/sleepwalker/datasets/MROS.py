@@ -139,13 +139,13 @@ class MROS(BaseDataset):
         """Return whether the alternate annotation source is available."""
         return True
 
-    def get_extra_event_df(self, fpath, start_date):
+    def get_extra_event_df(self, edf_path, start_datetime):
         """Load the alternate annotator XML as ``target_extra``."""
         try:
             if self.annotator == "profusion":
-                df = read_xml(fpath, "nsrr", start_date)
+                df = read_xml(edf_path, "nsrr", start_datetime)
             else:
-                df = read_xml(fpath, "profusion", start_date)
+                df = read_xml(edf_path, "profusion", start_datetime)
 
             return df
         except FileNotFoundError:
@@ -154,8 +154,8 @@ class MROS(BaseDataset):
     def supported_events(self) -> list[str]:
         return list(dict.fromkeys([*NSRR_EVENT_LABELS.values(), "other"]))
 
-    def get_event_df(self, fpath, start_date):
+    def get_event_df(self, edf_path, start_datetime):
         """Load the primary MROS annotation source for one EDF file."""
-        df = read_xml(fpath, self.annotator, start_date)
+        df = read_xml(edf_path, self.annotator, start_datetime)
 
         return df

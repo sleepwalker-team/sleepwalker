@@ -348,4 +348,4 @@ class BaseTrainer(ABC):
 
     @abstractmethod
     def run_epoch(self, loader, opt, model, prefix="", lr_scheduler=None):
-        pass
+        raise NotImplementedError

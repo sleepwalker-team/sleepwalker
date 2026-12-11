@@ -7,7 +7,6 @@ import os
 import requests
 from tqdm import tqdm
 
-from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.utils import logger
 
 

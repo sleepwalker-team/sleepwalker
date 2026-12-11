@@ -20,5 +20,5 @@ def fill_signal(data, start, end, *, fill="edge"):
     left = index.get_loc(data.index[0])
     if not data.index.equals(index[left:left + len(data)]):
         raise ValueError("Boundary filling requires a contiguous regular signal index.")
-    values = np.pad(data.to_numpy(), ((left, len(index) - left - len(data)), (0, 0)), mode="symmetric" if fill == "reflect" else "edge")
+    values = np.pad(data.to_numpy(), ((left, len(index) - left - len(data)), (0, 0)), mode="symmetric" if fill == "reflect" else "edge")  # pyright: ignore[reportCallIssue]
     return pd.DataFrame(values, index=index, columns=data.columns)

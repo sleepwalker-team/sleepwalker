@@ -3,9 +3,7 @@
 from functools import partial
 
 import pandas as pd
-import pytest
 
-from sleepwalker.cli.train import build_dataset
 from sleepwalker.datasets.Apples import Apples
 from sleepwalker.datasets.HSP import HSP
 from sleepwalker.datasets.ISRUC import ISRUC

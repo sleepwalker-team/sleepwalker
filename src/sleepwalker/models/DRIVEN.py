@@ -28,12 +28,12 @@ from sleepwalker.training.callbacks import map_events
 class SamePadConv2d(nn.Conv2d):
     """TensorFlow SAME geometry, including asymmetric strided padding."""
 
-    def forward(self, x):
+    def forward(self, input):
         padding = []
-        for length, kernel, stride, dilation in zip(reversed(x.shape[-2:]), reversed(self.kernel_size), reversed(self.stride), reversed(self.dilation)):
+        for length, kernel, stride, dilation in zip(reversed(input.shape[-2:]), reversed(self.kernel_size), reversed(self.stride), reversed(self.dilation)):
             total = max((math.ceil(length / stride) - 1) * stride + dilation * (kernel - 1) + 1 - length, 0)
             padding.extend([total // 2, total - total // 2])
-        return F.conv2d(F.pad(x, padding), self.weight, self.bias, self.stride, 0, self.dilation, self.groups)
+        return F.conv2d(F.pad(input, padding), self.weight, self.bias, self.stride, 0, self.dilation, self.groups)
 
 
 def use_same_padding(module):
@@ -169,7 +169,7 @@ def associate_hypopneas(events, *, desaturation_min_drop_pp=3.0, desaturation_af
     starts = pd.DatetimeIndex(events["Starttime"])
     ends = pd.DatetimeIndex(events["Endtime"])
     pending = None
-    for index in np.argsort(starts.asi8, kind="stable"):
+    for index in np.argsort(starts.asi8, kind="stable"):  # pyright: ignore[reportAttributeAccessIssue]
         label = labels[index]
         if label == "hypopnea":
             result.iloc[index, result.columns.get_loc("Label")] = "hypopnea_unassociated"

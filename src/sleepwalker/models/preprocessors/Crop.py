@@ -21,7 +21,7 @@ class Crop(Preprocessor):
         self.where = where
         self.len = int(self.total_input / self.sampling_rate)  # ensure integer length
 
-    def _update(self, data:torch.Tensor):
+    def update_selected(self, data:torch.Tensor):
         """No-op warmup hook because cropping is stateless."""
         ...
 
@@ -29,7 +29,7 @@ class Crop(Preprocessor):
         """Return whether this preprocessor requires warmup."""
         return False 
 
-    def _transform(self, data: torch.Tensor) -> torch.Tensor:
+    def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
         """Crop one fixed-length segment from each input sequence."""
         # data: (batch_size, num_samples, num_features)
         B, T, D = data.shape

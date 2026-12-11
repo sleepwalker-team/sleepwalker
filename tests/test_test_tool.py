@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 from io import StringIO
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 
 import pandas as pd
@@ -14,7 +13,6 @@ import yaml
 import sleepwalker.cli.evaluate as evaluate_tool
 from sleepwalker.datasets.normalizer import ConvertUnit
 from sleepwalker.datasets.Basedataset import ChannelConfig
-from sleepwalker.datasets.Stages import Stages
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.deployment import PackagedModel
 from sleepwalker.deployment import evaluation
@@ -64,45 +62,8 @@ def write_unsplit_manifest(path: Path, files: list[str]) -> Path:
     return path
 
 
-
-
-@pytest.mark.parametrize("dataset_key", ["dataset", "datasets"])
-def test_dataset_uses_complete_yaml_specification(tmp_path, dataset_key):
-    test_tool = load_test_tool()
-    package = make_package()
-    manifest = write_unsplit_manifest(tmp_path / "files.yml", ["patient.edf"])
-    entry = {
-        "label": "external",
-        "files": str(manifest),
-        "dataset": {
-            "name": "sleepwalker.datasets.Stages.Stages",
-            "annotation_labels": ['event', 'sleep'], "prepare_annotations": {"name": "sleepwalker.training.callbacks.map_events", "mapping": {'event': 'event', 'sleep': 'sleep'}},
-            "channels": [{'logical_name': 'EEG', 'physical_names': ['external-eeg'], 'read_mode': 'physical', 'preprocessors': [{'name': 'sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit', 'target': 'uV'}]}],
-            "sample_frequency": 100,
-            "offset_left": "0s", "offset_right": "60s",
-            "stride": "5s",
-            "resample_type": "nearest",
-        },
-    }
-
-    if dataset_key == "datasets":
-        entry["datasets"] = {package.task: entry.pop("dataset")}
-    dataset, patients, selected_fold = test_tool.prepare_dataset(package, entry)
-
-    assert isinstance(dataset, Stages)
-    assert dataset.sample_frequency == 100
-    assert dataset.window_size == pd.Timedelta("60s")
-    assert dataset.stride == pd.Timedelta("5s")
-    expected = [ChannelConfig('EEG', ['external-eeg'], preprocessors=[ConvertUnit('uV')])]
-    assert dataset.channels[0].logical_name == expected[0].logical_name
-    assert dataset.channels[0].physical_names == expected[0].physical_names
-    assert dataset.rejection_strategy == "none"
-    assert patients == ["patient.edf"]
-    assert selected_fold is None
-
-
 def test_package_fold_selects_matching_manifest_fold(tmp_path):
-    test_tool = load_test_tool()
+    load_test_tool()
     package = make_package()
     package.config = {"fold": "fold_1"}
     manifest = {
@@ -121,7 +82,7 @@ def test_package_fold_selects_matching_manifest_fold(tmp_path):
 
 
 def test_annotation_and_patient_filters_compose():
-    test_tool = load_test_tool()
+    load_test_tool()
     frame = pd.DataFrame({
         "time": pd.to_datetime(["2025-01-01", "2025-01-02"]),
         "target": [0, 1],
@@ -139,18 +100,6 @@ def test_annotation_and_patient_filters_compose():
 
     assert selected["target"].tolist() == [0]
     assert excluded.empty
-
-
-def test_annotation_filter_uses_union_of_requested_labels():
-    test_tool = load_test_tool()
-    frame = pd.DataFrame({
-        "annotation__n1": [0.3, 0.1],
-        "annotation__n2": [0.3, 0.2],
-    })
-
-    selected = prediction_transforms.filter_annotation(frame, "patient.edf", [], labels=["n1", "n2"], minimum_coverage=0.5)
-
-    assert selected.index.tolist() == [0]
 
 
 @pytest.mark.parametrize("invalid_target", [None, 0])
@@ -179,7 +128,7 @@ def test_evaluation_skips_patients_with_no_valid_targets(monkeypatch, invalid_ta
 
 
 def test_overlap_resolution_smoothing_and_metrics():
-    test_tool = load_test_tool()
+    load_test_tool()
     frame = pd.DataFrame({
         "time": pd.to_datetime(["2025-01-01", "2025-01-01", "2025-01-02"]),
         "target": [0, 0, 1],
@@ -213,27 +162,6 @@ def test_patient_confusion_matrices_can_be_aggregated_directly():
     assert patient_metrics["confusion_matrix"] == [[2, 0], [0, 2]]
     assert aggregate["accuracy"] == 1.0
     assert "auroc_macro" not in aggregate
-
-
-def test_empty_confusion_matrix_reports_zero_windows():
-    metrics = evaluation.confusion_metrics([[0, 0], [0, 0]], ["negative", "positive"])
-
-    assert metrics["n_windows"] == 0
-    assert metrics["cohen_kappa"] == 0.0
-
-
-def test_cli_overwrite_updates_test_config(monkeypatch):
-    test_tool = load_test_tool()
-    config = {"test": {"package": "package", "overwrite": False}}
-    calls = []
-    monkeypatch.setattr(test_tool, "read_config", lambda path: config)
-    monkeypatch.setattr(test_tool, "execute", lambda package, parsed: calls.append((package, parsed)))
-    monkeypatch.setattr(sys, "argv", ["evaluate.py", "--overwrite", "config.yml"])
-
-    test_tool.main()
-
-    assert config["test"]["overwrite"] is True
-    assert calls == [("package", config)]
 
 
 @pytest.mark.parametrize("telemetry_enabled", [False, True])

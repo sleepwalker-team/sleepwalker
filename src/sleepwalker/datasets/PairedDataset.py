@@ -198,9 +198,9 @@ class PairedDataset(WindowedDataset):
             results.append(result)
         return results
 
-    def get_item(self, base_file, start):
+    def get_item(self, file, time):
         """Build one aligned sample while leaving window loading to BaseDataset."""
-        return self.get_items([(base_file, start)])[0]
+        return self.get_items([(file, time)])[0]
 
     def __getitems__(self, indices):
         """Fetch one evaluation batch, sharing requests by patient and sample contract."""

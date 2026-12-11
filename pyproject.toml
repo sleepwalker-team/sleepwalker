@@ -42,7 +42,7 @@ dependencies = [
 [project.optional-dependencies]
 tracking = ["mlflow", "wandb"]
 docs = ["zensical==0.0.60", "mkdocstrings-python==2.0.8"]
-dev = ["pytest", "python-dotenv"]
+dev = ["pytest", "python-dotenv", "ruff==0.17.7", "pyright==1.1.414", "pandas-stubs<3", "types-PyYAML", "types-requests", "types-tqdm"]
 
 [project.urls]
 Repository = "https://github.com/sleepwalker-team/sleepwalker"
@@ -57,3 +57,34 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.ruff]
+include = ["src/**/*.py", "tests/**/*.py"]
+
+[tool.ruff.lint]
+# Bugs and house rules only; formatting and line length are deliberately not checked.
+select = ["E9", "E722", "F", "B", "PLC0415"]
+ignore = [
+  "B905",  # zip() without strict=
+  "B028",  # warnings without stacklevel
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]  # re-exports
+
+[tool.pyright]
+include = ["src"]
+pythonVersion = "3.10"
+typeCheckingMode = "basic"
+# Optional tracking packages and the dynamic typing of pandas and torch produce
+# false alarms under these rules. Everything that catches an invented name,
+# method or argument stays on.
+reportIncompatibleMethodOverride = "error"
+reportMissingImports = "warning"
+reportArgumentType = false
+reportIndexIssue = false
+reportOperatorIssue = false
+reportOptionalIterable = false
+reportOptionalMemberAccess = false
+reportOptionalOperand = false
+reportOptionalSubscript = false

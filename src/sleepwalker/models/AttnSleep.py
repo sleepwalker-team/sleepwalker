@@ -84,9 +84,9 @@ class MRCNN(nn.Module):
         )
         self.dropout = nn.Dropout(drate)
         self.inplanes = 128
-        self.AFR = self._make_layer(SEBasicBlock, afr_reduced_cnn_size, 1)
+        self.AFR = self.make_layer(SEBasicBlock, afr_reduced_cnn_size, 1)
 
-    def _make_layer(self, block, planes, blocks):
+    def make_layer(self, block, planes, blocks):
         downsample = nn.Sequential(nn.Conv1d(self.inplanes, planes, kernel_size=1, bias=False), nn.BatchNorm1d(planes))
         layers = [block(self.inplanes, planes, downsample=downsample)]
         layers += [block(planes, planes) for _ in range(1, blocks)]

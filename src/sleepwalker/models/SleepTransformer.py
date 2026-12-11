@@ -120,7 +120,7 @@ class TransformerBlock(nn.Module):
         x = self.pos_enc(x)
         x = self.transformer(x)
         if self.use_attention_pooling:
-            x, alpha = self.attn_pool(x)
+            x, alpha = self.attn_pool(x)  # pyright: ignore[reportOptionalCall]
             return x, alpha
         else:
             return x
@@ -312,7 +312,7 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
 
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, int | str]]:
         """Describe the raw BTC input shape expected by ``forward``."""
-        return (
+        return (  # pyright: ignore[reportReturnType]
             (1, self.ts_len, self.n_channels),
             {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels},
         )

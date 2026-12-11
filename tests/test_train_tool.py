@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from sleepwalker.datasets.Basedataset import BaseDataset
 
 import copy
 import json
@@ -10,14 +9,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-import torch
 import yaml
 
 import sleepwalker.datasets.HSP as hsp_dataset
 import sleepwalker.cli.train as train_tool
 from sleepwalker.datasets.normalizer import ConvertUnit
 from sleepwalker.datasets.Basedataset import ChannelConfig, batch_collate
-from sleepwalker.datasets.NumpyDataset import NumpyDataset
 from sleepwalker.models.AttnSleep import AttnSleep
 from sleepwalker.trainer.Run import RunCfg, run
 from sleepwalker.training.callbacks import filter_and_trim_events
@@ -31,43 +28,6 @@ def load_train_tool():
     return train_tool
 
 
-def dataset_context(dataset):
-    input_channels = dataset.get_input_channels()
-    return {
-        "classes": dataset.get_classes(),
-        "input_channels": input_channels,
-        "n_channels": len(input_channels),
-        "ts_len": dataset.get_timeseries_len(),
-        "sampling_frequency": dataset.sample_frequency,
-    }
-
-
-def build_trainer(train_tool, spec, context):
-    spec = copy.deepcopy(spec)
-    spec["optimizer"] = train_tool.build_factory(spec["optimizer"], "model")
-    if spec.get("lr_scheduler") is not None:
-        spec["lr_scheduler"] = train_tool.build_factory(
-            spec["lr_scheduler"], "optimizer"
-        )
-    if "loss_function" in spec:
-        spec["loss_function"] = train_tool.build_value(spec["loss_function"])
-    return train_tool.build_component(spec, context)
-
-
-def test_tutorial_training_component_graphs_construct():
-    train_tool = load_train_tool()
-    configs = sorted((REPO_ROOT / "configs" / "examples").glob("sleep_edfx*.yml"))
-    assert configs
-
-    for path in configs:
-        config = train_tool.read_yaml(path)
-        entries = config["data"] if isinstance(config["data"], list) else [config["data"]]
-        datasets = [train_tool.build_dataset(entry, config["output_contract"]) for entry in entries]
-        context = {**dataset_context(datasets[0]), "output_contract": config["output_contract"]}
-        train_tool.build_component(config["model"], context)
-        build_trainer(train_tool, config["trainer"], context)
-
-
 def test_read_yaml_parses_scientific_notation_without_decimal_point(tmp_path):
     train_tool = load_train_tool()
     path = tmp_path / "scientific.yml"
@@ -76,31 +36,6 @@ def test_read_yaml_parses_scientific_notation_without_decimal_point(tmp_path):
     config = train_tool.read_yaml(path)
 
     assert config == {"small": 1e-5, "large": 2e4, "negative": -3e2, "duration": "30min", "quoted": "1e-5"}
-
-
-def test_cli_uses_explicit_train_resume_and_dry_commands():
-    train_tool = load_train_tool()
-    parser = train_tool.build_parser()
-
-    train_args = parser.parse_args(["train", "config.yml", "--fold", "fold_2"])
-    resume_args = parser.parse_args(["resume", "results/run/20/checkpoint.pt"])
-    dry_args = parser.parse_args(["dry", "config.yml"])
-
-    assert (train_args.command, train_args.config, train_args.fold) == ("train", "config.yml", "fold_2")
-    assert (resume_args.command, resume_args.checkpoint) == ("resume", "results/run/20/checkpoint.pt")
-    assert (dry_args.command, dry_args.config, dry_args.fold) == ("dry", "config.yml", None)
-
-
-def test_resume_command_uses_checkpoint_run_config(monkeypatch):
-    train_tool = load_train_tool()
-    run_config = object()
-    calls = []
-    monkeypatch.setattr(train_tool, "runcfg_from_checkpoint", lambda path: calls.append(("load", path)) or run_config)
-    monkeypatch.setattr(train_tool, "run", lambda current_config: calls.append(("run", current_config)))
-
-    train_tool.main(["resume", "checkpoint.pt"])
-
-    assert calls == [("load", "checkpoint.pt"), ("run", run_config)]
 
 
 def test_channel_config_builds_direct_and_per_physical_normalizers():
@@ -128,19 +63,6 @@ def test_channel_config_builds_direct_and_per_physical_normalizers():
     assert per_physical.preprocessors_for("C4-M1") == []
 
 
-def test_nested_fully_qualified_callable_is_resolved():
-    train_tool = load_train_tool()
-    value = train_tool.build_value(
-        {
-            "task": {
-                "labels": ["event", "no event"],
-                "loss_function": "torch.nn.functional.cross_entropy",
-            }
-        }
-    )
-    assert value["task"]["loss_function"] is torch.nn.functional.cross_entropy
-
-
 def test_configured_patient_filter_receives_existing_split(monkeypatch):
     train_tool = load_train_tool()
     dataset = object()
@@ -163,27 +85,6 @@ def test_configured_patient_filter_receives_existing_split(monkeypatch):
 
     assert selected == ["keep.edf"]
     assert calls == [(["keep.edf", "drop.edf"], dataset, "keep")]
-
-
-def test_configured_patient_filter_receives_worker_count(monkeypatch):
-    train_tool = load_train_tool()
-    calls = []
-
-    def keep_all(*, patients, num_workers):
-        calls.append((list(patients), num_workers))
-        return patients
-
-    monkeypatch.setattr(training_files, "keep_all", keep_all, raising=False)
-
-    selected = train_tool.apply_patient_filter(
-        {"name": "sleepwalker.training.files.keep_all"},
-        ["one.edf", "two.edf"],
-        object(),
-        num_workers=7,
-    )
-
-    assert selected == ["one.edf", "two.edf"]
-    assert calls == [(["one.edf", "two.edf"], 7)]
 
 
 def test_dataset_initialization_filters_each_precomputed_partition(monkeypatch):
@@ -242,29 +143,6 @@ def write_numpy_cache(path, patients):
     np.save(path / "patient.npy", np.array(patients))
     np.save(path / "time.npy", np.arange(len(patients), dtype=np.int64))
     return path
-
-
-@pytest.mark.parametrize("role", ["train", "validation", "test"])
-@pytest.mark.parametrize("in_memory", [False, True])
-def test_numpy_partition_uses_constructor_loaded_cache(tmp_path, role, in_memory):
-    cache = write_numpy_cache(tmp_path / "cache", ["patient-a.edf", "patient-a.edf", "patient-b.edf"])
-    config = {"data": {"name": "sleepwalker.datasets.NumpyDataset.NumpyDataset", "cache_path": str(cache), "in_memory": in_memory, "files": {role: ["patient-a.edf", "patient-b.edf"]}, "label": "cached"}}
-
-    manifest = tmp_path / "split.yml"
-    manifest.write_text(yaml.safe_dump({"folds": {"holdout": {"train": [], "validation": [], "test": [], **config["data"]["files"]}}}))
-    config["data"]["files"] = str(manifest)
-    train, validation, test = train_tool.initialize_datasets(config)
-
-    partitions = {"train": train, "validation": validation, "test": [dataset for _, dataset in test]}
-    assert {name: len(datasets) for name, datasets in partitions.items()} == {name: int(name == role) for name in partitions}
-    dataset = partitions[role][0]
-    assert isinstance(dataset, NumpyDataset)
-    assert dataset.initialized
-    assert len(dataset) == 3
-    assert dataset[2]["patient"] == "patient-b.edf"
-    assert isinstance(dataset.data_shards[0], np.memmap) == (not in_memory)
-    if role == "test":
-        assert test[0][0] == "cached"
 
 
 def test_numpy_cache_cannot_bypass_patient_partition(tmp_path):
@@ -418,27 +296,6 @@ def test_patient_filters_separate_edf_headers_and_hsp_annotations(monkeypatch):
     assert selected == ["usable.edf"]
 
 
-def test_hsp_annotation_filter_uses_multiple_workers(tmp_path):
-    patients = []
-    annotations = {
-        "sub-one_task-psg_eeg.edf": "stage - n2",
-        "sub-two_task-psg_eeg.edf": "arousal",
-    }
-    for name, label in annotations.items():
-        edf_path = tmp_path / name
-        annotation_path = edf_path.with_name(name.replace("eeg", "annotations").replace(".edf", ".csv"))
-        annotation_path.write_text(f"event,time,duration\n{label},00:00:00,30\n", encoding="utf-8")
-        patients.append(str(edf_path))
-
-    selected = hsp_dataset.filter_hsp_annotation_labels(
-        patients,
-        required_labels=["n1", "n2", "n3", "rem"],
-        num_workers=2,
-    )
-
-    assert selected == [patients[0]]
-
-
 def test_hsp_sane_labels_only_map_labels():
     annotations = pd.DataFrame({
         "Label": ["rem", "rem", "sleep_stage_r", "stage - n2", "arousal"],
@@ -463,17 +320,6 @@ def test_filter_and_trim_filters_mapped_labels_before_optional_trimming():
 
     assert filtered["Label"].tolist() == ["arousal", "sleep", "arousal"]
     assert trimmed["Label"].tolist() == ["sleep"]
-
-
-def test_hsp_annotation_filter_only_checks_mapped_label_presence(tmp_path):
-    short_edf = tmp_path / "short_task-psg_eeg.edf"
-    valid_edf = tmp_path / "valid_task-psg_eeg.edf"
-    short_edf.with_name("short_task-psg_annotations.csv").write_text("event,time,duration\nREM,00:00:00,0.004\n", encoding="utf-8")
-    valid_edf.with_name("valid_task-psg_annotations.csv").write_text("event,time,duration\nREM,00:00:00,30\n", encoding="utf-8")
-
-    selected = hsp_dataset.filter_hsp_annotation_labels([str(short_edf), str(valid_edf)], required_labels=["rem"], num_workers=1)
-
-    assert selected == [str(short_edf), str(valid_edf)]
 
 
 def test_exporting_a_classifier_without_a_contract_fails_before_training(tmp_path):

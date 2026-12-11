@@ -18,13 +18,13 @@ class WindowedSpectrogram(Preprocessor):
         window = torch.hamming_window(self.win_length, periodic=False)
         self.register_buffer("window", window)
 
-    def _update(self, data: torch.Tensor):
+    def update_selected(self, data: torch.Tensor):
         pass
 
     def requires_warmup(self) -> bool:
         return False
 
-    def _transform(self, data):
+    def transform_selected(self, data):
         """
         Vectorized replacement for per-channel torch.stft loop.
         Input : (B, T, D)

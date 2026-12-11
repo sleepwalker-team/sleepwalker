@@ -18,7 +18,7 @@ def convert_to_datetime(row, start_date):
     """Convert CAP time-of-day strings into absolute datetimes."""
     try:
         row_ts = datetime.strptime(row, '%H:%M:%S')
-    except:
+    except ValueError:
         row_ts = datetime.strptime(row, '%H.%M.%S')
     hours, minutes, seconds = row_ts.hour, row_ts.minute, row_ts.second
     year, month, day = start_date.year, start_date.month, start_date.day
@@ -183,7 +183,7 @@ class CAP(BaseDataset):
     FILES_TO_EXCLUDE = ['brux1.edf', 'n4.edf', 'n8.edf', 'n16.edf', 'nfle6.edf', 'nfle25.edf', 'nfle27.edf', 'nfle33.edf', 'n12.edf', 'n16.edf']
 
     def __init__(self, 
-            disorders = ["n", "ins", "narco", "nfle", "rbd", "sdb", "brux", "plm"],
+            disorders = None,
             **kwargs
         ): 
         """Configure disorder-based CAP file filtering.
@@ -210,9 +210,9 @@ class CAP(BaseDataset):
     def supported_events(self) -> list[str]:
         return list(dict.fromkeys([*CAP_EVENT_LABELS.values(), "other"]))
 
-    def get_event_df(self, fpath, start_date):
+    def get_event_df(self, edf_path, start_datetime):
         """Load the sleep-stage sidecar file corresponding to one CAP EDF."""
-        label_path = fpath.replace('edf', 'txt')
+        label_path = edf_path.replace('edf', 'txt')
 
         # The first couple of lines of the document are metadata. Skip
         to_skip = 0
@@ -228,12 +228,12 @@ class CAP(BaseDataset):
                     to_skip += 1
 
         df = pd.read_csv(label_path, skiprows=to_skip, sep='\t').dropna()
-        if "sdb1.edf" in fpath:
+        if "sdb1.edf" in edf_path:
             # "Recording Date" denotes the date when the recording started and SDB1.edf started after 0:00 h
             # Hence, convert_to_datetime will add 1 day to date which is wrong, since Recording Date is already correct in this case
             date -= timedelta(days=1)
 
-        # if "n12.edf" in fpath:
+        # if "n12.edf" in edf_path:
         #     # The dates in the EDF file do not match the dates in the txt file by exactly one year. Maybe a typo?
         #     date -= timedelta(days=365)
         

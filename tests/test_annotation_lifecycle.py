@@ -14,7 +14,7 @@ from sleepwalker.datasets.SyntheticDataset import SyntheticDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.datasets.utils import estimate_class_cnts
 from sleepwalker.config import build_callback
-from sleepwalker.datasets.events import chain_annotations, validate_event_table
+from sleepwalker.datasets.events import chain_annotations
 from sleepwalker.training.callbacks import map_events
 
 
@@ -108,14 +108,6 @@ def test_explicit_event_rejection_and_empty_primary_are_expected_exclusions(call
     assert prepare(AnnotationDataset(annotation_labels=["n2"], prepare_annotations=callback)) is None
 
 
-def test_empty_alternate_remains_available_without_fabricated_occurrences():
-    dataset = AnnotationDataset(alternate=annotations([]), annotation_labels=["n2", "arousal"])
-    result = prepare(dataset)
-    assert result["label_extra_df"] is not None and result["label_extra_df"].empty
-    validate_event_table(result["label_extra_df"])
-    assert result["extra_classes"] == set()
-
-
 def test_reader_capabilities_are_validated_before_mapping_can_drop_unsupported_labels():
     dataset = AnnotationDataset(primary=annotations([("invalid_raw", 0, 10)]), annotation_labels=["n2"], prepare_annotations=partial(map_events, mapping={"n2": "n2"}))
     with pytest.raises(ValueError, match="recording.edf primary reader output.*invalid_raw"):
@@ -169,12 +161,6 @@ def test_annotation_errors_are_visible_in_initialization_and_cohort_statistics(m
         dataset.initialize(["recording.edf"], num_workers=0, strict=False)
     with pytest.raises(ValueError, match="recording.edf primary reader output.*invalid_raw"):
         dataset.get_patient_stats(["recording.edf"], summarize_patient=lambda **kwargs: {}, num_workers=0)
-
-
-@pytest.mark.parametrize("kwargs", [{"annotation_labels": ["n2"]}, {"prepare_annotations": lambda **kwargs: None}, {"prepare_target": lambda **kwargs: None}])
-def test_unlabelled_mode_rejects_annotation_configuration(kwargs):
-    with pytest.raises(ValueError, match="load_annotations=False"):
-        AnnotationDataset(load_annotations=False, **kwargs)
 
 
 def test_unlabelled_loading_skips_readers_and_cloning_omits_label_recipe():

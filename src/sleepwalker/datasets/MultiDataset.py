@@ -7,7 +7,7 @@ datasets while preserving dataset identity in each returned item.
 from __future__ import annotations
 
 import bisect
-from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence
 
 from torch.utils.data import Dataset
 from sleepwalker.datasets.Basedataset import BaseDataset
@@ -28,15 +28,15 @@ class MultiDataset(Dataset):
         ): 
         
         if not datasets:
-            raise ValueError(f"Datasets must at-least contain one dataset")
+            raise ValueError("Datasets must at-least contain one dataset")
 
         inits = [d.initialized for d in datasets]
         if not all(inits):
-            raise ValueError(f"All datasets must be initialized")
+            raise ValueError("All datasets must be initialized")
         
         sample_frequency = [d.sample_frequency for d in datasets]
         if len(set(sample_frequency)) > 1:
-            raise ValueError(f"All datasets must have the same sample_frequency")
+            raise ValueError("All datasets must have the same sample_frequency")
 
         window_sizes = [d.window_size for d in datasets]
         if len(set(window_sizes)) > 1:
@@ -44,7 +44,7 @@ class MultiDataset(Dataset):
 
         strides = [d.stride for d in datasets]
         if len(set(strides)) > 1:
-            raise ValueError(f"All datasets must have the same stride")
+            raise ValueError("All datasets must have the same stride")
         
         classes = [list(d.classes) for d in datasets]
         if any(labels != classes[0] for labels in classes[1:]):

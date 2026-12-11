@@ -27,6 +27,8 @@ class TimeSeriesResampler(torch.nn.Module):
     Memory scales with prediction counts, independent of timestamp precision.
     """
 
+    indices: torch.Tensor
+
     def __init__(self, source_start, source_step, source_count, target_start, target_step, target_count):
         super().__init__()
         if min(source_step, source_count, target_step, target_count) <= 0:

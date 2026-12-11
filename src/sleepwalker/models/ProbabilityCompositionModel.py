@@ -53,15 +53,15 @@ class ProbabilityCompositionModel(BaseModel, ClassifierModel):
             self.experts.eval()
         return self
 
-    def input_spec(self):
+    def input_spec(self):  # pyright: ignore[reportIncompatibleMethodOverride]
         return self.input_shapes, {"layout": "mapping", "inputs": list(self.expert_names)}
 
-    def compute(self, data):
-        if set(data) != set(self.expert_names):
-            raise ValueError(f"Probability composition expected inputs {self.expert_names}, got {sorted(data)}.")
+    def compute(self, x):
+        if set(x) != set(self.expert_names):
+            raise ValueError(f"Probability composition expected inputs {self.expert_names}, got {sorted(x)}.")
         logits, probabilities = {}, {}
         for name, expert in self.experts.items():
-            values = data[name]
+            values = x[name]
             if tuple(values.shape[1:]) != tuple(self.input_shapes[name][1:]):
                 raise ValueError(f"Expert '{name}' expected input {self.input_shapes[name]}, got {tuple(values.shape)}.")
             batch, calls = values.shape[:2]

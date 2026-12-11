@@ -15,24 +15,24 @@ import torch
 class NumpyEncoder(json.JSONEncoder):
     """Encode the scalar/container types commonly written by experiments."""
 
-    def default(self, value):
-        if isinstance(value, np.integer):
-            return int(value)
-        if isinstance(value, np.floating):
-            return float(value)
-        if isinstance(value, np.bool_):
-            return bool(value)
-        if isinstance(value, np.ndarray):
-            return value.tolist()
-        if isinstance(value, pd.Timedelta):
-            return str(value)
-        if isinstance(value, pd.Timestamp):
-            return value.isoformat()
-        if isinstance(value, Path):
-            return str(value)
-        if isinstance(value, set):
-            return sorted(value)
-        return super().default(value)
+    def default(self, o):
+        if isinstance(o, np.integer):
+            return int(o)
+        if isinstance(o, np.floating):
+            return float(o)
+        if isinstance(o, np.bool_):
+            return bool(o)
+        if isinstance(o, np.ndarray):
+            return o.tolist()
+        if isinstance(o, pd.Timedelta):
+            return str(o)
+        if isinstance(o, pd.Timestamp):
+            return o.isoformat()
+        if isinstance(o, Path):
+            return str(o)
+        if isinstance(o, set):
+            return sorted(o)
+        return super().default(o)
 
 
 def json_ready(value: Any) -> Any:

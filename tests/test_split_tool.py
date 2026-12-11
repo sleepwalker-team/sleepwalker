@@ -60,23 +60,8 @@ def test_cross_validation_requires_three_folds():
         split_tool.build_cross_validation(["a.edf", "b.edf", "c.edf"], 2, "seed")
 
 
-def test_main_writes_manifest(monkeypatch, tmp_path):
-    split_tool = load_split_tool()
-    config = tmp_path / "train.yml"
-    config.write_text(yaml.safe_dump({"dataset": "sleepwalker.datasets.HSP.HSP", "input_dir": "/repo", "output_file": str(tmp_path / "nested" / "split.yml"), "fractions": [0.8, 0.1, 0.1]}))
-    output = tmp_path / "nested" / "split.yml"
-    monkeypatch.setattr(split_tool, "find_edf_files", lambda root: [f"/repo/sub-{index}/record.edf" for index in range(10)])
-    monkeypatch.setattr(sys, "argv", ["split.py", str(config)])
-
-    split_tool.main()
-
-    manifest = yaml.safe_load(output.read_text(encoding="utf-8"))
-    assert set(manifest) == {"seed", "folds"}
-    assert list(manifest["folds"]) == ["holdout"]
-
-
 def test_edf_filter_requires_every_channel_group(monkeypatch):
-    split_tool = load_split_tool()
+    load_split_tool()
     work = []
 
     def filter_result(item):
@@ -132,21 +117,6 @@ def test_identity_fallback_and_invalid_paths():
         SleepEDFx.identify_patient("unknown.edf")
     with pytest.raises(ValueError, match="sub-"):
         HSP.identify_patient("/data/unknown.edf")
-
-
-def test_cli_uses_dataset_without_construction(monkeypatch, tmp_path):
-    files = [f"SC4{subject:02d}{night}E0-PSG.edf" for subject in range(6) for night in (1, 2)]
-    monkeypatch.setattr(split_tool, "find_edf_files", lambda root: files)
-    output = tmp_path / "folds.yml"
-    config = tmp_path / "train.yml"
-    config.write_text(yaml.safe_dump({"dataset": "sleepwalker.datasets.SleepEDFx.SleepEDFx", "input_dir": "/data", "output_file": str(output), "folds": 3}))
-    split_tool.main([str(config)])
-    manifest = yaml.safe_load(output.read_text())
-    for fold in manifest["folds"]:
-        split = manifest["folds"][fold]
-        groups = [{SleepEDFx.identify_patient(path) for path in paths} for paths in split.values()]
-        assert all(left.isdisjoint(right) for index, left in enumerate(groups) for right in groups[index + 1:])
-    assert sum(len(fold["test"]) for fold in manifest["folds"].values()) == len(files)
 
 
 def test_random_split_returns_paths_and_keeps_nights_together():

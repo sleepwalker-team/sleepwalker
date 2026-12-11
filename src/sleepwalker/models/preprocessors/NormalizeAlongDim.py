@@ -15,7 +15,7 @@ class NormalizeAlongDim(Preprocessor):
         super().__init__(channels=channels)
         self.dim = dim
 
-    def _update(self, data:torch.Tensor):
+    def update_selected(self, data:torch.Tensor):
         """No-op warmup hook because this preprocessor is stateless."""
         ...
 
@@ -23,7 +23,7 @@ class NormalizeAlongDim(Preprocessor):
         """Return whether this preprocessor requires warmup."""
         return False 
 
-    def _transform(self, data: torch.Tensor) -> torch.Tensor:
+    def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
         """Normalize a tensor along the configured dimension."""
         return (data - data.mean(dim=self.dim, keepdim=True)) / (data.var(dim=self.dim, keepdim=True).sqrt() + 1e-6)
     

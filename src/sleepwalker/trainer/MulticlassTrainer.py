@@ -112,7 +112,7 @@ class MulticlassTrainer(BaseTrainer):
         self.balance_gamma = float(balance_gamma)
         self.log_confusion_figures = bool(log_confusion_figures)
 
-    def _keep_balanced_target(self, target, class_cnts: list[float]) -> bool:
+    def keep_balanced_target(self, target, class_cnts: list[float]) -> bool:
         target_arr = target.detach().cpu().numpy() if isinstance(target, torch.Tensor) else np.asarray(target)
         if target_arr.ndim == 0:
             target_indices = [int(target_arr.item())]
@@ -134,7 +134,7 @@ class MulticlassTrainer(BaseTrainer):
         keep_prob = float(np.clip(raw_keep_prob ** self.balance_gamma, 0.0, 1.0))
         return random.random() <= keep_prob
 
-    def _wrap_prepare_target_for_balancing(self, prepare_target, class_cnts: list[float]):
+    def wrap_prepare_target_for_balancing(self, prepare_target, class_cnts: list[float]):
         def wrapped_prepare_target(*args, **kwargs):
             prepared_target = prepare_target(*args, **kwargs)
             if prepared_target is None:
@@ -143,7 +143,7 @@ class MulticlassTrainer(BaseTrainer):
                 raise ValueError(f"prepare_target must return dict or None, but received {type(prepared_target)}.")
             if "target" not in prepared_target:
                 raise ValueError("Balanced multiclass training requires prepare_target to return a 'target' entry.")
-            if not self._keep_balanced_target(prepared_target["target"], class_cnts):
+            if not self.keep_balanced_target(prepared_target["target"], class_cnts):
                 return None
             return prepared_target
 
@@ -186,7 +186,7 @@ class MulticlassTrainer(BaseTrainer):
                 for current_ds in current_datasets:
                     base_callback = getattr(current_ds, "_base_prepare_target_callback", current_ds.prepare_target_callback)
                     current_ds._base_prepare_target_callback = base_callback
-                    current_ds.prepare_target_callback = self._wrap_prepare_target_for_balancing(
+                    current_ds.prepare_target_callback = self.wrap_prepare_target_for_balancing(
                         base_callback,
                         [class_cnts.get(c, 1.0) for c in self.classes],
                     )
@@ -204,7 +204,7 @@ class MulticlassTrainer(BaseTrainer):
         else:
             self.loss_function = self.base_loss_function
 
-    def _log_from_cm(self, cm: np.ndarray, loss_value: float, mode: str, scope: str = "batch", step:int = 0, show_cm:bool = False):
+    def log_from_cm(self, cm: np.ndarray, loss_value: float, mode: str, scope: str = "batch", step:int = 0, show_cm:bool = False):
         """Centralized metric logging from confusion matrix."""  
         total = cm.sum()  
         if total == 0:  
@@ -299,7 +299,7 @@ class MulticlassTrainer(BaseTrainer):
             loss_weight_sum += loss_weight
 
             step = self.steps[mode]
-            self._log_from_cm(cm, float(loss.item()), mode=mode, scope="batch", step=step, show_cm = False) 
+            self.log_from_cm(cm, float(loss.item()), mode=mode, scope="batch", step=step, show_cm = False) 
 
             accs = cm_sum.trace() / cm_sum.sum() * 100.0
             f1_micro = f1_score_from_confusion_matrix(cm_sum, macro=False)
@@ -317,7 +317,7 @@ class MulticlassTrainer(BaseTrainer):
 
         logger.progress_close()
         epoch_loss = loss_sum / max(loss_weight_sum, 1)
-        self._log_from_cm(cm_sum, epoch_loss, mode=mode, scope="epoch", step=self.epoch_step, show_cm=self.log_confusion_figures)
+        self.log_from_cm(cm_sum, epoch_loss, mode=mode, scope="epoch", step=self.epoch_step, show_cm=self.log_confusion_figures)
         
 
         return epoch_loss, cm_sum  

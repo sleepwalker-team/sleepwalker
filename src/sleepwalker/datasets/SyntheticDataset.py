@@ -4,9 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-import numpy as np
 import pandas as pd
-from typing import Optional
 from .Basedataset import BaseDataset  
 
 def load_stages(edf_path: str, start_datetime: pd.Timestamp, basename:str = "stages") -> pd.DataFrame:
@@ -20,16 +18,16 @@ def load_stages(edf_path: str, start_datetime: pd.Timestamp, basename:str = "sta
     Returns:
         pd.DataFrame with columns [Label, Starttime, Endtime, Duration]
     """
-    edf_path = Path(edf_path)
+    path = Path(edf_path)
 
     # extract patient ID (assumes "signals_0X.edf")
-    m = re.search(r"signals_(\d+)\.edf$", edf_path.name)
+    m = re.search(r"signals_(\d+)\.edf$", path.name)
     if not m:
         raise ValueError(f"Invalid EDF filename format: {edf_path}")
     pid = m.group(1)
 
     # construct stage file path
-    stage_path = edf_path.with_name(f"{basename}_{pid}.txt")
+    stage_path = path.with_name(f"{basename}_{pid}.txt")
     if not stage_path.exists():
         raise FileNotFoundError(f"Stage file not found: {stage_path}")
 
@@ -85,7 +83,7 @@ class SyntheticDataset(BaseDataset):
         """Load the primary stage annotations for one synthetic EDF path."""
         return load_stages(edf_path=edf_path, start_datetime=start_datetime)
 
-    def get_extra_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
+    def get_extra_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame | None:
         """Load the secondary stage annotations when enabled."""
         if not self._has_extra:
             return None

@@ -139,7 +139,7 @@ Consumers validate the optional fields they need and distinguish an absent colum
 
 ## Mapping and sleep policies
 
-`sleepwalker.training.callbacks.map_events(label_df, label_extra_df, patient=None, *, mapping, remove_unmapped=True)` applies the same dictionary to both available annotators independently. It is also exported through `sleepwalker.datasets.utils.map_events` for configuration use. It preserves metadata and returns independent tables. With `remove_unmapped=False`, unmatched labels retain their meaning. An unavailable alternate remains `None`; an empty available alternate remains an empty table. Mapping neither creates fallback intervals nor discovers class order.
+`sleepwalker.training.callbacks.map_events(label_df, label_extra_df, patient=None, *, mapping, remove_unmapped=True)` applies the same dictionary to both available annotators independently. It preserves metadata and returns independent tables. With `remove_unmapped=False`, unmatched labels retain their meaning. An unavailable alternate remains `None`; an empty available alternate remains an empty table. Mapping neither creates fallback intervals nor discovers class order.
 
 `merge_event_intervals(events, labels=...)` unions overlapping intervals for each selected label. Touching endpoints remain separate by default. Optional scalar metadata survives only when all contributing rows agree, including missingness; conflicting values become missing rather than inheriting an arbitrary measurement. The result retains unselected events individually and sorts chronologically. Merged duration is always derived from the resulting endpoints.
 

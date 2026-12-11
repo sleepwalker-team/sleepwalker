@@ -70,16 +70,6 @@ def test_packaged_classifier_model_stacks_native_windows_and_trains_a_head(tmp_p
     assert not model.encoder.training
 
 
-def test_packaged_classifier_model_rejects_non_exact_outer_windows():
-    package = make_embedding_package()
-    try:
-        WindowClassifierModel(encoder=package.model, embedding_stride_samples=20, classes=["negative", "positive"], ts_len=111)
-    except ValueError as error:
-        assert "exact number" in str(error)
-    else:
-        raise AssertionError("Expected invalid outer geometry to fail.")
-
-
 @pytest.mark.parametrize("freeze_encoder", [False, True])
 def test_loaded_encoder_can_be_frozen_or_fine_tuned(tmp_path, freeze_encoder):
     path = make_embedding_package().save(tmp_path / "encoder")

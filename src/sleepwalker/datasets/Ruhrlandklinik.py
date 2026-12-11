@@ -9,8 +9,6 @@ here stays close to what is directly supported by code and tests.
 from __future__ import annotations
 
 import os
-import traceback
-from sleepwalker.utils import logger
 
 from sleepwalker.datasets.normalizer import ConvertUnit
 import pandas as pd
@@ -583,7 +581,7 @@ class Ruhrlandklinik(BaseDataset):
         self.initial_body_position_event = None
         super().__init__(**kwargs)
 
-    def _expand_change_based_body_positions(self, df: pd.DataFrame) -> pd.DataFrame:
+    def expand_change_based_body_positions(self, df: pd.DataFrame) -> pd.DataFrame:
         """Convert change-based body-position markers into explicit intervals.
 
         Args:
@@ -661,7 +659,7 @@ class Ruhrlandklinik(BaseDataset):
             .reset_index(drop=True)
         )
 
-    def get_extra_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
+    def get_extra_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame | None:
         """Read auxiliary Ruhrland annotations from the `_AS.csv` sidecar file.
 
         Args:
@@ -692,9 +690,9 @@ class Ruhrlandklinik(BaseDataset):
             dfnox = dfnox.dropna(subset=["Label", "Starttime"])
             dfnox["Starttime"] = pd.to_datetime(dfnox["Starttime"])
             dfnox["Endtime"] = pd.to_datetime(dfnox["Endtime"])
-            return decode_event_labels(self._expand_change_based_body_positions(dfnox), mapping=RUHRLAND_EVENT_LABELS)
-        except Exception as e:
-                raise ValueError(f"Error reading {nox_filepath}. Error was {traceback.format_exc()}")
+            return decode_event_labels(self.expand_change_based_body_positions(dfnox), mapping=RUHRLAND_EVENT_LABELS)
+        except Exception as error:
+            raise ValueError(f"Error reading {nox_filepath}: {error}") from error
     
     def has_extra_target(self):
         """Report whether auxiliary Ruhrland annotations should be exposed."""
@@ -752,4 +750,4 @@ class Ruhrlandklinik(BaseDataset):
         xls_file["Ereignis"] = xls_file["Ereignis"].apply(lambda x: None if x is None else x.lower().strip())
         xls_file = xls_file.dropna(subset=["Ereignis"]).reset_index(drop=True)
         df = xls_file[["Ereignis", "Anfangszeit", "Endzeit", "Dauer"]].copy().rename(columns={"Ereignis":"Label", "Anfangszeit":"Starttime", "Endzeit":"Endtime", "Dauer":"Duration"})
-        return decode_event_labels(self._expand_change_based_body_positions(df), mapping=RUHRLAND_EVENT_LABELS)
+        return decode_event_labels(self.expand_change_based_body_positions(df), mapping=RUHRLAND_EVENT_LABELS)

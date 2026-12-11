@@ -601,12 +601,12 @@ class SleepEDFx(BaseDataset):
     def supported_events(self) -> list[str]:
         return list(dict.fromkeys([*SLEEPEDFX_EVENT_LABELS.values(), "other"]))
 
-    def get_event_df(self, fpath: str, start_date: pd.Timestamp) -> pd.DataFrame:
+    def get_event_df(self, edf_path: str, start_datetime: pd.Timestamp) -> pd.DataFrame:
         """Load the hypnogram annotations corresponding to one PSG file.
 
         Args:
-            fpath: Path to a PSG EDF file.
-            start_date: Recording start timestamp from the EDF header.
+            edf_path: Path to a PSG EDF file.
+            start_datetime: Recording start timestamp from the EDF header.
 
         Returns:
             A dataframe with label intervals derived from the hypnogram EDF.
@@ -616,21 +616,21 @@ class SleepEDFx(BaseDataset):
                 cannot be resolved unambiguously.
         """
         pattern = r"SC4(\d{3}[EGF])"
-        match = re.search(pattern, fpath)
+        match = re.search(pattern, edf_path)
         if match:
             subject_id = match.group(1)
         else:
             pattern = r"ST7(\d{3}[JRMA])"
-            match = re.search(pattern, fpath)
+            match = re.search(pattern, edf_path)
             if match:
                 subject_id = match.group(1)
             else:
-                raise ValueError(f"Could not extract subject id from path: {fpath}")
+                raise ValueError(f"Could not extract subject id from path: {edf_path}")
         
-        folder = os.path.dirname(fpath)
+        folder = os.path.dirname(edf_path)
         possible_eventfiles = [os.path.join(folder, f) for f in os.listdir(folder) if f.endswith("-Hypnogram.edf") and (f"SC4{subject_id}" in f or f"ST7{subject_id}" in f)]
         if len(possible_eventfiles) > 1:
-            raise ValueError(f"Found more than one matching event file for {fpath}. Found {possible_eventfiles}")
+            raise ValueError(f"Found more than one matching event file for {edf_path}. Found {possible_eventfiles}")
         else:
             eventfile = possible_eventfiles[0]
 
@@ -641,7 +641,7 @@ class SleepEDFx(BaseDataset):
                 duration = pd.to_timedelta(duration, unit="s")
                 if pd.isna(duration) or duration <= pd.Timedelta(0):
                     continue  # Markers without a supported interval cannot become targets.
-                event_start = start_date + pd.to_timedelta(onset, unit="s")
+                event_start = start_datetime + pd.to_timedelta(onset, unit="s")
                 data.append({"Label": label, "SourceLabel": label, "Starttime": event_start, "Endtime": event_start + duration})
 
             df = pd.DataFrame(data, columns=["Label", "SourceLabel", "Starttime", "Endtime"])
@@ -649,7 +649,7 @@ class SleepEDFx(BaseDataset):
 
         if self.in_bed_margin is None:
             return df
-        begin, end = in_bed_window(df, start_date, self.lights_off(fpath), self.in_bed_margin)
+        begin, end = in_bed_window(df, start_datetime, self.lights_off(edf_path), self.in_bed_margin)
         df = df[(df["Endtime"] > begin) & (df["Starttime"] < end)].copy()
         df["Starttime"] = df["Starttime"].clip(lower=begin)
         df["Endtime"] = df["Endtime"].clip(upper=end)

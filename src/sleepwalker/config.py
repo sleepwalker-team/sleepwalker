@@ -101,6 +101,7 @@ def build_callback(spec: str | Mapping[str, Any] | list | None, context: Mapping
     for key, value in (context or {}).items():
         if key in inspect.signature(symbol).parameters and key not in arguments:
             arguments[key] = value
+    inspect.signature(symbol).bind_partial(**arguments)  # reject misspelled arguments now, not at the first call
     return partial(symbol, **arguments) if arguments else symbol
 
 
@@ -108,6 +109,7 @@ def build_factory(spec: Mapping[str, Any], dependency: str) -> Any:
     """Delay optimizer or scheduler construction until its dependency exists."""
     symbol = import_name(str(spec["name"]))
     arguments = {key: build_value(value) for key, value in spec.items() if key != "name"}
+    inspect.signature(symbol).bind_partial(**arguments)
     if dependency == "model":
         return lambda model: symbol(model.parameters(), **arguments)
     return partial(symbol, **arguments)

@@ -276,7 +276,7 @@ class UTime(BaseModel, EmbeddingModel, ClassifierModel):
 
         self.epoch_len_str = epoch_len
         if self.epoch_len_str is not None:
-            self.epoch_len_s = pd.to_timedelta(epoch_len).total_seconds()
+            self.epoch_len_s = pd.to_timedelta(epoch_len).total_seconds()  # pyright: ignore[reportCallIssue]
             samples_per_epoch = self.epoch_len_s / self.fs.total_seconds()
             rounded_samples = round(samples_per_epoch)
             if samples_per_epoch <= 0 or not math.isclose(samples_per_epoch, rounded_samples, rel_tol=0, abs_tol=1e-6):

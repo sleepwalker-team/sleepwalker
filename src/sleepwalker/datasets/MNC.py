@@ -3,7 +3,6 @@ import os
 import pandas as pd
 from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.events import decode_event_labels
-from sleepwalker.utils import logger
 from pathlib import Path
 import xmltodict as xtd
 from datetime import datetime, timedelta
@@ -158,7 +157,7 @@ class MNC(BaseDataset):
     def supported_events(self) -> list[str]:
         return list(dict.fromkeys([*MNC_EVENT_LABELS.values(), "other"]))
 
-    def get_event_df(self, fpath, start_date):
-        df = read_xml(fpath, start_date)
+    def get_event_df(self, edf_path, start_datetime):
+        df = read_xml(edf_path, start_datetime)
 
         return decode_event_labels(df, mapping=MNC_EVENT_LABELS)

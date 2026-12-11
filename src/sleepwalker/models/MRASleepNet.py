@@ -195,7 +195,7 @@ class MRASleepNet(BaseModel, EmbeddingModel, ClassifierModel):
 
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, int | str]]:
         """Describe the raw BTC input shape expected by ``forward``."""
-        return (
+        return (  # pyright: ignore[reportReturnType]
             (1, self.ts_len, self.n_channels),
             {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels},
         )

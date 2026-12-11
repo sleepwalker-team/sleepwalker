@@ -118,13 +118,13 @@ class BatchTrainer:
             if not self.prepared and self.prepare_features == "fit":
                 warmup_loader = build_warmup_loader(train_loader)
                 if hasattr(encoder, "warmup_preprocessor"):
-                    encoder.warmup_preprocessor(warmup_loader, self.device)
+                    encoder.warmup_preprocessor(warmup_loader, self.device)  # pyright: ignore[reportCallIssue]
                 else:
                     for index, step in enumerate(encoder.preprocessors):
                         if hasattr(step, "requires_warmup") and step.requires_warmup():
                             for batch in warmup_loader:
                                 if batch is not None:
-                                    step.update(encoder.apply_preprocessors(batch["data"].to(self.device), index))
+                                    step.update(encoder.apply_preprocessors(batch["data"].to(self.device), index))  # pyright: ignore[reportCallIssue]
             self.prepared = True
             if self.checkpoint_path is not None:
                 self.save_checkpoint(self.checkpoint_path, model, metadata=checkpoint_metadata)

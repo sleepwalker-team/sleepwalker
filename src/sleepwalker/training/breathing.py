@@ -7,7 +7,7 @@ import pandas as pd
 from sleepwalker.trainer.utils.filtering import trim_event
 
 
-def _clip_to_intervals(
+def clip_to_intervals(
     df: pd.DataFrame | None,
     intervals: list[tuple[pd.Timestamp, pd.Timestamp]],
 ) -> pd.DataFrame | None:
@@ -85,7 +85,7 @@ def keep_sleep_desaturations(
                 overlap_intervals.append((overlap_start, overlap_end))
             current += 1
 
-    clipped = _clip_to_intervals(labels, overlap_intervals)
+    clipped = clip_to_intervals(labels, overlap_intervals)
     if clipped is None or len(clipped) == 0:
         return None
     return clipped, label_extra_df

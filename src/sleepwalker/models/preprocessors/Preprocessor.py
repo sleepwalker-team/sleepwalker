@@ -46,8 +46,8 @@ class Preprocessor(nn.Module, ABC):
     @torch.no_grad()
     def update(self, data: torch.Tensor):
         """Update internal running statistics from a warmup batch."""
-        self._validate_channels(data)
-        self._update(self._select_channels(data))
+        self.validate_channels(data)
+        self.update_selected(self.selected_channels(data))
     
     @abstractmethod
     def requires_warmup(self) -> bool:
@@ -63,9 +63,9 @@ class Preprocessor(nn.Module, ABC):
         only be applied selectively if they preserve every dimension except the
         last channel dimension.
         """
-        self._validate_channels(data)
-        selected = self._select_channels(data)
-        transformed = self._transform(selected)
+        self.validate_channels(data)
+        selected = self.selected_channels(data)
+        transformed = self.transform_selected(selected)
 
         if not self._has_channel_selection:
             return transformed
@@ -84,7 +84,7 @@ class Preprocessor(nn.Module, ABC):
         """Alias :meth:`transform` for ``nn.Module`` compatibility."""
         return self.transform(data)
 
-    def _validate_channels(self, data: torch.Tensor) -> None:
+    def validate_channels(self, data: torch.Tensor) -> None:
         """Validate channel selection against the current input tensor."""
         if not self._has_channel_selection:
             return
@@ -95,19 +95,19 @@ class Preprocessor(nn.Module, ABC):
                 f"Selected channel indices {invalid} are out of range for input with {n_channels} channels."
             )
 
-    def _select_channels(self, data: torch.Tensor) -> torch.Tensor:
+    def selected_channels(self, data: torch.Tensor) -> torch.Tensor:
         """Return either the full tensor or the selected channel subset."""
         if not self._has_channel_selection:
             return data
         return data.index_select(-1, self.channels)
 
     @abstractmethod
-    def _update(self, data: torch.Tensor):
+    def update_selected(self, data: torch.Tensor):
         """Update internal state from the selected tensor slice."""
         ...
 
     @abstractmethod
-    def _transform(self, data: torch.Tensor) -> torch.Tensor:
+    def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
         """Transform the selected tensor slice."""
         ...
     

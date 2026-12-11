@@ -1,7 +1,6 @@
 """Short-time Fourier transform preprocessor."""
 
 import torch
-import torch.nn.functional as F
 
 from sleepwalker.models.preprocessors.Preprocessor import Preprocessor
 
@@ -41,7 +40,7 @@ class Spectrogram(Preprocessor):
         window = torch.hamming_window(self.win_length, periodic=False)
         self.register_buffer("window", window)
  
-    def _update(self, data: torch.Tensor):
+    def update_selected(self, data: torch.Tensor):
         """No-op warmup hook because spectrogram extraction is stateless."""
         pass
 
@@ -50,7 +49,7 @@ class Spectrogram(Preprocessor):
         return False
 
     @torch.inference_mode()
-    def _transform(self, data: torch.Tensor) -> torch.Tensor:
+    def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
         """Convert batched signals into batched spectrogram tensors.
 
         Args:

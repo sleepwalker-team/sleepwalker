@@ -100,7 +100,7 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
         self.n_fft = n_fft
 
         # Triangular filterbank matrix T
-        W_bl_np = self._lin_tri_filter_shape(self.nfilter, n_fft, self.sampling_frequency)
+        W_bl_np = self.lin_tri_filter_shape(self.nfilter, n_fft, self.sampling_frequency)
         self.register_buffer("W_bl", torch.tensor(W_bl_np, dtype=torch.float32))  # (F, nfilter)
 
         # One learnable filterbank weight matrix per channel
@@ -134,7 +134,7 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
         else:
             self.classifier_layer = None
 
-    def _lin_tri_filter_shape(self, nfilt, nfft, samplerate, lowfreq=0, highfreq=None):
+    def lin_tri_filter_shape(self, nfilt, nfft, samplerate, lowfreq=0, highfreq=None):
         """
         Generates a triangular filter bank matrix for feature extraction in the frequency domain.
 

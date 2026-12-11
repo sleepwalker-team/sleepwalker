@@ -1,6 +1,5 @@
 """Formatting helpers for confusion-matrix logging."""
 
-import numpy as np
 import pandas as pd
 
 from sleepwalker.metrics import cohen_kappa_from_confusion_matrix, f1_score_from_confusion_matrix

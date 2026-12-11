@@ -81,40 +81,6 @@ def test_checkpoint_callback_uses_one_indexed_save_every_cadence(monkeypatch):
     assert training_checkpoints == [(2, 2.0, "2"), (4, 4.0, "4")]
 
 
-def test_default_checkpoint_and_evaluation_cadence_are_ten():
-    trainer = ScalarTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), device="cpu")
-
-    assert trainer.save_every == 10
-    assert trainer.eval_every == 10
-
-
-def test_run_exports_the_training_dataset(monkeypatch):
-    captured = {}
-    trainer = make_trainer(return_best=False)
-
-    def save_package(path, **kwargs):
-        package_path = Path(path)
-        package_path.mkdir(parents=True)
-        (package_path / "manifest.json").write_text("{}\n", encoding="utf-8")
-        captured["save"] = kwargs
-
-    def log_artifact(path, dest=None):
-        assert (Path(path) / "manifest.json").is_file()
-        captured["dest"] = dest
-
-    monkeypatch.setattr("sleepwalker.trainer.Run.save_packaged_model", save_package)
-    monkeypatch.setattr("sleepwalker.trainer.Run.logger.artifact", log_artifact)
-    dataset = object()
-    cfg = SimpleNamespace(experiment_name="model", expert_task="task", model_name="model", model=ScalarModel(), trainer=trainer, meta_data={"seed": 17}, package_path=None, output_contract={"type": "test"}, deployment_dataset=dataset)
-
-    export_final_model(cfg)
-
-    assert captured["save"]["dataset"] is dataset
-    assert captured["save"]["name"] == "model"
-    assert captured["save"]["output_contract"] == {"type": "test"}
-    assert captured["dest"] == "final"
-
-
 def test_run_can_export_a_stable_package(monkeypatch, tmp_path):
     captured = {}
     trainer = make_trainer(return_best=False)

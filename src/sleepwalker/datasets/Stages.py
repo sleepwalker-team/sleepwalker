@@ -1,5 +1,4 @@
 from __future__ import annotations
-from datetime import datetime, timedelta
 
 import pandas as pd
 from .Basedataset import BaseDataset  
@@ -40,9 +39,8 @@ class Stages(BaseDataset):
         for t in df["start time"].astype(str).str.strip():
             try:
                 time = pd.to_datetime(t, format="%H:%M:%S").time()
-            except ValueError:
-                # fallback: sometimes single-digit hour/minute
-                time = pd.to_datetime(t, format="%H:%M:%S", errors="coerce").time()
+            except ValueError as error:
+                raise ValueError(f"Invalid start time {t!r} in {annot_path}.") from error
             ts = pd.Timestamp.combine(current_date, time)
 
             # detect day rollover (e.g., 23:59 → 00:00)

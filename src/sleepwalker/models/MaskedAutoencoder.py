@@ -139,7 +139,7 @@ class MaskedAutoencoder(nn.Module):
         return hp
 
     # TODO: At the moment, we concatenate the channel dimension to the batch dimension, meaning we cut out different timesteps per channel
-    def _random_mask(self, B, N, device):
+    def random_mask(self, B, N, device):
         rand_indices = torch.stack([torch.randperm(N) for _ in range(B)], 0).to(device)
         to_keep = int((1-self.mask_fraction)*N)
         ids_keep = rand_indices[:, :to_keep]
@@ -177,7 +177,7 @@ class MaskedAutoencoder(nn.Module):
         x = x + self.encoder_positional_encoding.pe[1:N+1].unsqueeze(0)
 
         # Apply masking (one mask per batch item, shared across channels)
-        ids_keep, ids_discard = self._random_mask(B, N, x.device)
+        ids_keep, ids_discard = self.random_mask(B, N, x.device)
         ids_keep_bd = ids_keep.repeat_interleave(D, dim=0)
         ids_discard_bd = ids_discard.repeat_interleave(D, dim=0)
         _B = torch.arange(B*D)[:, None] # Indexing helper

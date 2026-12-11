@@ -120,14 +120,10 @@ def build_multilabel_task_masks(
     if condition_labels is None or len(condition_labels) == 0:
         raise ValueError("condition_labels must not be empty when condition_task is set.")
 
-    condition_idx = None
-    for idx, (task, cfg) in enumerate(task_specs):
-        if task == condition_task:
-            condition_idx = idx
-            condition_cfg = cfg
-            break
-    if condition_idx is None:
+    if condition_task not in task_config:
         raise ValueError(f"Unknown condition_task '{condition_task}'.")
+    condition_idx = list(task_config).index(condition_task)
+    condition_cfg = task_config[condition_task]
 
     unknown_labels = [label for label in condition_labels if label not in condition_cfg["classes"]]
     if len(unknown_labels) > 0:

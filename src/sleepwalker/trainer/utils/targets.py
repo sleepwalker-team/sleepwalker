@@ -137,7 +137,7 @@ def select_interval(labels: pd.DataFrame, start: pd.Timestamp, span: pd.Timedelt
     """Select [start, start + span) by timestamp, or None if it is not fully annotated."""
     if labels.empty:
         return None
-    frequency = labels.index.freq or pd.infer_freq(labels.index)
+    frequency = labels.index.freq or pd.infer_freq(labels.index)  # pyright: ignore[reportAttributeAccessIssue]
     if frequency is None:
         raise ValueError("Target selection requires a regular time index.")
     frequency = pd.to_timedelta(frequency)

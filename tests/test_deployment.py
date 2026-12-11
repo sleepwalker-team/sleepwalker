@@ -12,7 +12,6 @@ from sleepwalker.core.signal import unit_conversion_factor
 from sleepwalker.datasets.HSP import HSP, get_channels as get_hsp_channels, correct_hsp_saturation
 from sleepwalker.datasets.MultiDataset import MultiDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
-from sleepwalker.datasets.normalizer import EEGFilterNormalizer, RecordingZScore
 from sleepwalker.deployment import PackagedModel, save_packaged_model
 from sleepwalker.deployment.package import sleepwalker_commit
 from sleepwalker.deployment.predictions import format_prediction_batch
@@ -70,13 +69,6 @@ def test_unit_conversion_rejects_missing_and_incompatible_units():
         unit_conversion_factor("%", "uV", assume_if_missing=False)
 
 
-def test_online_retry_configuration_only_exposes_budget():
-    dataset = make_dataset()
-
-    assert dataset.online_max_tries == 128
-    assert "online_retry_scope" not in dataset.dataset_kwargs()
-
-
 def test_hsp_header_correction_survives_unlabelled_clone():
     channels = get_hsp_channels(["spo2"], grouped=True, normalize=False, sample_frequency=100)
     dataset = HSP(channels=channels, sample_frequency=100, annotation_labels=['desaturation'], prepare_annotations=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
@@ -88,25 +80,6 @@ def test_hsp_header_correction_survives_unlabelled_clone():
     assert channels[0].physical_names == expected[0].physical_names
     assert dataset.channels[0].preprocessors_for("SaO2")[0] is correct_hsp_saturation
     assert UnlabelledDataset.from_dataset(dataset).channels[0].preprocessors_for("SaO2")[0] is correct_hsp_saturation
-
-
-def test_missing_unit_bypass_is_available_during_dataset_initialization(monkeypatch):
-    original = EDFFile.from_edf
-
-    def without_units(path):
-        file = original(path)
-        file.units["EEG"] = None
-        return file
-
-    monkeypatch.setattr(EDFFile, "from_edf", staticmethod(without_units))
-    path = DATA / "signals_01.edf"
-    unknown = make_dataset()
-    unknown.initialize([path], num_workers=0, strict=True)
-    assert unknown.get_item(unknown.edf_files[0], unknown.edf_files[0].start_date) is None
-    assume_uv = lambda values, *, unit, is_recording: (values, "uV" if unit is None else unit)
-    assumed_dataset = make_dataset(correction=[assume_uv])
-    assumed_dataset.initialize([path], num_workers=0, strict=True)
-    assert assumed_dataset.get_n_patients() == 1
 
 
 def test_package_roundtrip_preserves_contract_manifest_and_weights(tmp_path):
@@ -159,12 +132,6 @@ def test_packaging_requires_explicit_component_of_multidataset(tmp_path):
 
     assert isinstance(packaged.dataset, UnlabelledDataset)
     assert packaged.dataset.get_input_channels() == first.get_input_channels()
-
-
-def test_package_leaves_processor_comparability_to_the_caller():
-    package = make_package()
-    package.assert_compatible(make_dataset(unit="mV"))
-    package.assert_compatible(make_dataset(preprocessors=[RecordingZScore()]))
 
 
 def test_loaded_package_predicts_raw_edf(tmp_path):

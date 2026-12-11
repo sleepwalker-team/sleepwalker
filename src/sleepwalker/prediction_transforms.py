@@ -39,8 +39,8 @@ def resolve_overlaps(frame: pd.DataFrame, patient: str, signals: Sequence[str], 
     del patient, signals
     if method not in {"mean_probability", "majority_vote", "mean_log_probability"}:
         raise ValueError(f"Unknown overlap method '{method}'.")
-    probability_columns = [column for column in frame if column.startswith("prob__")]
-    annotation_columns = [column for column in frame if column.startswith("annotation__")]
+    probability_columns = [column for column in frame if column.startswith("prob__")]  # pyright: ignore[reportAttributeAccessIssue]
+    annotation_columns = [column for column in frame if column.startswith("annotation__")]  # pyright: ignore[reportAttributeAccessIssue]
     if not probability_columns:
         raise ValueError("Overlap resolution requires probability columns.")
     if int(frame.groupby("time")["target"].nunique().max()) != 1:
@@ -51,10 +51,10 @@ def resolve_overlaps(frame: pd.DataFrame, patient: str, signals: Sequence[str], 
         for class_index, column in enumerate(probability_columns):
             work[column] = (votes == class_index).astype(float)
     if method == "mean_log_probability":
-        work[probability_columns] = np.log(work[probability_columns].to_numpy(dtype=float))
+        work[probability_columns] = np.log(work[probability_columns].to_numpy(dtype=float))  # pyright: ignore[reportCallIssue]
         logs = work.groupby("time")[probability_columns].transform("mean").to_numpy()
         probabilities = np.exp(logs - logs.max(axis=1, keepdims=True))
-        work[probability_columns] = probabilities / probabilities.sum(axis=1, keepdims=True)
+        work[probability_columns] = probabilities / probabilities.sum(axis=1, keepdims=True)  # pyright: ignore[reportCallIssue]
     aggregation = {"target": "first", **{column: "mean" for column in probability_columns + annotation_columns}}
     return work.groupby("time", sort=True, as_index=False).agg(aggregation)
 
@@ -66,7 +66,7 @@ def smooth_probabilities(frame: pd.DataFrame, patient: str, signals: Sequence[st
         raise ValueError("Smoothing window must be a positive odd integer.")
     if window == 1 or len(frame) < 2:
         return frame
-    probability_columns = [column for column in frame if column.startswith("prob__")]
+    probability_columns = [column for column in frame if column.startswith("prob__")]  # pyright: ignore[reportAttributeAccessIssue]
     if not probability_columns:
         raise ValueError("Probability smoothing requires probability columns.")
     work = frame.sort_values("time").copy()
@@ -74,10 +74,10 @@ def smooth_probabilities(frame: pd.DataFrame, patient: str, signals: Sequence[st
     positive = differences[differences > pd.Timedelta(0)]
     expected = positive.min() if not positive.empty else None
     segments = pd.Series(0, index=work.index) if expected is None else (differences > expected * 1.5).cumsum()
-    work[probability_columns] = work.groupby(segments, sort=False)[probability_columns].transform(lambda values: values.rolling(window, center=True, min_periods=1).mean())
+    work[probability_columns] = work.groupby(segments, sort=False)[probability_columns].transform(lambda values: values.rolling(window, center=True, min_periods=1).mean())  # pyright: ignore[reportCallIssue]
     probabilities = work[probability_columns].to_numpy(dtype=float)
     totals = probabilities.sum(axis=1, keepdims=True)
     if np.any(totals <= 0):
         raise ValueError("Smoothed probabilities must have a positive row sum.")
-    work[probability_columns] = probabilities / totals
+    work[probability_columns] = probabilities / totals  # pyright: ignore[reportCallIssue]
     return work

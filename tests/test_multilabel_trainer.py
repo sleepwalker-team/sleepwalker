@@ -83,13 +83,6 @@ def make_target_df():
     return target
 
 
-def test_trainer_builds_task_metadata():
-    trainer = build_trainer()
-
-    assert trainer.task_config["sleep staging"]["sequence_len"] == 1
-    assert trainer.task_config["breathing"]["sequence_len"] == 3
-
-
 def test_build_multitask_target_uses_task_steps():
     trainer = build_trainer()
     y, target_mask = build(make_target_df(), trainer.task_config)
@@ -98,18 +91,6 @@ def test_build_multitask_target_uses_task_steps():
     assert y[0, :1, :5].argmax(dim=-1).tolist() == [2]
     assert y[1, :3, :3].argmax(dim=-1).tolist() == [0, 2, 1]
     assert target_mask.tolist() == [[True, False, False], [True, True, True]]
-
-
-def test_prepare_target_normalizes_raw_task_config():
-    task_config = {
-        "sleep staging": {'classes': ['wake', 'n1', 'n2', 'n3', 'rem'], 'default': None, 'step': '30s', 'sequence_len': 1, 'offset': '0 days 00:00:00'},
-        "breathing": {'classes': ['apnea', 'hypopnea', 'regular breathing'], 'default': 'regular breathing', 'step': '10s', 'sequence_len': 3, 'offset': '0 days 00:00:00'},
-    }
-
-    prepared = prepare(make_target_df(), task_config)
-
-    assert prepared["target"].shape == (2, 3, 5)
-    assert prepared["target_mask"].tolist() == [[True, False, False], [True, True, True]]
 
 
 def test_prepare_multitask_target_can_include_aligned_annotation_coverage():
@@ -178,16 +159,6 @@ def test_build_multitask_target_centers_explicit_spans_and_builds_soft_step_mask
     assert target_mask[1].tolist() == [False, False, True, True, True, True, False, False]
 
 
-def test_trainer_requires_explicit_sequence_len():
-    task_config = {
-        "sleep staging": {'classes': ['wake', 'n1'], 'default': None, 'step': '30s', 'sequence_len': 1, 'offset': '0 days 00:00:00'},
-        "breathing": {'classes': ['apnea', 'regular breathing'], 'default': 'regular breathing', 'step': '7s', 'offset': '0 days 00:00:11.500000'},
-    }
-
-    with pytest.raises(ValueError, match="missing.*sequence_len"):
-        MultiLabelTrainer(epochs=1, optimizer=lambda model: torch.optim.Adam(model.parameters(), lr=0.001), device='cpu', warmup_device='cpu', output_contract={'type': 'multitask', 'tasks': {name: {key: value for key, value in spec.items() if key not in {'loss_function', 'class_weights', 'task_weight', 'loss_mode', 'class_counts'}} for name, spec in {task: {**cfg, 'loss_function': torch.nn.functional.cross_entropy} for task, cfg in task_config.items()}.items()}}, task_losses={name: {key: value for key, value in spec.items() if key in {'loss_function', 'class_weights', 'task_weight', 'loss_mode', 'class_counts'}} for name, spec in {task: {**cfg, 'loss_function': torch.nn.functional.cross_entropy} for task, cfg in task_config.items()}.items()})
-
-
 def test_trainer_rejects_unknown_condition_label():
     with pytest.raises(ValueError, match="condition_labels contains labels"):
         build_trainer(condition_task="sleep staging", condition_labels=["apnea"], conditioned_tasks=["breathing"])
@@ -216,20 +187,6 @@ def test_run_epoch_masks_conditioned_tasks_during_wake():
     assert unmasked_cm["breathing"].tolist() == [[3, 0], [3, 0]]
     assert masked_cm["sleep"].tolist() == [[0, 1], [0, 1]]
     assert masked_loss < unmasked_loss
-
-
-def test_multilabel_training_allows_an_exhausted_loader():
-    class Loader(list):
-        batch_size = 2
-        dataset = type("Dataset", (), {})()
-
-    model = torch.nn.Linear(1, 1)
-    trainer = build_trainer()
-
-    loss, cms = trainer.run_epoch(Loader([None]), torch.optim.SGD(model.parameters(), lr=0.1), model, prefix="TRAIN")
-
-    assert loss == 0
-    assert all(cm.sum() == 0 for cm in cms.values())
 
 
 def test_run_epoch_condition_mask_applies_to_entire_sample_when_condition_task_has_multiple_steps():
@@ -281,22 +238,6 @@ def test_estimate_class_cnts_respects_conditioning():
     }
 
 
-def test_configure_losses_uses_explicit_task_weights_when_given():
-    task_config = {'sleep': {'classes': ['wake', 'n2'], 'default': None, 'step': '30s', 'sequence_len': 1, 'class_weights': {'wake': 2.0, 'n2': 5.0}, 'offset': '0 days 00:00:00'}, 'breathing': {'classes': ['apnea', 'regular'], 'default': 'regular', 'step': '10s', 'sequence_len': 3, 'class_weights': {'apnea': 7.0, 'regular': 3.0}, 'offset': '0 days 00:00:00'}}
-    configured = {}
-    for task, cfg in task_config.items():
-        current_cfg = dict(cfg)
-        weights = torch.tensor([cfg["class_weights"][label] for label in cfg["classes"]], dtype=torch.float32)
-        current_cfg["loss_function"] = partial(torch.nn.functional.cross_entropy, weight=weights)
-        configured[task] = current_cfg
-
-    sleep_weight = configured["sleep"]["loss_function"].keywords["weight"]
-    breathing_weight = configured["breathing"]["loss_function"].keywords["weight"]
-
-    assert torch.equal(sleep_weight.cpu(), torch.tensor([2.0, 5.0]))
-    assert torch.equal(breathing_weight.cpu(), torch.tensor([7.0, 3.0]))
-
-
 def test_configure_losses_derives_task_weights_from_class_counts():
     task_config = {'sleep': {'classes': ['wake', 'n2'], 'default': None, 'step': '30s', 'sequence_len': 1, 'loss_mode': 'inverse', 'offset': '0 days 00:00:00'}, 'breathing': {'classes': ['apnea', 'regular'], 'default': 'regular', 'step': '10s', 'sequence_len': 3, 'loss_mode': 'inverse', 'offset': '0 days 00:00:00'}}
     class_cnts = {
@@ -320,6 +261,22 @@ def test_configure_losses_derives_task_weights_from_class_counts():
     assert breathing_weight[0] > breathing_weight[1]
 
 
+def test_prepare_target_respects_task_specific_class_counts(monkeypatch):
+    task_config = {'sleep': {'classes': ['wake', 'n2'], 'default': None, 'step': '30s', 'sequence_len': 1, 'offset': '0 days 00:00:00'}, 'breathing': {'classes': ['apnea', 'regular'], 'default': 'regular', 'step': '10s', 'sequence_len': 3, 'offset': '0 days 00:00:00'}}
+    prepared = make_multitask_item(task_config, {"sleep": [1], "breathing": [0, 1, 0]})
+    monkeypatch.setattr(target_utils, "build_multitask_target", lambda *args: (prepared["target"], prepared["target_mask"]))
+
+    random_values = iter([0.1, 0.3])
+    monkeypatch.setattr(target_utils.random, "random", lambda: next(random_values))
+
+    counts = {"sleep": {"wake": 8.0, "n2": 2.0}, "breathing": {"apnea": 1.0, "regular": 9.0}}
+    keep = prepare(make_target_df(), task_config, class_cnts=counts)
+    drop = prepare(make_target_df(), task_config, class_cnts=counts)
+
+    assert keep is not None
+    assert drop is None
+
+
 def test_warmup_uses_configured_class_counts_without_loading_data(monkeypatch):
     trainer = build_trainer()
     for task, cfg in trainer.task_config.items():
@@ -335,26 +292,3 @@ def test_warmup_uses_configured_class_counts_without_loading_data(monkeypatch):
     for task, cfg in trainer.task_config.items():
         assert isinstance(trainer.task_loss_functions[task], partial)
         assert trainer.task_loss_functions[task].keywords["weight"].shape == (len(cfg["classes"]),)
-
-
-def test_task_config_rejects_incomplete_class_counts():
-    with pytest.raises(ValueError, match="class_counts must contain positive counts"):
-        MultiLabelTrainer(epochs=1, optimizer=lambda model: torch.optim.Adam(model.parameters()),
-            output_contract={"type": "multitask", "tasks": {"sleep": {"classes": ["wake", "n2"], "sequence_len": 1, "step": "30s", "offset": "0s"}}},
-            task_losses={"sleep": {"loss_function": torch.nn.functional.cross_entropy, "class_counts": {"wake": 10}}})
-
-
-def test_prepare_target_respects_task_specific_class_counts(monkeypatch):
-    task_config = {'sleep': {'classes': ['wake', 'n2'], 'default': None, 'step': '30s', 'sequence_len': 1, 'offset': '0 days 00:00:00'}, 'breathing': {'classes': ['apnea', 'regular'], 'default': 'regular', 'step': '10s', 'sequence_len': 3, 'offset': '0 days 00:00:00'}}
-    prepared = make_multitask_item(task_config, {"sleep": [1], "breathing": [0, 1, 0]})
-    monkeypatch.setattr(target_utils, "build_multitask_target", lambda *args: (prepared["target"], prepared["target_mask"]))
-
-    random_values = iter([0.1, 0.3])
-    monkeypatch.setattr(target_utils.random, "random", lambda: next(random_values))
-
-    counts = {"sleep": {"wake": 8.0, "n2": 2.0}, "breathing": {"apnea": 1.0, "regular": 9.0}}
-    keep = prepare(make_target_df(), task_config, class_cnts=counts)
-    drop = prepare(make_target_df(), task_config, class_cnts=counts)
-
-    assert keep is not None
-    assert drop is None

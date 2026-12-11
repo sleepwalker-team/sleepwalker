@@ -134,7 +134,7 @@ class MultiLabelTrainer(BaseTrainer):
 
         self.task_loss_functions = {}
         self.task_loss_weights = {}
-        for task, cfg in self.task_config.items():
+        for task in self.task_config:
             if self.task_losses[task].get("loss_function") is None:
                 raise ValueError(f"Task '{task}' is missing loss_function.")
             self.task_loss_functions[task] = self.task_losses[task]["loss_function"]
@@ -148,7 +148,7 @@ class MultiLabelTrainer(BaseTrainer):
             if self.balance_batches or (self.task_losses[task].get("loss_mode", "none") or "none") != "none"
         ]
         class_cnts = {
-            task: dict(self.task_losses[task].get("class_counts"))
+            task: dict(self.task_losses[task].get("class_counts"))  # pyright: ignore[reportCallIssue]
             for task in tasks_needing_counts
             if self.task_losses[task].get("class_counts") is not None
         }
@@ -209,7 +209,7 @@ class MultiLabelTrainer(BaseTrainer):
             else:
                 self.task_loss_functions[task] = loss_function
 
-    def _log_from_cms(self, cms: dict[str, np.ndarray], loss_value: float, mode: str, scope: str = "batch", step: int = 0):
+    def log_from_cms(self, cms: dict[str, np.ndarray], loss_value: float, mode: str, scope: str = "batch", step: int = 0):
         metrics = []
         for cm in cms.values():
             total = cm.sum()
@@ -363,10 +363,10 @@ class MultiLabelTrainer(BaseTrainer):
             loss_weight_sum += batch_loss_weight
 
             if self.log_batches and batch_cms:
-                self._log_from_cms(batch_cms, float(loss.item()), mode=mode, scope="batch", step=self.steps[mode])
+                self.log_from_cms(batch_cms, float(loss.item()), mode=mode, scope="batch", step=self.steps[mode])
 
             task_desc_parts = []
-            for task_idx, (task, cfg) in enumerate(self.task_config.items()):
+            for task_idx, task in enumerate(self.task_config):
                 if per_task_loss_weights[task_idx] == 0 or per_task_counts[task_idx] == 0:
                     task_desc_parts.append(f"{task[:5]}: n/a")
                     continue
@@ -388,7 +388,7 @@ class MultiLabelTrainer(BaseTrainer):
             task: cm.detach().cpu().numpy()
             for task, cm in epoch_cms.items()
         }
-        self._log_from_cms(epoch_cms_np, epoch_loss, mode=mode, scope="epoch", step=self.epoch_step)
+        self.log_from_cms(epoch_cms_np, epoch_loss, mode=mode, scope="epoch", step=self.epoch_step)
         self.log_confusion_tables(mode, epoch_cms_np)
 
         return epoch_loss, epoch_cms_np

@@ -2,15 +2,12 @@
 import os
 import shutil
 import tempfile
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 import numpy as np
 from sklearn.metrics import confusion_matrix
 from sklearn.linear_model import LogisticRegression
-from sklearn.preprocessing import StandardScaler, Normalizer
-from sklearn.pipeline import Pipeline
 import torch
 from torch.utils.data import DataLoader
-from abc import ABC
 
 from sleepwalker.utils import logger
 from sleepwalker.trainer.BaseTrainer import build_lr_scheduler
@@ -43,7 +40,7 @@ def center_per_patient(X, patient_ids):
         X[mask] -= X[mask].mean(axis=0)
     return X
 
-class MaskedAutoencoderTrainer(ABC):
+class MaskedAutoencoderTrainer:
     def __init__(
         self,
         epochs: int,
@@ -111,7 +108,7 @@ class MaskedAutoencoderTrainer(ABC):
         batch_size = data_loader.batch_size  
 
         if batch_size is None:
-            raise ValueError(f"batch_size should not be None here.")
+            raise ValueError("batch_size should not be None here.")
 
         logger.progress_start(total_batches*batch_size, leave=True)
         for batch in data_loader:
@@ -119,10 +116,10 @@ class MaskedAutoencoderTrainer(ABC):
                 continue
             for modality in self.groups:
                 for idx in range(len(model.preprocessors[modality])):
-                    if model.preprocessors[modality][idx].requires_warmup():
+                    if model.preprocessors[modality][idx].requires_warmup():  # pyright: ignore[reportAttributeAccessIssue]
                             x = batch[f'data_{modality}'] 
-                            x = model.apply_preprocessors(x, modality, idx)
-                            model.preprocessors[modality][idx].update(x)
+                            x = model.apply_preprocessors(x, modality, idx)  # pyright: ignore[reportCallIssue]
+                            model.preprocessors[modality][idx].update(x)  # pyright: ignore[reportAttributeAccessIssue]
             logger.progress_advance(batch_size)
         logger.progress_close()
 
@@ -191,7 +188,7 @@ class MaskedAutoencoderTrainer(ABC):
 
         return {f'epoch/loss/{mode}': epoch_loss}
 
-    @torch.inference_mode
+    @torch.inference_mode()
     def run_downstream_tasks(self, val_loader, test_loader, model):
         downstream_metrics = {}
         model.eval()
@@ -266,11 +263,11 @@ class MaskedAutoencoderTrainer(ABC):
             X_train_embeddings = np.concatenate([X_train[emb_key][:, _from:_to].mean(1).cpu().numpy() for emb_key in self.downstream_tasks[k]['embeddings']], -1)
             X_test_embeddings = np.concatenate([X_test[emb_key][:, _from:_to].mean(1).cpu().numpy() for emb_key in self.downstream_tasks[k]['embeddings']], -1)
             clf_metrics = self.run_classification(X_train_embeddings, X_test_embeddings, y_train[k], y_test[k], cfg, label=k)
-            downstream_metrics.update(clf_metrics)
+            downstream_metrics.update(clf_metrics)  # pyright: ignore[reportCallIssue]
         
         return downstream_metrics
 
-    @torch.inference_mode
+    @torch.inference_mode()
     def run_classification(self, X_train, X_test, y_train, y_test, cfg, label='sleep'):
         if len(cfg['class_weights']) > 0:
             clf = LogisticRegression(max_iter=10000, class_weight=cfg['class_weights'])
@@ -288,7 +285,7 @@ class MaskedAutoencoderTrainer(ABC):
         lr_scheduler, scheduler_per_batch = build_lr_scheduler(self.lr_scheduler_fn, opt, self.epochs, len(train_loader))
 
         if self.early_stopping_patience and val_loader is None:
-            logger.warning(f"early_stopping was set to true, but no validation dataset was given. Disabling early stopping")
+            logger.warning("early_stopping was set to true, but no validation dataset was given. Disabling early stopping")
             self.early_stopping_patience = None
 
         logger.context("Warmup preprocessors")
@@ -307,7 +304,7 @@ class MaskedAutoencoderTrainer(ABC):
         self.last_folder = None
 
         for epoch in range(self.epochs):
-            epoch_metrics = {'epoch_step': epoch}
+            epoch_metrics: dict[str, Any] = {'epoch_step': epoch}
             model.train()
             train_metrics = self.run_epoch(train_loader, opt, model, f"TRAIN [{epoch+1}/{self.epochs}]", lr_scheduler if scheduler_per_batch else None)
             epoch_metrics.update(train_metrics)

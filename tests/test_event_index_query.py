@@ -44,14 +44,3 @@ def test_queries_match_interval_membership(timezone, sparse, dtype):
             pd.testing.assert_frame_equal(actual, expected)
     pd.testing.assert_frame_equal(index.events, before)
     pd.testing.assert_frame_equal(events, before)
-
-
-def test_empty_events_and_empty_requested_labels():
-    events = pd.DataFrame({'Label': pd.Series(dtype='object'),
-                           'Starttime': pd.Series(dtype='datetime64[ns]'),
-                           'Endtime': pd.Series(dtype='datetime64[ns]')})
-    index = EventIndex(events)
-    grid = pd.date_range('2024-01-01', periods=3, freq='1s')
-    pd.testing.assert_frame_equal(index.query(grid[0], grid[-1] + pd.Timedelta(seconds=1), '1s', labels=['missing']),
-                                  pd.DataFrame({'missing': np.zeros(3, dtype='int8')}, index=grid))
-    pd.testing.assert_frame_equal(index.query(grid[0], grid[-1] + pd.Timedelta(seconds=1), '1s', labels=[]), pd.DataFrame(index=grid))

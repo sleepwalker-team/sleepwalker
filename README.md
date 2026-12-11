@@ -120,6 +120,7 @@ result = run(RunCfg(
 The identical run, expressed as a YAML config:
 
 ```bash
+sleepwalker check configs/examples/sleep_edfx_tutorial.yml   # find mistakes in the YAML
 sleepwalker dry   configs/examples/sleep_edfx_tutorial.yml   # smoke test: one epoch, capped data
 sleepwalker train configs/examples/sleep_edfx_tutorial.yml   # the real run
 ```

@@ -44,11 +44,11 @@ class PairedDataset(Dataset):
         self.sample_keys = {name: sample_key(dataset) for name, dataset in self.datasets.items()}
         self.base = base
         self.input_offsets = {name: [int(offset) for offset in offsets] for name, offsets in input_offsets.items()}
-        starts = [offset for offsets in self.input_offsets.values() for offset in offsets]
-        ends = [offset + int(self.datasets[name].total_input.value) for name, offsets in self.input_offsets.items() for offset in offsets]
+        starts = [offset - int(self.datasets[name].offset_left.value) for name, offsets in self.input_offsets.items() for offset in offsets]
+        ends = [offset + int(self.datasets[name].offset_right.value) for name, offsets in self.input_offsets.items() for offset in offsets]
         self.input_start = pd.Timedelta(min(starts), unit="ns")
         self.input_end = pd.Timedelta(max(ends), unit="ns")
-        self.total_input = self.input_end - self.input_start
+        self.window_size = self.input_end - self.input_start
         self.stride = base.stride
         self.sample_frequency = None
         self.label_classes = list(base.label_classes)
@@ -148,12 +148,12 @@ class PairedDataset(Dataset):
                     local_offsets = np.arange(local.length, dtype=np.int64) if local.start_offsets is None else np.asarray(local.start_offsets, dtype=np.int64)
                     first = local.start_date + int(local_offsets.min()) * dataset.stride
                     last = local.start_date + int(local_offsets.max()) * dataset.stride
-                else:
-                    first = local.start_date
-                    last = local.end_date - dataset.total_input
                 for offset in self.input_offsets[name]:
                     starts = anchors + pd.Timedelta(offset, unit="ns")
-                    valid &= (starts >= first) & (starts <= last)
+                    if local.end_date is not None:
+                        valid &= dataset.window_available(starts - dataset.offset_left, starts + dataset.offset_right, local.start_date, local.end_date)
+                    else:
+                        valid &= (starts >= first) & (starts <= last)
             if valid.any():
                 copied = copy.copy(base_file)
                 copied.start_offsets = offsets[valid]

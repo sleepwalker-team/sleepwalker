@@ -20,7 +20,7 @@ class MultiDataset(Dataset):
             definitions.
 
     Notes:
-        Current code enforces matching `sample_frequency`, `total_input`,
+        Current code enforces matching `sample_frequency`, extraction extents,
         `stride`, and class sets across all parts.
     """
     def __init__(self, 
@@ -38,9 +38,9 @@ class MultiDataset(Dataset):
         if len(set(sample_frequency)) > 1:
             raise ValueError(f"All datasets must have the same sample_frequency")
 
-        total_input = [d.total_input for d in datasets]
-        if len(set(total_input)) > 1:
-            raise ValueError(f"All datasets must have the same total_input")
+        window_sizes = [d.window_size for d in datasets]
+        if len(set(window_sizes)) > 1:
+            raise ValueError("All datasets must have the same window_size")
 
         strides = [d.stride for d in datasets]
         if len(set(strides)) > 1:
@@ -67,7 +67,11 @@ class MultiDataset(Dataset):
         self.len = sum([len(d) for d in datasets])
         self.extra_target = all([d.has_extra_target() for d in datasets])
         self.sample_frequency = datasets[0].sample_frequency
-        self.total_input = datasets[0].total_input
+        self.offset_left = datasets[0].offset_left
+        self.offset_right = datasets[0].offset_right
+        if any(dataset.offset_left != self.offset_left or dataset.offset_right != self.offset_right for dataset in datasets):
+            raise ValueError("All datasets must use the same extraction extents.")
+        self.window_size = datasets[0].window_size
         self.stride = datasets[0].stride
         self.channels = datasets[0].channels
         input_channels = [dataset.get_input_channels() for dataset in datasets]

@@ -106,7 +106,7 @@ def compose_experts(*, packages, output_contract, dataset, regime, context_init_
         first_call = (required_start - anchor) // native_span
         last_call = -((anchor - required_end) // native_span) - 1
         call_starts = [anchor + call * native_span for call in range(first_call, last_call + 1)]
-        input_offsets[name] = [start - int(time_delta(contract.get("offset", "0s")).value) for start in call_starts]
+        input_offsets[name] = [start - int(time_delta(contract.get("offset", "0s")).value) + loaded[name].dataset.offset_left.value - dataset.offset_left.value for start in call_starts]
         timelines[name] = (call_starts[0], native_step, len(call_starts) * contract["sequence_len"])
         output_resamplers[name] = TimeSeriesResampler(*timelines[name], *output_grids[name])
 

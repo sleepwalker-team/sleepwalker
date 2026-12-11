@@ -159,7 +159,7 @@ def test_released_model_package_loads_without_checkpoint_and_trains_a_head(tmp_p
         assert not model.training
         assert all(parameter.requires_grad for parameter in model.parameters())
         duration = f"{model.ts_len / model.sampling_frequency}s"
-        dataset = UnlabelledDataset(channels=[ChannelConfig(name, [name]) for name in model.input_channels], sample_frequency=model.sampling_frequency, total_input=duration, stride=duration, resample_type="polyphase" if model_name == "sleepfm" else "nearest", z_normalize=True)
+        dataset = UnlabelledDataset(channels=[ChannelConfig(name, [name]) for name in model.input_channels], sample_frequency=model.sampling_frequency, offset_right=duration, stride=duration, resample_type="polyphase" if model_name == "sleepfm" else "nearest", z_normalize=True)
         assert dataset.get_timeseries_len() == model.ts_len
         if model_name == "osf":
             assert dataset.get_input_channels() == ["ECG", "EMG_Chin", "EMG_LLeg", "EMG_RLeg", "ABD", "THX", "NP", "SN", "EOG_E1_A2", "EOG_E2_A1", "EEG_C3_A2", "EEG_C4_A1"]

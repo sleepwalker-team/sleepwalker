@@ -138,9 +138,9 @@ def test_get_item_rejects_before_loading_signal():
     dataset = DummyDataset(
         channels=[ChannelConfig("EEG", ["EEG"])],
         sample_frequency=1,
-        total_input="30s",
+        offset_right="30s",
         annotation_labels=['wake'], prepare_events=partial(map_events, mapping={'wake': 'wake'}, remove_unmapped=True),
-        prepare_target=lambda target, target_extra=None, patient=None, time=None: prepare_multitask_target(
+        prepare_target=lambda target, target_extra=None, patient=None, time=None, **window_bounds: prepare_multitask_target(
             target=target,
             target_extra=target_extra,
             patient=patient,
@@ -168,9 +168,9 @@ def test_get_item_loads_signal_after_label_precheck():
     dataset = DummyDataset(
         channels=[ChannelConfig("EEG", ["EEG"])],
         sample_frequency=1,
-        total_input="30s",
+        offset_right="30s",
         annotation_labels=['wake'], prepare_events=partial(map_events, mapping={'wake': 'wake'}, remove_unmapped=True),
-        prepare_target=lambda target, target_extra=None, patient=None, time=None: prepare_multitask_target(
+        prepare_target=lambda target, target_extra=None, patient=None, time=None, **window_bounds: prepare_multitask_target(
             target=target,
             target_extra=target_extra,
             patient=patient,
@@ -198,7 +198,7 @@ def test_get_item_timestamp_is_input_window_start():
     dataset = DummyDataset(
         channels=[ChannelConfig("EEG", ["EEG"])],
         sample_frequency=1,
-        total_input="60s",
+        offset_right="60s",
         annotation_labels=['wake'], prepare_events=partial(map_events, mapping={'wake': 'wake'}, remove_unmapped=True),
     )
     file = create_dummy_file()
@@ -243,7 +243,7 @@ def test_grouped_channel_selection_returns_one_channel_per_group():
             ChannelConfig("eeg", ["C3-A2", "C4-A1"]),
         ],
         sample_frequency=1,
-        total_input="30s",
+        offset_right="30s",
         annotation_labels=["wake", "n1", "n2", "n3", "rem", "unscored", "other"],
 
     )
@@ -260,7 +260,7 @@ def test_grouped_channel_selection_returns_one_channel_per_group():
     file.get_native = lambda *args, **kwargs: {1.0: signal.copy()}
     selected_channels = dataset.select_channels(file.channels)
     processed, quality = dataset.transform_window(file, signal.index[0], selected_channels)
-    built = dataset.run_build_sample({"patient": "p", "time": signal.index[0]}, processed, quality)
+    built = dataset.prepare_sample_callback(data=processed, quality_data=quality, patient="p", time=signal.index[0])
     selected = pd.DataFrame(built["data"].numpy(), index=signal.index, columns=["eeg"])
 
     assert list(selected.columns) == ["eeg"]
@@ -275,7 +275,7 @@ def test_get_item_reads_only_selected_physical_aliases_and_quality_channels():
             ChannelConfig("eog", ["E1-M2", "E2-M1"]),
         ],
         sample_frequency=1,
-        total_input="3s",
+        offset_right="3s",
         load_annotations=False,
         group_sampling_strategy="first",
     )
@@ -307,7 +307,7 @@ def test_get_item_reads_only_selected_physical_aliases_and_quality_channels():
 
 @pytest.mark.parametrize("resample_type", ["nearest", "polyphase"])
 def test_get_items_matches_separate_reads(resample_type):
-    dataset = UnlabelledDataset(channels=[ChannelConfig("eeg", ["EEG"], preprocessors=[CenterNormalizer()])], sample_frequency=10, resample_type=resample_type, total_input="4s", stride="1s")
+    dataset = UnlabelledDataset(channels=[ChannelConfig("eeg", ["EEG"], preprocessors=[CenterNormalizer()])], sample_frequency=10, resample_type=resample_type, offset_right="4s", stride="1s")
     start = pd.Timestamp("2024-01-01")
     signal = pd.DataFrame({"EEG": np.sin(np.arange(200, dtype=np.float32) / 7)}, index=pd.date_range(start, periods=200, freq="50ms"))
     file = EDFFile(channels=["EEG"], path="patient.edf", start_date=start, length=1, preprocessors={("eeg", "EEG"): [CenterNormalizer()]})
@@ -335,7 +335,7 @@ def test_one_physical_channel_can_feed_distinct_logical_preprocessing():
             ChannelConfig("arousal_eeg", ["C3-M2"], preprocessors=[OffsetNormalizer(10)]),
         ],
         sample_frequency=1,
-        total_input="3s",
+        offset_right="3s",
         load_annotations=False,
     )
     signal = pd.DataFrame({"C3-M2": [0.0, 1.0, 2.0]}, index=pd.date_range("2024-01-01", periods=3, freq="1s"))
@@ -345,14 +345,14 @@ def test_one_physical_channel_can_feed_distinct_logical_preprocessing():
     file.get_native = lambda *args, **kwargs: {1.0: signal.copy()}
     selected_channels = dataset.select_channels(file.channels)
     processed, quality = dataset.transform_window(file, signal.index[0], selected_channels)
-    built = dataset.run_build_sample({"patient": "p", "time": signal.index[0]}, processed, quality)
+    built = dataset.prepare_sample_callback(data=processed, quality_data=quality, patient="p", time=signal.index[0])
 
     assert built["data"].tolist() == [[1.0, 10.0], [2.0, 11.0], [3.0, 12.0]]
 
 
 def test_shared_sources_can_use_independent_units_and_recording_scalers():
     channels = [ChannelConfig('a', ['signal'], preprocessors=[ConvertUnit('uV'), RecordingZScore()]), ChannelConfig('b', ['signal'], preprocessors=[ConvertUnit('mV'), RecordingZScore()])]
-    dataset = DummyDataset(channels=channels, sample_frequency=1, total_input="3s", load_annotations=False)
+    dataset = DummyDataset(channels=channels, sample_frequency=1, offset_right="3s", load_annotations=False)
     signal = pd.DataFrame({"signal": [0., 1., 2., 3.]}, index=pd.date_range("2024-01-01", periods=4, freq="1s"))
     file = EDFFile(channels=["signal"], path="patient.edf", start_date=signal.index[0], end_date=signal.index[-1], units={"signal": "uV"}, preprocessors={(cfg.logical_name, "signal"): cfg.preprocessors_for("signal") for cfg in channels})
     file.get_native = lambda *args, **kwargs: {1.0: signal.copy()}
@@ -367,13 +367,15 @@ def test_target_callback_can_discard_an_unusable_extra_target():
     dataset = DummyDataset(
         channels=[ChannelConfig("signal", ["signal"])],
         sample_frequency=1,
-        total_input="1s",
+        offset_right="1s",
         annotation_labels=["wake"],
         prepare_target=lambda **kwargs: {"target": torch.tensor([1.0])},
     )
     raw_target = pd.DataFrame({"wake": [1.0]}, index=pd.date_range("2024-01-01", periods=1, freq="1s"))
     file = Mock(
         path="patient.edf",
+        start_date=pd.Timestamp("2024-01-01"),
+        end_date=pd.Timestamp("2024-01-01 00:00:01"),
         labels=True,
         labels_extra=True,
         get_y=Mock(return_value=raw_target),
@@ -439,7 +441,7 @@ def test_recording_fitting_uses_source_processors_and_final_mapping_runs_only_on
         assert unit_a == unit_b == "dimensionless"
         return {"referenced": (a - b, unit_a)}
 
-    dataset = DummyDataset(channels=[ChannelConfig('A', ['A'], preprocessors=[ConvertUnit('uV'), OffsetNormalizer(10), RecordingZScore()]), ChannelConfig('B', ['B'], preprocessors=[ConvertUnit('uV'), RecordingZScore()])], sample_frequency=1, total_input="2s", prepare_channels=reference, input_channels=["referenced"])
+    dataset = DummyDataset(channels=[ChannelConfig('A', ['A'], preprocessors=[ConvertUnit('uV'), OffsetNormalizer(10), RecordingZScore()]), ChannelConfig('B', ['B'], preprocessors=[ConvertUnit('uV'), RecordingZScore()])], sample_frequency=1, offset_right="2s", prepare_channels=reference, input_channels=["referenced"])
     file = EDFFile(channels=["A", "B"], path="recording.edf", start_date=start, end_date=start + pd.Timedelta("4s"), units={"A": "uV", "B": "uV"}, preprocessors={(cfg.logical_name, name): cfg.preprocessors_for(name) for cfg in dataset.channels for name in cfg.physical_names})
     file.get_native = lambda begin, finish, channels=None, **kwargs: {1.0: signal.loc[(signal.index >= begin) & (signal.index < finish), channels].copy()}
     dataset.fit_recording_preprocessors(file)
@@ -481,7 +483,7 @@ def test_basedataset_retries_patient_before_switching_global(monkeypatch):
             super().__init__(
                 channels=[ChannelConfig("EEG", ["EEG"])],
                 sample_frequency=1,
-                total_input="30s",
+                offset_right="30s",
                 annotation_labels=["wake", "n1", "n2", "n3", "rem", "unscored", "other"],
 
                 online_max_tries=2,
@@ -521,7 +523,7 @@ def test_basedataset_propagates_item_exceptions():
             super().__init__(
                 channels=[ChannelConfig("EEG", ["EEG"])],
                 sample_frequency=1,
-                total_input="30s",
+                offset_right="30s",
                 annotation_labels=["wake", "n1", "n2", "n3", "rem", "unscored", "other"],
 
                 online_max_tries=1,
@@ -992,7 +994,7 @@ class CacheReadyDataset(DummyDataset):
         super().__init__(
             channels=[ChannelConfig("eeg", ["eeg"]), ChannelConfig("emg", ["emg"])],
             sample_frequency=2,
-            total_input="2s",
+            offset_right="2s",
             load_annotations=False,
         )
         self.classes = ['wake', 'rem']
@@ -1057,7 +1059,7 @@ class GroupedCacheDataset(DummyDataset):
                 ChannelConfig("eeg", ["channel-a", "channel-b"]),
             ],
             sample_frequency=1,
-            total_input="3s",
+            offset_right="3s",
             load_annotations=False,
         )
         self.classes = ['wake']

@@ -4,7 +4,7 @@
 
 | Field | Value |
 | --- | --- |
-| `format_version` | `sleepwalker-packaged-model-v2`. |
+| `format_version` | `sleepwalker-packaged-model-v3`. |
 | `name` | Name supplied during export. |
 | `task` | Single-head task name, or `null`. |
 | `payload` | Serialized payload filename, currently `model.pt`. |

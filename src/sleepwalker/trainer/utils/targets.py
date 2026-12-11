@@ -249,6 +249,7 @@ def prepare_multiclass_target(
     sequence_len: int = 1,
     soft_boundaries: bool = False,
     step_mask: dict | None = None,
+    **window_bounds,
 ) -> dict[str, torch.Tensor] | None:
     """Build multiclass sequence targets from a label-activity window.
 
@@ -440,7 +441,7 @@ def multitask_target_slice(targets: pd.DataFrame, task_config: dict, frequency=N
     return targets.iloc[start:start + task_samples]
 
 
-def prepare_multitask_target(target, target_extra=None, patient=None, time=None, class_cnts: Optional[dict[str, dict[str, float]]] = None, task_config: Optional[dict[str, dict]] = None, annotation_labels: Optional[Sequence[str]] = None, allow_partial: bool = False):
+def prepare_multitask_target(target, target_extra=None, patient=None, time=None, class_cnts: Optional[dict[str, dict[str, float]]] = None, task_config: Optional[dict[str, dict]] = None, annotation_labels: Optional[Sequence[str]] = None, allow_partial: bool = False, **window_bounds):
     """Prepare one dataset target payload for multitask training."""
     if task_config is None:
         raise ValueError("task_config must not be None.")
@@ -486,7 +487,7 @@ def prepare_multitask_target(target, target_extra=None, patient=None, time=None,
     return item
 
 
-def prepare_target(target, target_extra=None, patient=None, time=None, *, output_contract, annotation_labels=None, class_cnts=None, allow_invalid=False):
+def prepare_target(target, target_extra=None, patient=None, time=None, *, output_contract, annotation_labels=None, class_cnts=None, allow_invalid=False, **window_bounds):
     """Build labels using the same output contract used to interpret predictions.
 
     Geometry and annotation policy are read without mutation. allow_invalid is

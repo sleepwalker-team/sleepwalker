@@ -112,7 +112,8 @@ data:
       n3: n3
       rem: rem
     remove_unmapped: true
-  total_input: 300s
+  offset_left: 0s
+  offset_right: 300s
   stride: 300s
   prepare_target:
     name: sleepwalker.trainer.utils.targets.prepare_target

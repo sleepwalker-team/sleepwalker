@@ -48,7 +48,7 @@ def assert_single_dataset_compatible(expected_dataset: Any, actual_dataset: Any)
     actual_inputs = list(actual_dataset.get_input_channels())
     if actual_inputs != expected_inputs:
         raise ValueError(f"Expected logical input channels {expected_inputs}, got {actual_inputs}.")
-    for attribute in ["sample_frequency", "resample_type", "total_input", "stride"]:
+    for attribute in ["sample_frequency", "resample_type", "offset_left", "offset_right", "stride"]:
         expected = str(getattr(expected_dataset, attribute))
         actual = str(getattr(actual_dataset, attribute))
         if actual != expected:

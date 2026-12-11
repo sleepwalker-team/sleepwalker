@@ -13,6 +13,7 @@ import sleepwalker.core.signal as signal
 import torch
 
 from sleepwalker.datasets.normalizer import ConvertUnit
+from sleepwalker.datasets.window import fill_signal
 from sleepwalker.config import build_channel
 from sleepwalker.core.signal import edf_calibration, read_edf_meta, read_edf_native, resample_native_signals
 from sleepwalker.datasets.Apples import Apples, get_preprocessors as apples_preprocessors, correct_apples_eeg, correct_apples_waveform, correct_apples_saturation
@@ -54,7 +55,7 @@ def recording(tmp_path):
 
 
 def dataset(channels, **kwargs):
-    result = UnlabelledDataset(channels=channels, sample_frequency=40, total_input="5s", stride="1s", **kwargs)
+    result = UnlabelledDataset(channels=channels, sample_frequency=40, offset_right="5s", stride="1s", **kwargs)
     return result
 
 
@@ -128,8 +129,8 @@ def test_recording_scaler_is_reused_for_overlapping_windows(recording, resample_
     scaler = file.preprocessors[("signal", "A")][0]
     for offset, transformed in ((2, first), (4, second)):
         start = file.start_date + pd.Timedelta(seconds=offset)
-        raw = file.get_x(start, start + data.total_input, data.sample_frequency, resample_type)
-        raw = data.ensure_timeseries_length(raw, start)
+        raw = file.get_x(start, start + data.window_size, data.sample_frequency, resample_type)
+        raw = fill_signal(raw, start, start + data.window_size)
         np.testing.assert_allclose(transformed[:, 0], scaler(raw[["A"]].to_numpy(), unit="uV", is_recording=False)[0][:, 0], atol=1e-6)
 
 
@@ -171,7 +172,7 @@ def test_transform_only_step_can_precede_recording_fit(recording):
     scaler = file.preprocessors[("signal", "A")][1]
     assert abs(scaler.mean) < 1e-12
     start = file.start_date + pd.Timedelta("3s")
-    raw = file.get_x(start, start + data.total_input, data.sample_frequency, data.resample_type)
+    raw = file.get_x(start, start + data.window_size, data.sample_frequency, data.resample_type)
     raw = raw[["A"]].to_numpy()
     expected = scaler(WindowCenter()(raw, unit="uV", is_recording=False)[0], unit="uV", is_recording=False)[0]
     actual = data.get_item(file, start)["data"]
@@ -186,8 +187,8 @@ def test_read_mode_can_differ_between_aliases(recording):
     start = file.start_date + pd.Timedelta("3s")
     actual = data.get_item(file, start)["data"]
     for index, name in enumerate(cfg.physical_names):
-        raw = file.get_x(start, start + data.total_input, data.sample_frequency, data.resample_type, channels=[name], read_mode=cfg.read_mode_for(name))
-        raw = data.ensure_timeseries_length(raw, start).to_numpy()
+        raw = file.get_x(start, start + data.window_size, data.sample_frequency, data.resample_type, channels=[name], read_mode=cfg.read_mode_for(name))
+        raw = fill_signal(raw, start, start + data.window_size).to_numpy()
         expected = file.preprocessors[("signal", name)][-1](raw, unit="uV" if name == "A" else "counts", is_recording=False)[0]
         np.testing.assert_allclose(actual[:, index], expected[:, 0], atol=1e-6)
 
@@ -203,7 +204,7 @@ class AnnotatedDataset(BaseDataset):
 def test_annotation_callback_sets_retained_bounds_before_recording_fitting(recording):
     means = []
     for label in ("keep", "drop"):
-        data = AnnotatedDataset(channels=[ChannelConfig("signal", ["A"], preprocessors=[RecordingZScore()])], sample_frequency=40, total_input="5s", stride="1s", annotation_labels=['keep', 'drop'], prepare_events=partial(map_events, mapping={'keep': 'keep', 'drop': 'drop'}, remove_unmapped=True), prepare_patient=lambda label_df, label_extra_df, patient: (label_df[label_df.Label == label], label_extra_df))
+        data = AnnotatedDataset(channels=[ChannelConfig("signal", ["A"], preprocessors=[RecordingZScore()])], sample_frequency=40, offset_right="5s", stride="1s", annotation_labels=['keep', 'drop'], prepare_events=partial(map_events, mapping={'keep': 'keep', 'drop': 'drop'}, remove_unmapped=True), prepare_patient=lambda label_df, label_extra_df, patient: (label_df[label_df.Label == label], label_extra_df))
         file = data.prepare_patient(recording, raise_errors=True)
         means.append(file.preprocessors[("signal", "A")][0].mean)
     assert not np.isclose(means[0], means[1])
@@ -259,7 +260,7 @@ def test_unit_corrections_only_supply_missing_labels(processor, expected):
 
 def test_corrections_survive_inference_cloning_and_reload(tmp_path):
     path = write_edf(tmp_path / "apples.edf", [{"label": "LOC", "dimension": "."}])
-    source = Apples(load_annotations=False, channels=[ChannelConfig('eog', ['LOC'], preprocessors=[*apples_preprocessors('LOC'), ConvertUnit('uV'), RecordingZScore()])], sample_frequency=40, total_input="5s")
+    source = Apples(load_annotations=False, channels=[ChannelConfig('eog', ['LOC'], preprocessors=[*apples_preprocessors('LOC'), ConvertUnit('uV'), RecordingZScore()])], sample_frequency=40, offset_right="5s")
     for inference in (source, UnlabelledDataset.from_dataset(source), UnlabelledDataset.from_dataset(source).clone()):
         loaded = cloudpickle.loads(cloudpickle.dumps(inference))
         file = loaded.prepare_patient(path, raise_errors=True)
@@ -269,7 +270,7 @@ def test_corrections_survive_inference_cloning_and_reload(tmp_path):
 
 def test_spo2_decoding_retains_nonidentity_mapping_and_absolute_percent(tmp_path):
     path = write_edf(tmp_path / "spo2.edf", [{"label": "SpO2", "dimension": ".", "physical_min": -13, "physical_max": 115, "digital_min": 0, "digital_max": 255, "samples": 205}])
-    source = Apples(load_annotations=False, channels=[ChannelConfig('saturation', ['SpO2'], preprocessors=[*apples_preprocessors('SpO2'), ConvertUnit('%'), SaturationFilterNormalizer(fs=40, normalize=False)])], sample_frequency=40, total_input="5s")
+    source = Apples(load_annotations=False, channels=[ChannelConfig('saturation', ['SpO2'], preprocessors=[*apples_preprocessors('SpO2'), ConvertUnit('%'), SaturationFilterNormalizer(fs=40, normalize=False)])], sample_frequency=40, offset_right="5s")
     file = source.prepare_patient(path, raise_errors=True)
     expected = 205 * 128/255 - 13
     np.testing.assert_allclose(source.get_item(file, file.start_date)["data"], expected, atol=1e-4)
@@ -353,7 +354,7 @@ class ProcessingClassifier(BaseModel, ClassifierModel):
 
 def test_new_processing_package_predictions_survive_save_reload(tmp_path):
     path = write_edf(tmp_path / "apples.edf", [{"label": "LOC", "dimension": "."}])
-    source = Apples(load_annotations=False, channels=[ChannelConfig('EOG', ['LOC'], preprocessors=[*apples_preprocessors('LOC'), ConvertUnit('uV'), RecordingZScore()])], sample_frequency=40, total_input="5s", stride="5s")
+    source = Apples(load_annotations=False, channels=[ChannelConfig('EOG', ['LOC'], preprocessors=[*apples_preprocessors('LOC'), ConvertUnit('uV'), RecordingZScore()])], sample_frequency=40, offset_right="5s", stride="5s")
     contract = {"type": "single-head-multiclass", "classes": ["positive", "negative"], "sequence_len": 1, "step": "5s", 'offset': '0s'}
     package = PackagedModel(name="processing", model=ProcessingClassifier(), dataset=UnlabelledDataset.from_dataset(source), task="test", output_contract=contract)
     before = package.predict_patient(path, progress=False)
@@ -446,8 +447,8 @@ def test_window_alias_rejection_and_fallback(recording, strategy):
     if strategy == "none":
         assert item is None
     else:
-        raw = file.get_x(file.start_date, file.start_date + data.total_input, 40, "nearest", channels=["B"], read_mode="digital")
-        np.testing.assert_allclose(item["data"][:, 0], data.ensure_timeseries_length(raw, file.start_date)["B"] / 10)
+        raw = file.get_x(file.start_date, file.start_date + data.window_size, 40, "nearest", channels=["B"], read_mode="digital")
+        np.testing.assert_allclose(item["data"][:, 0], fill_signal(raw, file.start_date, file.start_date + data.window_size)["B"] / 10)
     assert list(file.preprocessors) == before
 
 
@@ -515,7 +516,7 @@ def test_sparse_annotation_gaps_do_not_change_loaded_data_or_fitting(tmp_path):
         def get_event_df(self, edf_path, start_datetime):
             return pd.DataFrame({"Label": ["keep", "keep"], "Starttime": [start_datetime, start_datetime + pd.Timedelta("55s")], "Endtime": [start_datetime + pd.Timedelta("5s"), start_datetime + pd.Timedelta("60s")]})
 
-    data = SparseDataset(channels=[ChannelConfig("signal", ["A"], preprocessors=[RecordingZScore()])], sample_frequency=40, total_input="5s", stride="1s", annotation_labels=['keep'], prepare_events=partial(map_events, mapping={'keep': 'keep'}, remove_unmapped=True))
+    data = SparseDataset(channels=[ChannelConfig("signal", ["A"], preprocessors=[RecordingZScore()])], sample_frequency=40, offset_right="5s", stride="1s", annotation_labels=['keep'], prepare_events=partial(map_events, mapping={'keep': 'keep'}, remove_unmapped=True))
     file = data.prepare_patient(path, raise_errors=True)
     raw = file.get_x(file.start_date, file.end_date, 40, "nearest")
     scaler = file.preprocessors[("signal", "A")][0]
@@ -607,7 +608,7 @@ def test_mixed_read_modes_align_before_fitting_processing_and_mapping(tmp_path, 
     data = UnlabelledDataset(channels=[
         ChannelConfig("digital", ["A"], read_mode="digital", preprocessors=[FiniteSignal(), RecordingZScore()]),
         ChannelConfig("saturation", ["SpO2"], preprocessors=[FiniteSignal()]),
-    ], sample_frequency=100, total_input="5s", resample_type=resample_type,
+    ], sample_frequency=100, offset_right="5s", resample_type=resample_type,
         prepare_channels=reference if mapped else None, input_channels=["reference", "saturation"] if mapped else None)
     with EDFCache(max_patients=2, directory=tmp_path / "cache") if cached else nullcontext() as cache:
         data.set_edf_cache(cache)
@@ -616,16 +617,16 @@ def test_mixed_read_modes_align_before_fitting_processing_and_mapping(tmp_path, 
         assert file.preprocessors[("digital", "A")][0].length == file.preprocessors[("saturation", "SpO2")][0].length
         for offset in (0, 3):
             start = file.start_date + pd.Timedelta(seconds=offset)
-            raw = data.read_channels(file, start, start + data.total_input, data.select_channels(file.channels))
+            raw = data.read_channels(file, start, start + data.window_size, data.select_channels(file.channels))
             physical, physical_units = raw["physical"]
             digital, digital_units = raw["digital"]
             pd.testing.assert_index_equal(physical.index, digital.index)
             assert np.isfinite(physical.to_numpy()).all() and np.isfinite(digital.to_numpy()).all()
             assert physical_units == {"SpO2": "%"} and digital_units == {"A": "counts"}
             # Negative EDF gain changes the digital polarity, not its calibration.
-            calibrated = file.get_x(start, start + data.total_input, 100, resample_type, channels=["A"], cache=cache)
+            calibrated = file.get_x(start, start + data.window_size, 100, resample_type, channels=["A"], cache=cache)
             np.testing.assert_allclose(calibrated.A, digital.A * (100 / 32767), atol=1e-5)
-            saturation = file.get_x(start, start + data.total_input, 100, resample_type, channels=["SpO2"], cache=cache)
+            saturation = file.get_x(start, start + data.window_size, 100, resample_type, channels=["SpO2"], cache=cache)
             np.testing.assert_allclose(physical.SpO2.iloc[:len(saturation)], saturation.SpO2, atol=1e-5)
             if resample_type == "nearest":
                 assert len(saturation) == 494 and len(physical) == 497
@@ -668,7 +669,7 @@ def test_alias_fallback_keeps_the_shared_grid_before_mapping(tmp_path, reference
         assert np.isfinite(reference).all() and np.isfinite(fallback).all()
         return {"output": (reference - fallback, "relative")}
 
-    data = UnlabelledDataset(channels=[ChannelConfig("reference", ["reference"]), ChannelConfig("signal", ["reject", "fallback"], read_mode={"reject": "physical", "fallback": "digital"}, preprocessors={"reject": [reject], "fallback": []})], sample_frequency=100, total_input="5s", prepare_channels=difference, input_channels=["output"], group_sampling_strategy="first")
+    data = UnlabelledDataset(channels=[ChannelConfig("reference", ["reference"]), ChannelConfig("signal", ["reject", "fallback"], read_mode={"reject": "physical", "fallback": "digital"}, preprocessors={"reject": [reject], "fallback": []})], sample_frequency=100, offset_right="5s", prepare_channels=difference, input_channels=["output"], group_sampling_strategy="first")
     file = data.prepare_patient(path, raise_errors=True)
     assert data.get_item(file, file.start_date)["data"].shape == (500, 1)
 
@@ -689,7 +690,7 @@ def test_window_processors_see_actual_samples_before_final_padding_or_truncation
         calls.append(len(values))
         return values - values.mean(), unit
 
-    data = UnlabelledDataset(channels=[ChannelConfig("signal", ["A"], preprocessors=[center])], sample_frequency=1, total_input="5s")
+    data = UnlabelledDataset(channels=[ChannelConfig("signal", ["A"], preprocessors=[center])], sample_frequency=1, offset_right="5s")
     start = pd.Timestamp("2024-01-01")
     frame = pd.DataFrame({"A": np.arange(length, dtype=float)}, index=pd.date_range(start, periods=length, freq="1s"))
     file = EDFFile(channels=["A"], path="recording.edf", start_date=start, preprocessors={("signal", "A"): [center]})
@@ -771,7 +772,7 @@ def test_final_callback_runs_after_processors_and_before_padding_or_truncation()
         np.testing.assert_allclose(values[:, 0], [-1., 0., 1.])
         return {"output": (values ** 2, unit)}
 
-    data = UnlabelledDataset(channels=[ChannelConfig("source", ["A"], preprocessors=[WindowCenter()])], sample_frequency=1, total_input="5s", prepare_channels=square, input_channels=["output"])
+    data = UnlabelledDataset(channels=[ChannelConfig("source", ["A"], preprocessors=[WindowCenter()])], sample_frequency=1, offset_right="5s", prepare_channels=square, input_channels=["output"])
     start = pd.Timestamp("2024-01-01")
     frame = pd.DataFrame({"A": [1., 2., 3.]}, index=pd.date_range(start, periods=3, freq="1s"))
     file = EDFFile(channels=["A"], path="recording.edf", start_date=start, preprocessors={("source", "A"): [WindowCenter()]})
@@ -780,7 +781,7 @@ def test_final_callback_runs_after_processors_and_before_padding_or_truncation()
 
 
 def test_final_callback_can_shorten_values_before_padding():
-    data = UnlabelledDataset(channels=[ChannelConfig("source", ["A"])], sample_frequency=1, total_input="5s", prepare_channels=lambda channels: {"output": (channels["source"][0][:3], "uV")}, input_channels=["output"])
+    data = UnlabelledDataset(channels=[ChannelConfig("source", ["A"])], sample_frequency=1, offset_right="5s", prepare_channels=lambda channels: {"output": (channels["source"][0][:3], "uV")}, input_channels=["output"])
     start = pd.Timestamp("2024-01-01")
     frame = pd.DataFrame({"A": [1., 2., 3., 4., 5.]}, index=pd.date_range(start, periods=5, freq="1s"))
     file = EDFFile(channels=["A"], path="recording.edf", start_date=start, preprocessors={("source", "A"): []})

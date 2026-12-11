@@ -233,7 +233,7 @@ def test_dataset_initialization_filters_each_precomputed_partition(monkeypatch):
 
 def write_numpy_cache(path, patients):
     path.mkdir()
-    metadata = {"sample_frequency": 100, "resample_type": "nearest", "total_input": "30s", "stride": "30s", "classes": ["wake", "rem"], "input_channels": ["eeg"]}
+    metadata = {"sample_frequency": 100, "resample_type": "nearest", "offset_left": "0s", "offset_right": "30s", "stride": "30s", "classes": ["wake", "rem"], "input_channels": ["eeg"]}
     (path / "meta.json").write_text(json.dumps(metadata))
     np.save(path / "data.npy", np.zeros((len(patients), 3000, 1), dtype=np.float32))
     np.save(path / "target.npy", np.tile(np.array([[1.0, 0.0]], dtype=np.float32), (len(patients), 1)))

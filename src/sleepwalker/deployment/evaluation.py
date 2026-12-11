@@ -112,7 +112,7 @@ def validate_dataset_entry(entry: Mapping[str, Any]) -> None:
 
 def build_explicit_dataset(spec: Mapping[str, Any]):
     """Construct YAML preprocessing directly; never inherit package settings."""
-    required = {"name", "channels", "sample_frequency", "total_input", "stride", "resample_type"}
+    required = {"name", "channels", "sample_frequency", "offset_left", "offset_right", "stride", "resample_type"}
     missing = sorted(required - set(spec))
     if missing:
         raise ValueError(f"Evaluation dataset must explicitly specify {missing}.")

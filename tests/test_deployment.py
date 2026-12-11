@@ -39,7 +39,7 @@ def make_dataset(*, unit: str | None = "uV", correction=(), preprocessors=()):
     return UnlabelledDataset(
         channels=[ChannelConfig('EEG', ['EEG'], preprocessors=list(correction) + ([] if unit is None else [ConvertUnit(unit)]) + list(preprocessors))],
         sample_frequency=10,
-        total_input="60s",
+        offset_right="60s",
         stride="60s",
     )
 
@@ -117,7 +117,7 @@ def test_package_roundtrip_preserves_contract_manifest_and_weights(tmp_path):
     loaded = PackagedModel.load(path)
     manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
 
-    assert manifest["format_version"] == "sleepwalker-packaged-model-v2"
+    assert manifest["format_version"] == "sleepwalker-packaged-model-v3"
     assert manifest["input_channels"] == ["EEG"]
     assert manifest["output_contract"] == SINGLE_CONTRACT
     assert manifest["capabilities"] == ["classification"]
@@ -136,7 +136,7 @@ def test_loading_old_package_format_fails_explicitly(tmp_path):
 
 
 def test_packaging_discards_label_pipeline(tmp_path):
-    labelled = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, total_input="60s", annotation_labels=['desaturation'], prepare_events=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
+    labelled = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, offset_right="60s", annotation_labels=['desaturation'], prepare_events=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
     packaged = save_packaged_model(tmp_path / "package", name="tiny", task="unit-test", model=MeanClassifier(), output_contract=SINGLE_CONTRACT, dataset=labelled)
 
     assert isinstance(packaged.dataset, UnlabelledDataset)
@@ -146,8 +146,8 @@ def test_packaging_discards_label_pipeline(tmp_path):
 
 
 def test_packaging_requires_explicit_component_of_multidataset(tmp_path):
-    first = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, total_input="60s", annotation_labels=['desaturation'], prepare_events=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
-    second = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, total_input="60s", annotation_labels=['desaturation'], prepare_events=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
+    first = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, offset_right="60s", annotation_labels=['desaturation'], prepare_events=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
+    second = HSP(channels=[ChannelConfig('EEG', ['EEG'], preprocessors=[ConvertUnit('uV')])], sample_frequency=10, offset_right="60s", annotation_labels=['desaturation'], prepare_events=partial(map_events, mapping={'desaturation': 'desaturation'}, remove_unmapped=True))
     first.initialized = True
     second.initialized = True
 

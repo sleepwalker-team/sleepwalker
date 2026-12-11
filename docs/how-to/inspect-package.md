@@ -33,7 +33,7 @@ dataset = package.dataset
 
 print("channels:", dataset.get_input_channels())
 print("sampling frequency:", dataset.sample_frequency)
-print("window duration:", dataset.total_input)
+print("window duration:", dataset.window_size)
 print("window stride:", dataset.stride)
 print("resampling:", dataset.resample_type)
 print("channel processing:", [(channel.logical_name, channel.preprocessors) for channel in dataset.channels])

@@ -45,7 +45,7 @@ class SpanExpert(BaseModel, ClassifierModel):
 
 
 def package(name, model, *, span, offset="0s"):
-    dataset = UnlabelledDataset(channels=[ChannelConfig(name, ["EEG"])], sample_frequency=10, total_input=f"{model.ts_len * 100}ms", stride=span)
+    dataset = UnlabelledDataset(channels=[ChannelConfig(name, ["EEG"])], sample_frequency=10, offset_right=f"{model.ts_len * 100}ms", stride=span)
     return PackagedModel(
         name=name,
         task=name,
@@ -64,7 +64,7 @@ def two_expert_package(regime, context_init_std=0.1):
     target_model = SpanExpert(40, ["no", "yes"], 4)
     packages = {name: package(name, model, span="4s") for name, model in [("source", source_model), ("target", target_model)]}
     outputs = {name: output(p.model.classes, 4, "1s") for name, p in packages.items()}
-    base = UnlabelledDataset(channels=[], sample_frequency=1, total_input="4s", stride="4s")
+    base = UnlabelledDataset(channels=[], sample_frequency=1, offset_right="4s", stride="4s")
     return compose_experts(take_ownership=True, packages=packages, dataset=base, regime=regime, context_init_std=context_init_std, output_contract={'type': 'multitask', 'tasks': outputs})
 
 
@@ -118,7 +118,7 @@ def test_common_prediction_envelope_schedules_minimum_native_calls():
     desaturation = SpanExpert(800, ["no", "yes"], 8)
     packages = {"sleep": package("sleep", sleep, span="30s", offset="25s"), "desaturation": package("desaturation", desaturation, span="80s")}
     outputs = {"sleep": output(sleep.classes, 1, "30s", "25s"), "desaturation": output(desaturation.classes, 8, "10s")}
-    base = UnlabelledDataset(channels=[], sample_frequency=1, total_input="80s", stride="80s")
+    base = UnlabelledDataset(channels=[], sample_frequency=1, offset_right="80s", stride="80s")
     composition = compose_experts(take_ownership=True, packages=packages, dataset=base, regime='frozen', context_init_std=0, output_contract={'type': 'multitask', 'tasks': outputs})
     model = composition.model
     outputs = model({name: torch.randn(*shape) for name, shape in model.input_spec()[0].items()})
@@ -131,9 +131,9 @@ def test_common_prediction_envelope_schedules_minimum_native_calls():
 
 def test_paired_dataset_prepares_shared_signal_contract_once():
     start = pd.Timestamp("2024-01-01")
-    base = UnlabelledDataset(channels=[], sample_frequency=1, total_input="4s", stride="1s")
-    source = UnlabelledDataset(channels=[ChannelConfig("signal", ["EEG"])], sample_frequency=10, total_input="4s", stride="1s")
-    target = UnlabelledDataset(channels=[ChannelConfig("signal", ["EEG"])], sample_frequency=10, total_input="4s", stride="2s", prepare_sample=lambda **kwargs: kwargs)
+    base = UnlabelledDataset(channels=[], sample_frequency=1, offset_right="4s", stride="1s")
+    source = UnlabelledDataset(channels=[ChannelConfig("signal", ["EEG"])], sample_frequency=10, offset_right="4s", stride="1s")
+    target = UnlabelledDataset(channels=[ChannelConfig("signal", ["EEG"])], sample_frequency=10, offset_right="4s", stride="2s", prepare_sample=lambda **kwargs: kwargs)
     calls = []
 
     def initialize(dataset, name, end):
@@ -157,9 +157,9 @@ def test_paired_dataset_prepares_shared_signal_contract_once():
 
 def test_paired_dataset_loads_overlapping_identical_samples_once():
     start = pd.Timestamp("2024-01-01")
-    base = UnlabelledDataset(channels=[], sample_frequency=1, total_input="4s", stride="1s")
-    source = UnlabelledDataset(channels=[ChannelConfig("signal", ["EEG"])], sample_frequency=10, total_input="4s", stride="1s")
-    target = UnlabelledDataset(channels=[ChannelConfig("signal", ["EEG"])], sample_frequency=10, total_input="4s", stride="2s")
+    base = UnlabelledDataset(channels=[], sample_frequency=1, offset_right="4s", stride="1s")
+    source = UnlabelledDataset(channels=[ChannelConfig("signal", ["EEG"])], sample_frequency=10, offset_right="4s", stride="1s")
+    target = UnlabelledDataset(channels=[ChannelConfig("signal", ["EEG"])], sample_frequency=10, offset_right="4s", stride="2s")
     file = EDFFile(channels=["EEG"], path="patient.edf", start_date=start, end_date=start + pd.Timedelta("20s"), length=10)
     calls = []
 
@@ -178,9 +178,9 @@ def test_paired_dataset_loads_overlapping_identical_samples_once():
 
 def test_paired_dataset_batch_fetch_shares_patient_envelope():
     start = pd.Timestamp("2024-01-01")
-    base = UnlabelledDataset(channels=[], sample_frequency=1, total_input="4s", stride="1s")
-    source = UnlabelledDataset(channels=[ChannelConfig("signal", ["EEG"])], sample_frequency=10, total_input="4s", stride="1s")
-    target = UnlabelledDataset(channels=[ChannelConfig("signal", ["EEG"])], sample_frequency=10, total_input="4s", stride="2s")
+    base = UnlabelledDataset(channels=[], sample_frequency=1, offset_right="4s", stride="1s")
+    source = UnlabelledDataset(channels=[ChannelConfig("signal", ["EEG"])], sample_frequency=10, offset_right="4s", stride="1s")
+    target = UnlabelledDataset(channels=[ChannelConfig("signal", ["EEG"])], sample_frequency=10, offset_right="4s", stride="2s")
     file = EDFFile(channels=["EEG"], path="patient.edf", start_date=start, end_date=start + pd.Timedelta("20s"), start_offsets=torch.tensor([0, 1]).numpy(), length=2)
     calls = []
 
@@ -221,7 +221,7 @@ def cross_cohort_composition(tmp_path):
         output.update(default=output["classes"][0], percentage=0.5, soft_boundaries=False)
     manifest = tmp_path / "files.yml"
     manifest.write_text(yaml.safe_dump({"files": [str(DATA / "signals_01.edf")]}))
-    reference = {"name": "sleepwalker.datasets.SyntheticDataset.SyntheticDataset", "channels": [], "sample_frequency": 1, "total_input": "4s", "stride": "4s", "resample_type": "nearest", "annotation_labels": ['on', 'yes'], "prepare_events": {"name": "sleepwalker.training.callbacks.map_events", "mapping": {'wake': 'on', 'n1': 'yes', 'n2': 'on', 'n3': 'yes', 'rem': 'on'}}}
+    reference = {"name": "sleepwalker.datasets.SyntheticDataset.SyntheticDataset", "channels": [], "sample_frequency": 1, "offset_left": "0s", "offset_right": "4s", "stride": "4s", "resample_type": "nearest", "annotation_labels": ['on', 'yes'], "prepare_events": {"name": "sleepwalker.training.callbacks.map_events", "mapping": {'wake': 'on', 'n1': 'yes', 'n2': 'on', 'n3': 'yes', 'rem': 'on'}}}
     specs = {task: {**reference, "sample_frequency": 10, "channels": [{'logical_name': task, 'physical_names': ['EEG'], 'read_mode': 'physical', 'preprocessors': [{'name': 'sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit', 'target': 'uV'}]}]} for task in ("source", "target")}
     entry = {"label": "external", "files": str(manifest), "reference": reference, "datasets": specs}
     return packaged, entry
@@ -286,7 +286,7 @@ def test_composition_cli_checkpoint_retains_inputs_without_reloading_expert_pack
     task_config = {name: {'classes': spec['classes'], 'sequence_len': 4, 'step': '1s', 'offset': '0s', 'default': spec['classes'][0], 'loss_function': 'torch.nn.functional.cross_entropy'} for name, spec in outputs.items()}
     config = {
         "output_contract": {"type": "multitask", "tasks": outputs},
-        "data": {"name": "sleepwalker.datasets.UnlabelledDataset.UnlabelledDataset", "channels": [], "sample_frequency": 1, "total_input": "4s", "stride": "4s", "files": {}},
+        "data": {"name": "sleepwalker.datasets.UnlabelledDataset.UnlabelledDataset", "channels": [], "sample_frequency": 1, "offset_left": "0s", "offset_right": "4s", "stride": "4s", "files": {}},
         "model": {"name": "sleepwalker.deployment.composition.compose_experts", "packages": paths, "regime": "joint"},
         "trainer": {"name": "sleepwalker.trainer.MultiLabelTrainer.MultiLabelTrainer", "task_losses": {name: {"loss_function": "torch.nn.functional.cross_entropy"} for name in outputs}, "epochs": 1, "device": "cpu", "optimizer": {"name": "torch.optim.Adam", "lr": 0.001}},
         "run": {"experiment_name": "stack", "batch_size": 2, "n_samples": 2, "num_workers_dataloader": 0},
@@ -327,3 +327,14 @@ def test_paired_package_rejects_changed_offsets_even_with_matching_shapes():
     assert wrong.input_spec() == composition.dataset.input_spec()
     with pytest.raises(ValueError, match="native input offsets"):
         composition.assert_compatible(wrong)
+
+
+def test_composition_schedules_expert_anchors_with_different_left_extents():
+    packages = {name: package(name, SpanExpert(40, ["off", "on"], 4), span="4s") for name in ["a", "b"]}
+    for expert in packages.values():
+        expert.dataset.offset_left = pd.Timedelta("0.5s")
+        expert.dataset.offset_right = pd.Timedelta("3.5s")
+    base = UnlabelledDataset(channels=[], sample_frequency=1, offset_left="1s", offset_right="3s", stride="4s")
+    outputs = {name: output(["off", "on"], 4, "1s") for name in packages}
+    composition = compose_experts(take_ownership=True, packages=packages, dataset=base, regime="frozen", output_contract={"type": "multitask", "tasks": outputs})
+    assert composition.dataset.input_offsets == {"a": [-500_000_000], "b": [-500_000_000]}

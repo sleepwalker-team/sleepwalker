@@ -100,7 +100,7 @@ def classifier(estimator=None, encoder=None):
 
 
 def inference_dataset():
-    return UnlabelledDataset(channels=[ChannelConfig("signal", ["signal"])], sample_frequency=2, total_input="1s", stride="1s")
+    return UnlabelledDataset(channels=[ChannelConfig("signal", ["signal"])], sample_frequency=2, offset_right="1s", stride="1s")
 
 
 @pytest.mark.parametrize("disk", [False, True])
@@ -236,7 +236,7 @@ def test_native_gradient_then_batch_export_and_resume_without_source_package(tmp
     data = {
         "name": "sleepwalker.datasets.SyntheticDataset.SyntheticDataset",
         "channels": [{"logical_name": "signal", "physical_names": ["EEG"], "preprocessors": [{"name": "sleepwalker.datasets.normalizer.ConvertUnit.ConvertUnit", "target": "uV"}]}],
-        "sample_frequency": 2, "total_input": "1s", "stride": "1s", "annotation_labels": classes,
+        "sample_frequency": 2, "offset_left": "0s", "offset_right": "1s", "stride": "1s", "annotation_labels": classes,
         "prepare_target": {"name": "sleepwalker.trainer.utils.targets.prepare_target"},
         "files": {"train": [str(fixture / "signals_01.edf")], "validation": [str(fixture / "signals_02.edf")], "test": [str(fixture / "signals_03.edf")]},
         "num_workers": 0, "strict": True,
@@ -250,7 +250,7 @@ def test_native_gradient_then_batch_export_and_resume_without_source_package(tmp
         monkeypatch.setattr(driven_module, "EfficientNetV2Branch", TinyTemporalBranch)
         classes = ["regular", "respiratory_event"]
         tasks = {name: {'classes': classes, 'default': 'regular', 'sequence_len': 1, 'step': '30s', 'percentage': 1 / 60, 'loss_function': 'torch.nn.functional.cross_entropy', 'offset': '0s'} for name in ["abd", "spo2_0", "spo2_10", "spo2_15", "spo2_20", "spo2_25"]}
-        data.update(sample_frequency=2, total_input="55s", stride="15s", annotation_labels=["sleep", "respiratory_event"], output_classes=classes)
+        data.update(sample_frequency=2, offset_right="55s", stride="15s", annotation_labels=["sleep", "respiratory_event"], output_classes=classes)
         data["channels"].append({"logical_name": "spo2", "physical_names": ["EEG"]})
         data["prepare_events"] = {"name": "sleepwalker.training.callbacks.map_events", "mapping": {"wake": "sleep", "n1": "sleep", "n2": "sleep", "n3": "sleep", "rem": "respiratory_event"}}
         data["prepare_target"] = {"name": "sleepwalker.trainer.utils.targets.prepare_target"}

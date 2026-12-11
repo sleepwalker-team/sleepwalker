@@ -12,6 +12,7 @@ import pandas as pd
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from jaxtyping import Float
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 from sleepwalker.models.preprocessors.Normalize import Normalize
@@ -24,7 +25,7 @@ class Attention(nn.Module):
         super().__init__()
         self.att_weight = nn.Parameter(torch.randn(input_size))
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:  # x: (N, T, D)
+    def forward(self, x: Float[torch.Tensor, "batch time width"]) -> Float[torch.Tensor, "batch width"]:  # x: (N, T, D)
         scores = torch.tanh(x) @ self.att_weight  # (N, T)
         alpha = F.softmax(scores, dim=1)          # (N, T)
         return torch.sum(x * alpha.unsqueeze(-1), dim=1)  # (N, D)
@@ -47,7 +48,7 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
     def __init__(
         self,
         *,
-        n_channels=None,  # noqa: ANN001
+        n_channels: int | None = None,
         n_features: int | None = None,
         ts_len: int,
         classes: list[str] | None = None,
@@ -135,7 +136,7 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
         else:
             self.classifier_layer = None
 
-    def lin_tri_filter_shape(self, nfilt: int, nfft: int, samplerate: int, lowfreq: int = 0, highfreq=None) -> np.ndarray:  # noqa: ANN001
+    def lin_tri_filter_shape(self, nfilt: int, nfft: int, samplerate: int, lowfreq: int = 0, highfreq: float | None = None) -> Float[np.ndarray, "freq filters"]:
         """
         Generates a triangular filter bank matrix for feature extraction in the frequency domain.
 
@@ -180,7 +181,7 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
     #         # Cannot call super().forward here, because during warmup phase the shapes do not match anymore (i.e. batch size is wrong)
     #         return self._forward(x, **kwargs)
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: Float[torch.Tensor, "batch_steps freq frames channels"]) -> Float[torch.Tensor, "batch features"]:
         """Compute hierarchical recurrent features from spectrogram inputs."""
         # --- Filterbanks ---
         D = x.shape[-1]
@@ -223,7 +224,7 @@ class SeqSleepNet(BaseModel, EmbeddingModel, ClassifierModel):
             {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels},
         )
 
-    def compute(self, x: torch.Tensor) -> torch.Tensor:
+    def compute(self, x: Float[torch.Tensor, "batch_steps freq frames channels"]) -> Float[torch.Tensor, "batch steps classes"]:
         features = self.encode(x)
         if self.classifier_layer is None or self.classes is None:
             raise ValueError("SeqSleepNet classification requires classes to be set.")

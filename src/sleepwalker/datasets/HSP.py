@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import multiprocessing
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from os.path import basename
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from sleepwalker.datasets.events import SLEEP_STAGE_LABELS
@@ -332,7 +333,7 @@ def get_hsp_annotation_label_counts(annotation_path: str | Path) -> dict[str, in
     return df["Label"].value_counts().sort_index().astype(int).to_dict()  # pyright: ignore[reportReturnType]
 
 
-def hsp_normalizer(channel_name: str, sample_frequency: float):  # noqa: ANN201
+def hsp_normalizer(channel_name: str, sample_frequency: float) -> Callable[..., Any] | None:
     """Return a convenience normalizer for an HSP channel.
 
     The defaults below mirror the pragmatic Ruhrlandklinik helper: EEG/EOG use
@@ -381,7 +382,7 @@ def hsp_group_name(subgroup: str, grouped: bool) -> str | None:
         return "Pulse"
     return None
 
-def correct_hsp_saturation(values, *, unit: str | None, is_recording):  # noqa: ANN001, ANN201
+def correct_hsp_saturation(values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple[np.ndarray, str | None]:
     """Correct the known HSP saturation microvolt label to percent.
 
     Local HSP EDF inspection found SaO2/SpO2 percentage samples labelled uV.
@@ -398,9 +399,9 @@ def get_preprocessors(
     channel_name: str,
     group_name: str | None,
     normalize: bool,
-    override_normalize: dict[str, object | None] | None,
+    override_normalize: Mapping[str, Callable[..., Any] | None] | None,
     sample_frequency: float,
-) -> list:
+) -> list[Callable[..., Any]]:
     """Resolve the effective normalizer for one HSP channel."""
     value = hsp_normalizer(channel_name, sample_frequency) if normalize else None
     if override_normalize is not None:
@@ -409,7 +410,7 @@ def get_preprocessors(
         elif group_name is not None and group_name in override_normalize:
             value = override_normalize[group_name]
     target = "%" if channel_name in HSP_CHANNEL_GROUPS["spo2"] else "uV"
-    correction = [correct_hsp_saturation] if channel_name in HSP_CHANNEL_GROUPS["spo2"] else []
+    correction: list[Callable[..., Any]] = [correct_hsp_saturation] if channel_name in HSP_CHANNEL_GROUPS["spo2"] else []
     return correction + [ConvertUnit(target)] + ([] if value is None else [value])
 
 
@@ -418,7 +419,7 @@ def get_channels(
     grouped: bool,
     normalize: bool,
     sample_frequency: float,
-    override_normalize: dict[str, object | None] | None = None,
+    override_normalize: Mapping[str, Callable[..., Any] | None] | None = None,
 ) -> list[ChannelConfig]:
     """Build HSP channel configurations from groups and/or channel names.
 

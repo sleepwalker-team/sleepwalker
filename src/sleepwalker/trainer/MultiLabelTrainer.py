@@ -12,6 +12,8 @@ from typing import Any
 
 import numpy as np
 import torch
+from jaxtyping import Int
+from torch.utils.data import DataLoader
 
 from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.metrics import (
@@ -71,8 +73,8 @@ class MultiLabelTrainer(BaseTrainer):
         self,
         epochs: int,
         optimizer: Callable[[torch.nn.Module], torch.optim.Optimizer],
-        output_contract: dict,
-        task_losses: dict[str, dict],
+        output_contract: dict[str, Any],
+        task_losses: dict[str, dict[str, Any]],
         condition_task: str | None = None,
         condition_labels: list[str] | None = None,
         conditioned_tasks: list[str] | None = None,
@@ -153,7 +155,7 @@ class MultiLabelTrainer(BaseTrainer):
             self.task_loss_functions[task] = self.task_losses[task]["loss_function"]
             self.task_loss_weights[task] = float(self.task_losses[task].get("task_weight", 1))
 
-    def warmup_trainer(self, data_loader: Any, device: str = "cuda") -> None:
+    def warmup_trainer(self, data_loader: DataLoader, device: str = "cuda") -> None:
         """Reuse/estimate training counts, configure losses and bind balancing."""
         tasks_needing_counts = [
             task
@@ -187,7 +189,7 @@ class MultiLabelTrainer(BaseTrainer):
         if self.balance_batches:
             if any(count <= 0 for counts in class_cnts.values() for count in counts.values()):
                 raise ValueError("Balancing requires observed training examples from every class.")
-            pending = [data_loader.dataset]
+            pending: list[Any] = [data_loader.dataset]
             while pending:
                 dataset = pending.pop()
                 if hasattr(dataset, "base"):
@@ -254,7 +256,7 @@ class MultiLabelTrainer(BaseTrainer):
         if len(blocks) > 0:
             logger.info(render_confusion_table_grid(blocks, header=f"{mode.upper()} confusion matrices"))
 
-    def run_epoch(self, loader: Any, opt: torch.optim.Optimizer | None, model: Any, prefix: str = "", lr_scheduler: torch.optim.lr_scheduler.LRScheduler | None = None) -> tuple:  # noqa: C901
+    def run_epoch(self, loader: DataLoader, opt: torch.optim.Optimizer | None, model: torch.nn.Module, prefix: str = "", lr_scheduler: torch.optim.lr_scheduler.LRScheduler | None = None) -> tuple[float, dict[str, Int[np.ndarray, "_ _"]]]:  # noqa: C901
         """Run one train, validation, or test epoch for a multitask model.
 
         Args:
@@ -391,7 +393,7 @@ class MultiLabelTrainer(BaseTrainer):
 
             self.steps[mode] += 1
             logger.progress_status(desc)
-            logger.progress_advance(loader.batch_size)
+            logger.progress_advance(loader.batch_size or 1)
             if lr_scheduler is not None:
                 lr_scheduler.step()
 

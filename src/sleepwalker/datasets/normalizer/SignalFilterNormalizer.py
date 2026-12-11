@@ -49,7 +49,7 @@ class SignalFilterNormalizer(Normalizer):
         notch_freq: float | None = None,
         band_order: int = 4,
         notch_q: int = 30,
-        clip_range: tuple | None = None,
+        clip_range: tuple[float, float] | None = None,
         normalize: bool = True,
         mean: float = 0.0,
         std: float = 1.0,

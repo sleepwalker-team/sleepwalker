@@ -125,7 +125,7 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
     def format_int(x: int, width: int) -> str:
         return f"{x:<{width}}"[:width]
 
-    def load_edf(path: str):  # noqa: ANN202
+    def load_edf(path: str) -> dict[str, Any]:
         fields = {}
         with open(path, "rb") as f:
             fields["version"] = f.read(8).decode()
@@ -141,7 +141,7 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
             fields["num_signals"] = ns
 
             # signal headers
-            def read_block(size: int):  # noqa: ANN202
+            def read_block(size: int) -> list[str]:
                 return [f.read(size).decode() for _ in range(ns)]
 
             fields["sig_label"] = read_block(16)
@@ -173,7 +173,7 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
 
         return fields
 
-    def save_edf(path: str, fields) -> None:  # noqa: ANN001
+    def save_edf(path: str, fields: dict[str, Any]) -> None:
         with open(path, "wb") as f:
             for x in [
                 "version",
@@ -216,7 +216,7 @@ def fix_edf_header(path_in: str, path_out: str | None = None, dry: bool = False)
             logger.info(str(e))
             return False
 
-    def try_fix_via_mne(path: str, path_out) -> bool | None:  # noqa: ANN001
+    def try_fix_via_mne(path: str, path_out: str) -> bool | None:
         try:
             raw = mne.io.read_raw_edf(path, preload=False, verbose="ERROR")
             raw.export(path_out, fmt="edf", physical_range=(-32768, 32767), verbose="ERROR", overwrite=True)

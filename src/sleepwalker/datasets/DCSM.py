@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+from pathlib import Path
 
 import requests
 from tqdm import tqdm
@@ -524,7 +525,7 @@ files = {
 
 DCSM_URL = "https://sid.erda.dk/share_redirect/fUH3xbOXv8/"
 
-def validate_sha256(local_path, sha256: str):  # noqa: ANN001, ANN201
+def validate_sha256(local_path: str | Path, sha256: str) -> bool:
     file_hash = hashlib.sha256()
     with open(local_path, "rb") as in_f:
         for chunk in iter(lambda: in_f.read(512 * file_hash.block_size), b''):

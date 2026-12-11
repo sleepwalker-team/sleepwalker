@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 import torch
 from torch.optim.lr_scheduler import CyclicLR, OneCycleLR
+from torch.utils.data import DataLoader
 
 from sleepwalker.trainer.utils.disk import CloudpickleAdapter, load_checkpoint
 from sleepwalker.training.loader import build_warmup_loader
@@ -55,7 +56,7 @@ def restore_rng_state(state: dict[str, Any]) -> None:
         torch.cuda.set_rng_state_all(state["cuda"])
 
 
-def build_lr_scheduler(lr_scheduler_fn: Callable | None, optimizer: torch.optim.Optimizer, epochs: int, steps_per_epoch: int) -> tuple:
+def build_lr_scheduler(lr_scheduler_fn: Callable[..., torch.optim.lr_scheduler.LRScheduler] | None, optimizer: torch.optim.Optimizer, epochs: int, steps_per_epoch: int) -> tuple[torch.optim.lr_scheduler.LRScheduler | None, bool]:
     """Build a scheduler once and supply missing training-length arguments."""
     if lr_scheduler_fn is None:
         return None, False
@@ -163,7 +164,7 @@ class BaseTrainer(ABC):
         return checkpoint_path
 
     @classmethod
-    def load_checkpoint(cls, path: str | os.PathLike, map_location=None) -> tuple:  # noqa: ANN001
+    def load_checkpoint(cls, path: str | os.PathLike, map_location: str | torch.device | None = None) -> tuple["BaseTrainer", torch.nn.Module]:
         """Return the validated trainer/model pair. disk.load_checkpoint also exposes metadata."""
         checkpoint = load_checkpoint(path, map_location)  # pyright: ignore[reportArgumentType]
         trainer, model = checkpoint["trainer"], checkpoint["model"]
@@ -193,7 +194,7 @@ class BaseTrainer(ABC):
             out.append(torch.from_numpy(sample_df.to_numpy()).to(x_device, dtype=x.dtype))
         return torch.stack(out, dim=0)
 
-    def warmup_preprocessor(self, model: Any, data_loader: Any, device: str = "cuda"):  # noqa: ANN201
+    def warmup_preprocessor(self, model: torch.nn.Module, data_loader: DataLoader, device: str = "cuda") -> torch.nn.Module:
         """Warm up model preprocessing steps that need streaming statistics.
 
         Args:
@@ -205,11 +206,11 @@ class BaseTrainer(ABC):
             The warmed model. The object is mutated in place.
         """
         if hasattr(model, "warmup_preprocessor"):
-            return model.warmup_preprocessor(data_loader, device)
+            return model.warmup_preprocessor(data_loader, device)  # pyright: ignore[reportCallIssue]
 
         model.to(device)
         total_batches = len(data_loader)
-        steps = model.preprocessors
+        steps = list(model.preprocessors)  # pyright: ignore[reportArgumentType]
         for idx, step in enumerate(steps):
             logger.progress_start(total_batches, desc=f" {idx}/{len(steps) - 1}", leave=True)
             if hasattr(step, "requires_warmup") and step.requires_warmup():
@@ -217,7 +218,7 @@ class BaseTrainer(ABC):
                     if batch is None:
                         continue
                     x = batch["data"].to(device)
-                    x = model.apply_preprocessors(x, idx)
+                    x = model.apply_preprocessors(x, idx)  # pyright: ignore[reportCallIssue]
                     step.update(x)
                     logger.progress_advance(1)
             else:
@@ -226,7 +227,7 @@ class BaseTrainer(ABC):
 
         return model
 
-    def warmup_trainer(self, data_loader: Any, device: str = "cuda") -> None:
+    def warmup_trainer(self, data_loader: DataLoader, device: str = "cuda") -> None:
         """Run trainer-specific warmup before optimization starts.
 
         Notes:
@@ -240,7 +241,7 @@ class BaseTrainer(ABC):
         if hasattr(sampler, "set_epoch"):
             sampler.set_epoch(epoch)
 
-    def test(self, model: Any, test_loader: Any) -> tuple:
+    def test(self, model: torch.nn.Module, test_loader: DataLoader) -> tuple[float, Any]:
         """Run evaluation on one prepared loader."""
         model.eval()
         logger.context("TEST")
@@ -250,7 +251,7 @@ class BaseTrainer(ABC):
         finally:
             logger.uncontext()
 
-    def fit(self, model: Any, train_loader: Any, val_loader: Any = None, *, checkpoint_metadata: dict[str, Any] | None = None) -> dict[str, Any]:  # noqa: C901
+    def fit(self, model: torch.nn.Module, train_loader: DataLoader, val_loader: DataLoader | None = None, *, checkpoint_metadata: dict[str, Any] | None = None) -> dict[str, Any]:  # noqa: C901
         """Initialize or continue this trainer's model and optimization state."""
         if len(train_loader) < 1:
             raise ValueError("Cannot train with an empty training loader.")
@@ -258,7 +259,7 @@ class BaseTrainer(ABC):
         self.validate_training_state(model)
         initializing = self.optimizer is None
         self.set_loader_epoch(train_loader, self.completed_epochs)
-        warmup_loader = build_warmup_loader(train_loader)
+        warmup_loader: Any = build_warmup_loader(train_loader)
         logger.context("Warmup trainer")
         try:
             # On resume, owners reuse saved statistics and rebind callbacks to
@@ -349,5 +350,5 @@ class BaseTrainer(ABC):
         return result
 
     @abstractmethod
-    def run_epoch(self, loader: Any, opt: torch.optim.Optimizer | None, model: Any, prefix: str = "", lr_scheduler: torch.optim.lr_scheduler.LRScheduler | None = None):  # noqa: ANN201
+    def run_epoch(self, loader: DataLoader, opt: torch.optim.Optimizer | None, model: torch.nn.Module, prefix: str = "", lr_scheduler: torch.optim.lr_scheduler.LRScheduler | None = None) -> tuple[float, Any]:
         raise NotImplementedError

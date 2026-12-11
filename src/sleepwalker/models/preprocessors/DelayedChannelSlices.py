@@ -4,6 +4,7 @@ import math
 from collections.abc import Sequence
 
 import torch
+from jaxtyping import Float
 from torch import nn
 
 
@@ -80,5 +81,5 @@ class DelayedChannelSlices(nn.Module):
             raise ValueError("DelayedChannelSlices input must contain only finite values.")
         return torch.stack([data[:, delay:delay + self.slice_samples, channel] for (channel, _), delay in zip(self.slices, self.delay_samples)], dim=-1)
 
-    def forward(self, data: torch.Tensor) -> torch.Tensor:
+    def forward(self, data: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch slice_time slices"]:
         return self.transform(data)

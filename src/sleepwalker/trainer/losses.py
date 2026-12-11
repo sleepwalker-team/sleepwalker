@@ -10,12 +10,13 @@ from typing import Any, Literal
 
 import numpy as np
 import torch
+from jaxtyping import Bool, Float
 from torch.utils.data import DataLoader
 
 from sleepwalker.utils import logger
 
 
-def dice_loss(pred, target, weight = None, epsilon: float = 1e-3):  # noqa: ANN001, ANN201
+def dice_loss(pred: Float[torch.Tensor, "batch classes *steps"], target: Float[torch.Tensor, "batch classes *steps"], weight: Float[torch.Tensor, " classes"] | None = None, epsilon: float = 1e-3) -> Float[torch.Tensor, ""]:
     """Compute a Dice-style loss for one-hot multiclass targets.
 
     Args:
@@ -80,13 +81,13 @@ def class_weights_for_loss(user_weights: dict[str, float], class_distribution: d
 
 
 def build_multilabel_task_masks(
-    y: torch.Tensor,
-    target_mask: torch.Tensor,
-    task_config: dict[str, dict],
+    y: Float[torch.Tensor, "batch tasks steps classes"],
+    target_mask: Bool[torch.Tensor, "batch tasks steps"],
+    task_config: dict[str, dict[str, Any]],
     condition_task: str | None = None,
     condition_labels: list[str] | None = None,
     conditioned_tasks: list[str] | None = None,
-) -> dict[str, Any]:
+) -> dict[str, Bool[torch.Tensor, "batch _"]]:
     """Build per-task step masks for multitask training.
 
     Args:
@@ -153,7 +154,7 @@ def build_multilabel_task_masks(
 
 def estimate_multilabel_class_cnts(
     loader: DataLoader,
-    task_config: dict[str, dict],
+    task_config: dict[str, dict[str, Any]],
     condition_task: str | None = None,
     condition_labels: list[str] | None = None,
     conditioned_tasks: list[str] | None = None,

@@ -43,7 +43,7 @@ def map_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, pati
     return transform(label_df, "primary annotations"), transform(label_extra_df, "alternate annotations")  # pyright: ignore[reportReturnType]
 
 
-def prepare_sleep_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, patient: str | None = None, *, mapping: dict[str, str], merge_labels: list[str] | tuple = (), exclude_on_wake: list[str] | tuple = (), touching_counts_as_overlap: bool = False, remove_unmapped: bool = True) -> tuple:
+def prepare_sleep_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, patient: str | None = None, *, mapping: dict[str, str], merge_labels: Sequence[str] = (), exclude_on_wake: Sequence[str] = (), touching_counts_as_overlap: bool = False, remove_unmapped: bool = True) -> tuple[pd.DataFrame, pd.DataFrame | None]:
     """Merge, exclude on wake, then map each annotator's own physiological events.
 
     The same configured policy applies to both sources; evidence is never
@@ -59,14 +59,14 @@ def prepare_sleep_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | 
 
 
 def filter_and_trim_events(
-    label_df: pd.DataFrame,
+    label_df: pd.DataFrame | None,
     label_extra_df: pd.DataFrame | None,
     patient: str | None = None,
     *,
     min_seconds: float = 0,
     labels: Sequence[str] = (),
     keep_events: Sequence[str] | None = None,
-) -> tuple | None:
+) -> tuple[pd.DataFrame | None, pd.DataFrame | None] | None:
     """Remove short selected events and optionally trim to retained events."""
     minimum_duration = float(min_seconds)
     if minimum_duration < 0:

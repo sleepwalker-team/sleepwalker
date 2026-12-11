@@ -74,11 +74,6 @@ def test_grouped_multiclass_trainer_averages_repeats():
         def forward(self, x):
             return x.unsqueeze(1)
 
-    class Loader(list):
-        batch_size = 2
-        sampler = [0, 1]
-        dataset = type("Dataset", (), {})()
-
     batch = {
         "data": torch.tensor(
             [[[4.0, 0.0], [-2.0, 0.0]], [[0.0, 4.0], [0.0, -2.0]]]
@@ -87,7 +82,7 @@ def test_grouped_multiclass_trainer_averages_repeats():
             [[1.0, 0.0], [0.0, 1.0]]
         ).unsqueeze(1),
     }
-    loader = Loader([batch])
+    loader = DataLoader([{key: value[row] for key, value in batch.items()} for row in range(2)], batch_size=2)
     trainer = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, device='cpu', output_contract={'type': 'single-head-multiclass', 'classes': ['wake', 'rem'], 'sequence_len': 1, 'step': str(pd.to_timedelta('30s') / 1), 'offset': '0s'})
     trainer.steps = {"train": 0, "val": 0, "test": 0}
     trainer.epoch_step = 0
@@ -104,11 +99,6 @@ def test_multiclass_trainer_excludes_masked_sequence_steps():
         def forward(self, x):
             return x
 
-    class Loader(list):
-        batch_size = 1
-        sampler = torch.utils.data.SequentialSampler([0])
-        dataset = type("Dataset", (), {})()
-
     batch = {
         "data": torch.tensor([[[4.0, 0.0], [4.0, 0.0]]]),
         "target": torch.tensor([[[1.0, 0.0], [0.0, 1.0]]]),
@@ -118,7 +108,7 @@ def test_multiclass_trainer_excludes_masked_sequence_steps():
     trainer.steps = {"train": 0, "val": 0, "test": 0}
     trainer.epoch_step = 0
 
-    loss, cm = trainer.run_epoch(Loader([batch]), None, IdentityModel(), prefix="TEST")
+    loss, cm = trainer.run_epoch(DataLoader([{key: value[0] for key, value in batch.items()}], batch_size=1), None, IdentityModel(), prefix="TEST")
 
     assert loss >= 0
     assert cm.sum() == 1
@@ -234,7 +224,7 @@ def test_numpy_dataset_export_roundtrip(tmp_path):
 def test_multiclass_trainer_uses_configured_class_counts_without_loading_data(monkeypatch):
     trainer = MulticlassTrainer(epochs=1, optimizer=lambda model: torch.optim.SGD(model.parameters(), lr=0.1), loss_function=torch.nn.functional.cross_entropy, loss_mode='inverse', class_counts={'majority': 9.0, 'minority': 1.0}, device='cpu', output_contract={'type': 'single-head-multiclass', 'classes': ['majority', 'minority'], 'sequence_len': 1, 'step': str(pd.to_timedelta('30s') / 1), 'offset': '0s'})
     dataset = type("Dataset", (), {"get_classes": lambda self: ["majority", "minority"]})()
-    loader = type("Loader", (), {"dataset": dataset})()
+    loader = DataLoader(dataset)
     monkeypatch.setattr("sleepwalker.trainer.MulticlassTrainer.estimate_class_cnts", lambda current_loader: pytest.fail("configured counts must skip online estimation"))
 
     trainer.warmup_trainer(loader)

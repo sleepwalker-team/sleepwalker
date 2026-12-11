@@ -8,6 +8,7 @@ from pathlib import Path
 
 import torch
 import torch.nn as nn
+from jaxtyping import Float
 
 
 def resolve_checkpoint(model_name: str, *, url: str, sha256: str, checkpoint: str | Path | None = None, allow_download: bool = False) -> Path:
@@ -57,7 +58,7 @@ def resolve_checkpoint(model_name: str, *, url: str, sha256: str, checkpoint: st
 
 
 class SinusoidalPositionalEncoding(nn.Module):
-    def __init__(self, dim, max_len: int = 5000) -> None:  # noqa: ANN001
+    def __init__(self, dim: int, max_len: int = 5000) -> None:
         super().__init__()
         pe = torch.zeros(max_len, dim)
         position = torch.arange(0, max_len).unsqueeze(1).float()
@@ -71,18 +72,18 @@ class SinusoidalPositionalEncoding(nn.Module):
 
         self.register_buffer("pe", pe)
 
-    def forward(self, x: torch.Tensor):  # noqa: ANN201
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
         return x + self.pe[: x.size(1)].unsqueeze(0)
 
 class AttentionPooling(nn.Module):
-    def __init__(self, dim, attn_size, along_dimension: int = 1) -> None:  # noqa: ANN001
+    def __init__(self, dim: int, attn_size: int, along_dimension: int = 1) -> None:
         super().__init__()
         self.Wa = nn.Linear(dim, attn_size)
         self.ae = nn.Parameter(torch.randn(attn_size))
         self.ba = nn.Parameter(torch.zeros(attn_size))
         self.along_dimension = along_dimension
 
-    def forward(self, x: torch.Tensor):  # noqa: ANN201
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> tuple[Float[torch.Tensor, "batch width"], Float[torch.Tensor, "batch tokens"]]:
         a_t = torch.tanh(self.Wa(x) + self.ba)
         e_t = torch.matmul(a_t, self.ae)
         alpha = torch.softmax(e_t, dim=self.along_dimension)

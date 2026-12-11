@@ -9,6 +9,7 @@ here stays close to what is directly supported by code and tests.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import pandas as pd
@@ -69,7 +70,7 @@ RUHRLAND_QUALITY_CHANNELS = {
 }
 
 
-def ruhrland_normalizer(channel_name: str, sample_frequency: float):  # noqa: ANN201
+def ruhrland_normalizer(channel_name: str, sample_frequency: float) -> Callable[..., Any] | None:
     """Return a convenience normalizer for a Ruhrland channel.
 
     The mappings below are pragmatic defaults for current lab scripts. They
@@ -133,9 +134,9 @@ def get_preprocessors(
     channel_name: str,
     group_name: str | None,
     normalize: bool,
-    override_normalize: dict[str, object | None] | None,
+    override_normalize: Mapping[str, Callable[..., Any] | None] | None,
     sample_frequency: float,
-) -> list:
+) -> list[Callable[..., Any]]:
     """Resolve the effective normalizer for one Ruhrland channel.
 
     Exact channel overrides win over group overrides. When no override matches,
@@ -160,12 +161,12 @@ def get_preprocessors(
     return conversion + ([] if value is None else [value])
 
 
-def resolve_quality(  # noqa: ANN201
+def resolve_quality(
     channel_name: str,
     group_name: str | None,
     include_quality: bool,
     override_quality: dict[str, str | None] | None,
-):
+) -> str | None:
     """Resolve the effective quality channel for one Ruhrland channel.
 
     Exact channel overrides win over group overrides. When no override matches,
@@ -188,7 +189,7 @@ def get_channels(
     include_quality: bool,
     normalize: bool,
     sample_frequency: float,
-    override_normalize: dict[str, object | None] | None = None,
+    override_normalize: Mapping[str, Callable[..., Any] | None] | None = None,
     override_quality: dict[str, str | None] | None = None,
 ) -> list[ChannelConfig]:
     """Build Ruhrland channel configurations from groups and/or channel names.

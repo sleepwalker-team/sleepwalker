@@ -5,7 +5,7 @@
 <div align="center">
 
 [![Docs](https://img.shields.io/badge/docs-online-4c9aff?logo=readthedocs&logoColor=white)](https://sleepwalker-team.github.io/sleepwalker/)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
 [![Status: Research](https://img.shields.io/badge/status-research-orange)](https://github.com/sleepwalker-team/sleepwalker)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -165,7 +165,7 @@ flowchart LR
 
 ## Installation
 
-Sleepwalker requires Python 3.10 or newer. Clone the repository, create a virtual environment, and install the package:
+Sleepwalker requires Python 3.11 or newer. Clone the repository, create a virtual environment, and install the package:
 
 ```bash
 git clone https://github.com/sleepwalker-team/sleepwalker.git

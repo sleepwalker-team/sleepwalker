@@ -13,7 +13,7 @@ from torch.utils.data import SequentialSampler as TorchSequentialSampler
 class RandomSampler(TorchRandomSampler):
     """Avoid a full cohort permutation when selecting a smaller random pass."""
 
-    def __iter__(self):  # noqa: ANN204
+    def __iter__(self) -> Iterator[int]:
         if not self.replacement and self.num_samples < len(self.data_source):
             seed = int(torch.empty((), dtype=torch.int64).random_(generator=self.generator).item())
             yield from random.Random(seed).sample(range(len(self.data_source)), self.num_samples)
@@ -24,11 +24,11 @@ class RandomSampler(TorchRandomSampler):
 class SequentialSampler(TorchSequentialSampler):
     """Take every ``stride``-th index in order, at most ``num_samples`` of them."""
 
-    def __init__(self, data_source, *, num_samples: int | None = None, stride: int = 1) -> None:  # noqa: ANN001
+    def __init__(self, data_source: Any, *, num_samples: int | None = None, stride: int = 1) -> None:
         super().__init__(data_source)
         self.indices = range(0, len(data_source), stride)[:num_samples]
 
-    def __iter__(self):  # noqa: ANN204
+    def __iter__(self) -> Iterator[int]:
         return iter(self.indices)
 
     def __len__(self) -> int:

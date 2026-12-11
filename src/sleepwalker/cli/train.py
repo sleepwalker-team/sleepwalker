@@ -136,7 +136,7 @@ CONFIG_FIELDS = {"seed", "fold", "data", "output_contract", "model", "trainer", 
 DRY_RUN_PATIENTS = {"train": 30, "validation": 10, "test": 10}
 
 
-def build_dataset(entry: Mapping[str, Any], output_contract: dict[str, Any] | None = None):  # noqa: ANN201
+def build_dataset(entry: Mapping[str, Any], output_contract: dict[str, Any] | None = None) -> BaseDataset | NumpyDataset:
     """Build the dataset shown in one ``data`` entry."""
     spec = {key: value for key, value in entry.items() if key not in DATA_FIELDS}
     if "channels" in spec:
@@ -150,13 +150,13 @@ def build_dataset(entry: Mapping[str, Any], output_contract: dict[str, Any] | No
     return dataset
 
 
-def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: str | None = None, input_template=None) -> tuple:  # noqa: ANN001
+def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: str | None = None, input_template: BaseDataset | PairedDataset | None = None) -> tuple[list[Any], list[Any], list[tuple[str, Any]]]:
     """Load patient paths and initialize every train/validation/test dataset."""
     entries = config["data"] if isinstance(config["data"], list) else [config["data"]]
     train_datasets, validation_datasets, test_datasets = [], [], []
 
     for entry in entries:
-        template = build_dataset(entry, config.get("output_contract"))
+        template: Any = build_dataset(entry, config.get("output_contract"))
         manifest = read_yaml(entry["files"])
         split = manifest["folds"][select_fold(manifest, fold)]
         workers = (
@@ -171,7 +171,7 @@ def initialize_datasets(config: Mapping[str, Any], dry_run: bool = False, fold: 
 
         for role in ("train", "validation", "test"):
             patients = split[role]
-            dataset = template.clone() if hasattr(template, "clone") else build_dataset(entry, config.get("output_contract"))
+            dataset: Any = template.clone() if hasattr(template, "clone") else build_dataset(entry, config.get("output_contract"))
             if entry.get("patient_filter") is not None:
                 filtered = apply_patient_filter(
                     entry["patient_filter"],

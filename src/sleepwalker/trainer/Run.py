@@ -9,6 +9,7 @@ per-experiment test-result artifacts.
 import os
 import random
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -63,7 +64,7 @@ class RunCfg:
     use_mlflow: bool = False
     log_path: str = "sleepwalker"
     tags: dict[str, str] = field(default_factory=dict)
-    collate_fn: Any = None
+    collate_fn: Callable[..., Any] | None = None
     meta_data: dict[str, Any] = field(default_factory=dict)
     expert_task: str | None = None
     export_package: bool = True

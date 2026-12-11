@@ -8,18 +8,20 @@ import os
 import shutil
 import sys
 import tempfile
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
+import torch
 import yaml
 from tqdm import tqdm
 
 
 # (Pretty-print) Number of learnable parameters for PyTorch models
-def count_parameters(model: Any, pretty: bool = True):  # noqa: ANN201
-    def pretty_int(n) -> str:  # noqa: ANN001
+def count_parameters(model: torch.nn.Module, pretty: bool = True) -> int | str:
+    def pretty_int(n: int) -> str:
         if n >= 1_000_000_000:
             v = n / 1_000_000_000
             s = f"{v:.3g}b"
@@ -33,7 +35,7 @@ def count_parameters(model: Any, pretty: bool = True):  # noqa: ANN201
             s = str(n)
         return s
 
-    def count_recursive(module) -> int:  # noqa: ANN001
+    def count_recursive(module: torch.nn.Module) -> int:
         total_params = 0
 
         for child in module.children():
@@ -89,6 +91,7 @@ class LogContext:
 # Progress protocol
 # ---------------------------
 
+@runtime_checkable
 class Progress(Protocol):
     def advance(self, n: int = 1) -> None: ...
     def set_description(self, desc: str) -> None: ...
@@ -159,10 +162,10 @@ class Sink:
     def end(self, status: str = "FINISHED") -> None: ...
     def event(self, level: str, message: str, context: str) -> None: ...
     def metric(self, name: str, value: float, step:int, context: str) -> None: ...
-    def metrics(self, values: dict, step: int, context: str) -> None: pass
+    def metrics(self, values: dict[str, float], step: int, context: str) -> None: pass
     def hparams(self, values: dict[str, Any], context: str) -> None: ...
     def figure(self, name: str, figure: Any, context: str) -> None: ...
-    def artifact(self, path: str, dest: str | None, context: str) -> None: ...
+    def artifact(self, path: str | Path, dest: str | None, context: str) -> None: ...
     def progress(self, total: int, desc: str, leave: bool, formatter: logging.Formatter) -> Progress:
         return NullProgress()
     def batch_received(self, batch: Any, context: str) -> None:
@@ -239,10 +242,10 @@ class StdLogSink(Sink):
         self._logger.handle(lr)
 
     def metric(self, name: str, value: float, step:int, context: str) -> None: pass
-    def metrics(self, values: dict, step: int, context: str) -> None: pass
+    def metrics(self, values: dict[str, float], step: int, context: str) -> None: pass
     def hparams(self, values: dict[str, Any], context: str) -> None: pass
     def figure(self, name: str, figure: Any, context: str) -> None: pass
-    def artifact(self, path: str, dest: str | None, context: str) -> None: pass
+    def artifact(self, path: str | Path, dest: str | None, context: str) -> None: pass
     def progress(self, total: int, desc: str, leave: bool, formatter: logging.Formatter) -> Progress:
         return NullProgress()
 
@@ -265,8 +268,8 @@ class TqdmSink(Sink):
     def metric(self, name: str, value: float, step: int, context: str) -> None: pass
     def hparams(self, values: dict[str, Any], context: str) -> None: pass
     def figure(self, name: str, figure: Any, context: str) -> None: pass
-    def artifact(self, path: str, dest: str | None, context: str) -> None: pass
-    def metrics(self, values: dict, step: int, context: str) -> None: pass
+    def artifact(self, path: str | Path, dest: str | None, context: str) -> None: pass
+    def metrics(self, values: dict[str, float], step: int, context: str) -> None: pass
 
     def progress(self, total: int, desc: str, leave: bool, formatter: logging.Formatter) -> Progress:
         return TqdmProgress(total, desc, leave if leave is not None else self._default_leave, self._formatter)
@@ -342,7 +345,7 @@ class MlflowSink(Sink):
         # Context is ignored → metric name must be explicit
         self.mlflow.log_metric(name, float(value), step=step, synchronous=False)
 
-    def metrics(self, values: dict, step: int, context: str) -> None:
+    def metrics(self, values: dict[str, float], step: int, context: str) -> None:
         pass
 
     def hparams(self, values: dict[str, Any], context: str) -> None:
@@ -379,7 +382,7 @@ class MlflowSink(Sink):
             except OSError:
                 pass
 
-    def artifact(self, path: str, dest: str | None, context: str) -> None:
+    def artifact(self, path: str | Path, dest: str | None, context: str) -> None:
         if self.artifact_uri is not None:
             # Context is ignored → artifact path only depends on dest
             artifact_path = dest or ""
@@ -438,7 +441,7 @@ class WandbSink(Sink):
         # Context is ignored → metric name must be explicit
         self._run.log({name: float(value)})
 
-    def metrics(self, values: dict, step: int, context: str) -> None:
+    def metrics(self, values: dict[str, float], step: int, context: str) -> None:
         to_log = list(values.items())
         for k, v in to_log[:-1]:
             self._run.log({k: v}, commit=False)
@@ -480,9 +483,9 @@ class WandbSink(Sink):
             except OSError:
                 pass
 
-    def artifact(self, path: str, dest: str | None, context: str) -> None:
+    def artifact(self, path: str | Path, dest: str | None, context: str) -> None:
         # Context is ignored → artifact name only depends on dest
-        name = (dest or os.path.basename(path.rstrip("/"))).replace("/", "_") or "artifact"
+        name = (dest or os.path.basename(str(path).rstrip("/"))).replace("/", "_") or "artifact"
         art = self.wandb.Artifact(name, type="files")
         if os.path.isdir(path):
             art.add_dir(path)
@@ -521,7 +524,7 @@ class LocalArtifactSink(Sink):
     def metric(self, name: str, value: float, step: int, context: str) -> None:
         pass
 
-    def metrics(self, values: dict, step: int, context: str) -> None:
+    def metrics(self, values: dict[str, float], step: int, context: str) -> None:
         pass
 
     def hparams(self, values: dict[str, Any], context: str) -> None:
@@ -545,7 +548,7 @@ class LocalArtifactSink(Sink):
         else:
             raise TypeError("figure must be matplotlib.Figure or callable(path)")
 
-    def artifact(self, path: str, dest: str | None, context: str) -> None:
+    def artifact(self, path: str | Path, dest: str | None, context: str) -> None:
         source = Path(path)
         if not source.exists():
             raise FileNotFoundError(path)
@@ -701,14 +704,14 @@ class UnifiedLogger:
             try: s.figure(name, figure, context=ctx)
             except Exception: pass  # noqa: BLE001, S110
 
-    def artifact(self, path: str, dest: str | None = None) -> None:
+    def artifact(self, path: str | Path, dest: str | None = None) -> None:
         ctx = self.context_label()
         for s in self._sinks:
             try: s.artifact(path, dest, context=ctx)
             except Exception: pass  # noqa: BLE001, S110
 
     # ---- Progress ----
-    def progress_start(self, total: int, *, desc: str | None = None, leave: bool = True):  # noqa: ANN201
+    def progress_start(self, total: int, *, desc: str | None = None, leave: bool = True) -> Progress:
         # skip entirely if below level
         if logging.INFO < self._level:
             self._pbar = NullProgress()
@@ -759,7 +762,7 @@ class UnifiedLogger:
     def progress_close(self) -> None: self._pbar.close()
 
 @contextmanager
-def suppress_stdout_logging(logger: UnifiedLogger):  # noqa: ANN201
+def suppress_stdout_logging(logger: UnifiedLogger) -> Iterator[None]:
     for sink in logger._sinks:
         if isinstance(sink, StdLogSink):
             for handler in sink._logger.handlers:

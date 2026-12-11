@@ -7,7 +7,7 @@ name = "sleepwalker"
 version = "0.1.0"
 description = "Research-first building blocks for training and deploying sleep models on EDF recordings"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 # Distribution includes the CC-BY-NC-4.0 SleepFM module; Sleepwalker's own code is MIT.
 license = "MIT AND CC-BY-NC-4.0"
 license-files = ["LICENSE", "LICENSES/*.txt"]
@@ -18,6 +18,7 @@ authors = [
 dependencies = [
   "cloudpickle",
   "einops",
+  "jaxtyping>=0.3.11,<0.4",
   "pyarrow",
   "lightgbm>=4,<5",
   "matplotlib",
@@ -42,7 +43,7 @@ dependencies = [
 [project.optional-dependencies]
 tracking = ["mlflow", "wandb"]
 docs = ["zensical==0.0.60", "mkdocstrings-python==2.0.8"]
-dev = ["pytest", "python-dotenv", "ruff==0.17.7", "pyright==1.1.414", "pandas-stubs<3", "types-PyYAML", "types-requests", "types-tqdm"]
+dev = ["pytest", "beartype>=0.23,<0.24", "python-dotenv", "ruff==0.17.7", "pyright==1.1.414", "pandas-stubs<3", "types-PyYAML", "types-requests", "types-tqdm"]
 
 [project.urls]
 Repository = "https://github.com/sleepwalker-team/sleepwalker"
@@ -79,6 +80,7 @@ ignore = [
   "ANN002", "ANN003", "ANN401",       # *args, **kwargs, Any
   "B905", "B028",                     # zip() without strict=, warnings without stacklevel
   "RET503", "RET504",
+  "F722",                             # misreads jaxtyping shapes as Python
 ]
 isort = { known-first-party = ["sleepwalker"], force-sort-within-sections = false }
 mccabe = { max-complexity = 15 }
@@ -91,7 +93,7 @@ flake8-annotations = { mypy-init-return = true }
 
 [tool.pyright]
 include = ["src"]
-pythonVersion = "3.10"
+pythonVersion = "3.11"
 typeCheckingMode = "basic"
 # Optional tracking packages and the dynamic typing of pandas and torch produce
 # false alarms under these rules. Everything that catches an invented name,

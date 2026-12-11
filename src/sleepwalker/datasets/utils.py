@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -28,12 +28,12 @@ from sleepwalker.datasets.events import validate_event_labels
 from sleepwalker.utils import logger
 
 
-def summarize_dataset(  # noqa: ANN201
-    dataset_clazz,  # noqa: ANN001
-    edf_files,  # noqa: ANN001
+def summarize_dataset(
+    dataset_clazz: Callable[..., BaseDataset],
+    edf_files: list[str],
     batch_size: int = 128,
     estimate_class_frequencies: bool = False,
-):
+) -> dict[str, Any]:
     """Summarize a dataset: durations, signal inventory, and optionally class frequencies.
 
     Parameters
@@ -316,7 +316,7 @@ def random_split(
     test_frac: float = 0.3,
     seed: int | None = None,
     *,
-    dataset: Callable = BaseDataset,
+    dataset: type[BaseDataset] = BaseDataset,
 ) -> tuple[list[str], list[str]]:
     """Split recording paths while keeping each participant in one partition.
 
@@ -337,7 +337,7 @@ def random_split(
     return train, test
 
 
-def kfold_split(paths: list[str], n_splits: int = 5, *, dataset: Callable = BaseDataset) -> list[tuple[list[str], list[str]]]:
+def kfold_split(paths: list[str], n_splits: int = 5, *, dataset: type[BaseDataset] = BaseDataset) -> list[tuple[list[str], list[str]]]:
     """Return recording-path folds, keeping each participant's recordings together."""
     identities = {path: dataset.identify_patient(path) for path in paths}
     participants = sorted(set(identities.values()))
@@ -391,7 +391,7 @@ def estimate_class_cnts(loader: DataLoader, classes: Sequence[str] | None = None
         cname:c.item() for cname,c in zip(classes, class_cnts)
     }
 
-def dataloader_to_numpy(loader: DataLoader):  # noqa: ANN201
+def dataloader_to_numpy(loader: DataLoader) -> tuple[Any, Any, Any, list[Any], list[Any]]:
     X = []
     Y = []
     Y_extra = []
@@ -431,7 +431,7 @@ def value_to_numpy(value: Any) -> Any:
         return np.int64(value.value)
     return np.asarray(value)
 
-def stack_numpy_values(values: list[int], key: str) -> np.ndarray:
+def stack_numpy_values(values: Sequence[Any], key: str) -> np.ndarray:
     arrays = [value_to_numpy(v) for v in values]
     first = arrays[0]
     if np.asarray(first).ndim == 0:
@@ -442,7 +442,7 @@ def stack_numpy_values(values: list[int], key: str) -> np.ndarray:
         raise ValueError(f"Cannot stack exported values for key '{key}'. Ensure the field has a stable shape across items.") from exc
 
 
-def export_batch_collate(batch: list, extra_keys: Sequence[str] | None = None) -> dict[str, Any] | None:
+def export_batch_collate(batch: Sequence[Mapping[str, Any] | None], extra_keys: Sequence[str] | None = None) -> dict[str, Any] | None:
     """Collate a batch for cache export without losing selected metadata.
 
     Args:

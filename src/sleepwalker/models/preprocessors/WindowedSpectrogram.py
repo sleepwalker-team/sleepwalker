@@ -1,5 +1,6 @@
 import torch
 from einops import rearrange
+from jaxtyping import Float
 
 from sleepwalker.models.preprocessors.Preprocessor import Preprocessor
 
@@ -24,7 +25,7 @@ class WindowedSpectrogram(Preprocessor):
     def requires_warmup(self) -> bool:
         return False
 
-    def transform_selected(self, data):  # noqa: ANN001, ANN201
+    def transform_selected(self, data: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch freq tokens channels"]:
         """
         Vectorized replacement for per-channel torch.stft loop.
         Input : (B, T, D)

@@ -1,12 +1,15 @@
 """Running mean/variance normalization preprocessor."""
 
+from collections.abc import Sequence
+
 import torch
+from jaxtyping import Float
 
 from sleepwalker.models.preprocessors.Preprocessor import Preprocessor
 
 
 class Normalize(Preprocessor):
-    def __init__(self, channels: list[int] | None = None, stat_dims: list[int] | None = None) -> None:
+    def __init__(self, channels: list[int] | None = None, stat_dims: Sequence[int] | None = None) -> None:
         """
         Normalize features using running mean and variance estimates.
         The implementation maintains incremental statistics during warmup and then
@@ -20,7 +23,7 @@ class Normalize(Preprocessor):
         self.register_buffer("count", torch.tensor(0, dtype=torch.long))
         self.stat_dims = stat_dims
 
-    def reduction_dims(self, ndim: int) -> tuple:
+    def reduction_dims(self, ndim: int) -> tuple[int, ...]:
         if self.stat_dims is None:
             return (0,)
         stat = {d % ndim for d in self.stat_dims}
@@ -64,7 +67,7 @@ class Normalize(Preprocessor):
         """Return whether this preprocessor requires warmup."""
         return True
 
-    def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
+    def transform_selected(self, data: Float[torch.Tensor, " *shape"]) -> Float[torch.Tensor, " *shape"]:
         """Normalize a tensor using the accumulated running statistics."""
         if self.mean is not None and self.M2 is not None and self.count > 1:
             var = self.M2 / (self.count - 1)

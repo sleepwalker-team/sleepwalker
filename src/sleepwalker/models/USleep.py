@@ -6,6 +6,7 @@ import pandas as pd
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from jaxtyping import Float
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 from sleepwalker.models.preprocessors.RobustScaler import RobustScaler
@@ -132,7 +133,7 @@ class USleep(BaseModel, EmbeddingModel, ClassifierModel):
             return F.pad(x, (missing // 2, missing // 2 + missing % 2))
         return x
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
         if x.ndim != 3 or x.shape[-1] != self.n_channels:
             raise ValueError(f"Expected input shaped [B, T, {self.n_channels}], got {tuple(x.shape)}.")
         x = x.transpose(1, 2)
@@ -169,7 +170,7 @@ class USleep(BaseModel, EmbeddingModel, ClassifierModel):
             {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels},
         )
 
-    def compute(self, x: torch.Tensor) -> torch.Tensor:
+    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps classes"]:
         x = self.encode(x)
         if self.classes is None or self.sequence_conv1 is None or self.sequence_conv2 is None:
             raise ValueError("USleep classification requires classes to be set.")

@@ -6,6 +6,7 @@ import pandas as pd
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from jaxtyping import Float
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 from sleepwalker.models.preprocessors.Normalize import Normalize
@@ -28,7 +29,7 @@ class SinusoidalPositionalEncoding(nn.Module):
 
         self.register_buffer("pe", pe)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
         return x + self.pe[: x.size(1)].unsqueeze(0)
 
 class AttentionPooling(nn.Module):
@@ -41,7 +42,7 @@ class AttentionPooling(nn.Module):
         for parameter in (self.Wa, self.ba, self.ae):
             nn.init.normal_(parameter, std=0.1)
 
-    def forward(self, x: torch.Tensor) -> tuple:
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> tuple[Float[torch.Tensor, "batch width"], Float[torch.Tensor, "batch tokens"]]:
         a_t = torch.tanh(x @ self.Wa + self.ba)
         e_t = a_t @ self.ae
         alpha = torch.softmax(e_t, dim=1)
@@ -74,7 +75,7 @@ class EncoderLayer(nn.Module):
                 nn.init.xavier_uniform_(layer.weight)
                 nn.init.zeros_(layer.bias)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"]:
         batch, length, dim = x.shape
         query, key, value = (projection(x).view(batch, length, self.num_heads, dim // self.num_heads).transpose(1, 2) for projection in (self.query, self.key, self.value))
         attended = F.scaled_dot_product_attention(query, key, value, dropout_p=self.dropout_rate if self.training else 0.0)
@@ -115,7 +116,7 @@ class TransformerBlock(nn.Module):
             raise ValueError("attn_size must be set when use_attention_pooling=True")
         self.attn_pool = AttentionPooling(input_dim, attn_size) if self.use_attention_pooling else None  # pyright: ignore[reportArgumentType]
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor | tuple:
+    def forward(self, x: Float[torch.Tensor, "batch tokens width"]) -> Float[torch.Tensor, "batch tokens width"] | tuple[Float[torch.Tensor, "batch width"], Float[torch.Tensor, "batch tokens"]]:
         if self.input_scaling:
             x = x * math.sqrt(x.shape[-1])
         x = self.pos_enc(x)
@@ -290,7 +291,7 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
         else:
             self.fc = None
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: Float[torch.Tensor, "batch epochs freq frames channels"]) -> Float[torch.Tensor, "batch features"]:
         """Compute SleepTransformer features from spectrogram inputs."""
         if x.ndim != 5:
             raise ValueError(f"Expected spectrograms shaped [B, L, F, T, C], got {tuple(x.shape)}.")
@@ -317,7 +318,7 @@ class SleepTransformer(BaseModel, EmbeddingModel, ClassifierModel):
             {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels},
         )
 
-    def compute(self, x: torch.Tensor) -> torch.Tensor:
+    def compute(self, x: Float[torch.Tensor, "batch epochs freq frames channels"]) -> Float[torch.Tensor, "batch steps classes"]:
         features = self.encode(x)
         if self.fc is None or self.classes is None:
             raise ValueError("SleepTransformer classification requires classes to be set.")

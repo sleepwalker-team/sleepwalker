@@ -10,11 +10,13 @@ global pooling and two logits. It does not convert the author's Keras weights.
 """
 
 import math
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 import pandas as pd
 import torch
+from jaxtyping import Float
 from torch import nn
 from torch.nn import functional as F
 from torchvision.models import efficientnet_v2_s
@@ -32,7 +34,7 @@ from sleepwalker.training.callbacks import map_events
 class SamePadConv2d(nn.Conv2d):
     """TensorFlow SAME geometry, including asymmetric strided padding."""
 
-    def forward(self, input: torch.Tensor) -> torch.Tensor:
+    def forward(self, input: Float[torch.Tensor, "batch in_channels height width"]) -> Float[torch.Tensor, "batch out_channels out_height out_width"]:
         padding = []
         for length, kernel, stride, dilation in zip(reversed(input.shape[-2:]), reversed(self.kernel_size), reversed(self.stride), reversed(self.dilation)):
             total = max((math.ceil(length / stride) - 1) * stride + dilation * (kernel - 1) + 1 - length, 0)
@@ -40,7 +42,7 @@ class SamePadConv2d(nn.Conv2d):
         return F.conv2d(F.pad(input, padding), self.weight, self.bias, self.stride, 0, self.dilation, self.groups)
 
 
-def use_same_padding(module) -> None:  # noqa: ANN001
+def use_same_padding(module: nn.Module) -> None:
     for name, child in list(module.named_children()):
         if isinstance(child, nn.Conv2d) and child.kernel_size != (1, 1):
             replacement = SamePadConv2d(child.in_channels, child.out_channels, child.kernel_size, stride=child.stride, dilation=child.dilation, groups=child.groups, bias=child.bias is not None)  # pyright: ignore[reportArgumentType]
@@ -64,7 +66,7 @@ class EfficientNetV2Branch(nn.Module):
         self.image_scale = float(image_scale)
         self.image_offset = float(image_offset)
 
-    def forward(self, signal: torch.Tensor) -> tuple:
+    def forward(self, signal: Float[torch.Tensor, "batch time"]) -> tuple[Float[torch.Tensor, "batch classes"], Float[torch.Tensor, "batch features"]]:
         image = signal[:, None, :, None] * self.image_scale + self.image_offset
         pooled = self.pool(self.features(image)).flatten(1)
         return self.head(self.dropout(pooled)), pooled
@@ -79,7 +81,7 @@ class DRIVEN(BaseModel, ClassifierModel, EmbeddingModel):
     and declare ts_len/n_channels accordingly. No missing context is padded.
     """
 
-    def __init__(self, ts_len: int = 3520, n_channels: int = 2, sampling_frequency: int = 64, window_duration: int = 30, delays: tuple = (0, 10, 15, 20, 25), outputs: dict[str, Any] | None = None, preprocessors: Any = None, feature_variant: str = "probabilities", input_channels: list[str] | None = None, dropout: float = 0.2, image_scale: float = 1 / 128, image_offset: int = -1) -> None:
+    def __init__(self, ts_len: int = 3520, n_channels: int = 2, sampling_frequency: int = 64, window_duration: int = 30, delays: Sequence[float] = (0, 10, 15, 20, 25), outputs: dict[str, Any] | None = None, preprocessors: list[nn.Module] | None = None, feature_variant: str = "probabilities", input_channels: list[str] | None = None, dropout: float = 0.2, image_scale: float = 1 / 128, image_offset: int = -1) -> None:
         if any(not math.isfinite(float(value)) or float(value) <= 0 for value in [sampling_frequency, window_duration]):
             raise ValueError("Sampling frequency and window duration must be finite and positive.")
         if int(ts_len) != ts_len or int(n_channels) != n_channels:
@@ -119,7 +121,7 @@ class DRIVEN(BaseModel, ClassifierModel, EmbeddingModel):
         self.feature_variant = feature_variant
         self.branches = nn.ModuleDict({name: EfficientNetV2Branch(dropout, image_scale, image_offset) for name in self.branch_names})
 
-    def branch_outputs(self, x: torch.Tensor) -> tuple:
+    def branch_outputs(self, x: Float[torch.Tensor, "batch time branches"]) -> tuple[dict[str, Float[torch.Tensor, "batch 1 classes"]], list[Float[torch.Tensor, "batch features"]]]:
         if x.ndim != 3 or tuple(x.shape[1:]) != (self.slice_samples, len(self.branch_names)) or not torch.isfinite(x).all():
             raise ValueError(f"DRIVEN's processed input must be finite [B,{self.slice_samples},{len(self.branch_names)}].")
         logits, pooled = {}, []
@@ -129,10 +131,10 @@ class DRIVEN(BaseModel, ClassifierModel, EmbeddingModel):
             pooled.append(branch_features)
         return logits, pooled
 
-    def compute(self, x: torch.Tensor) -> dict[str, Any]:
+    def compute(self, x: Float[torch.Tensor, "batch time branches"]) -> dict[str, Float[torch.Tensor, "batch 1 classes"]]:
         return self.branch_outputs(x)[0]
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: Float[torch.Tensor, "batch time branches"]) -> Float[torch.Tensor, "batch features"]:
         logits, pooled = self.branch_outputs(x)
         if self.feature_variant == "probabilities":
             return torch.cat([logits[name][:, 0].softmax(dim=-1) for name in self.branch_names], dim=1)
@@ -141,7 +143,7 @@ class DRIVEN(BaseModel, ClassifierModel, EmbeddingModel):
     def feature_dim(self) -> int:
         return len(self.branch_names) * (2 if self.feature_variant == "probabilities" else 1280)
 
-    def input_spec(self) -> tuple:
+    def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
         meta = {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels, "sampling_frequency": self.sampling_frequency, "feature_variant": self.feature_variant, "feature_order": list(self.branch_names), "feature_classes": list(self.classes), "feature_dim": self.feature_dim()}
         if self.input_channels is not None:
             meta["input_channels"] = self.input_channels
@@ -192,7 +194,7 @@ def associate_hypopneas(events: pd.DataFrame, *, desaturation_min_drop_pp: float
     return result
 
 
-def map_associated_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, patient: str | None = None, *, mapping: dict[str, str], remove_unmapped: bool = True, on_missing_field: str = "error", **association_options: Any) -> tuple | None:
+def map_associated_events(label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None, patient: str | None = None, *, mapping: dict[str, str], remove_unmapped: bool = True, on_missing_field: str = "error", **association_options: Any) -> tuple[pd.DataFrame | None, pd.DataFrame | None] | None:
     """Associate and map each annotator independently, retaining unknown intervals."""
     if on_missing_field not in {"error", "reject"}:
         raise ValueError("on_missing_field must be 'error' or 'reject'.")

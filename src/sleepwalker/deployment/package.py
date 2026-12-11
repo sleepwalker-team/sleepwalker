@@ -13,8 +13,9 @@ from typing import Any
 
 import pandas as pd
 import torch
+from torch import nn
 
-from sleepwalker.datasets.Basedataset import batch_collate
+from sleepwalker.datasets.Basedataset import BaseDataset, batch_collate
 from sleepwalker.datasets.MultiDataset import MultiDataset
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
@@ -76,7 +77,7 @@ class PackagedModel:
     from an untrusted source.
     """
 
-    def __init__(self, name: str, model: Any, dataset: Any, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None, sleepwalker_commit: str | None = None) -> None:
+    def __init__(self, name: str, model: nn.Module, dataset: UnlabelledDataset | PairedDataset, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None, sleepwalker_commit: str | None = None) -> None:
         self.name = name
         self.model = model
         self.dataset = dataset
@@ -121,7 +122,7 @@ class PackagedModel:
             capabilities.append("classification")
         return capabilities
 
-    def assert_compatible(self, dataset: Any) -> None:
+    def assert_compatible(self, dataset: BaseDataset | PairedDataset) -> None:
         """Raise when ``dataset`` cannot supply this model package.
 
         Logical channel order, sampling frequency, resampling, input duration,
@@ -141,7 +142,7 @@ class PackagedModel:
             return
         assert_single_dataset_compatible(self.dataset, dataset)
 
-    def predict_dataset(self, dataset: Any, *, batch_size: int = 64, num_workers: int = 0, n_repeat: int = 1, device: str | torch.device = "cpu", seed: int = 0, rejection_strategy: str = "none", progress: bool = True, progress_label: str | None = None, return_received_windows: bool = False, pin_memory: bool = False) -> pd.DataFrame | tuple[pd.DataFrame, dict[str, int]]:
+    def predict_dataset(self, dataset: BaseDataset | PairedDataset, *, batch_size: int = 64, num_workers: int = 0, n_repeat: int = 1, device: str | torch.device = "cpu", seed: int = 0, rejection_strategy: str = "none", progress: bool = True, progress_label: str | None = None, return_received_windows: bool = False, pin_memory: bool = False) -> pd.DataFrame | tuple[pd.DataFrame, dict[str, int]]:
         """Run this classifier on an initialized compatible dataset.
 
         The dataset must already contain its patient cohort. Predictions are
@@ -261,7 +262,7 @@ class PackagedModel:
         return package
 
 
-def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.Module, dataset: Any, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None) -> PackagedModel:
+def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.Module, dataset: BaseDataset | PairedDataset, output_contract: dict[str, Any] | None = None, task: str | None = None, config: dict[str, Any] | None = None) -> PackagedModel:
     """Create and save an inference package from a selected trained model.
 
     Label construction is removed from the dataset while EDF preprocessing is
@@ -270,7 +271,7 @@ def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.M
     if isinstance(dataset, MultiDataset):
         raise ValueError("Select an explicit representative deployment dataset before exporting a MultiDataset run.")
     deployment_source = dataset
-    if hasattr(deployment_source, "to_unlabelled"):
+    if isinstance(deployment_source, PairedDataset):
         deployment_dataset = deployment_source.to_unlabelled()
     else:
         deployment_dataset = deployment_source if isinstance(deployment_source, UnlabelledDataset) else UnlabelledDataset.from_dataset(deployment_source)
@@ -287,7 +288,7 @@ def save_packaged_model(path: str | os.PathLike, *, name: str, model: torch.nn.M
     return package
 
 
-def load_embedding_model(package: Path | str, map_location: str = "cpu"):  # noqa: ANN201
+def load_embedding_model(package: Path | str, map_location: str = "cpu") -> nn.Module:
     """Load an encoder with its saved preprocessing and trainability state.
 
     The returned module owns its weights; inference does not reopen the source

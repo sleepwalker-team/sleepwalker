@@ -12,9 +12,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import torch
+from jaxtyping import Bool, Float
 
 
-def passes_filters(target: pd.DataFrame, filters: list | None) -> bool:
+def passes_filters(target: pd.DataFrame, filters: list[dict[str, Any]] | None) -> bool:
     """Return whether a target window satisfies all configured filters.
 
     `filters` is a list of dicts with:
@@ -56,7 +57,7 @@ def passes_filters(target: pd.DataFrame, filters: list | None) -> bool:
     return True
 
 
-def build_multiclass_sequence(target: pd.DataFrame, target_classes: Sequence[str], percentage: float, sequence_len: int, soft_boundaries: bool = False) -> torch.Tensor | None:
+def build_multiclass_sequence(target: pd.DataFrame, target_classes: Sequence[str], percentage: float, sequence_len: int, soft_boundaries: bool = False) -> Float[torch.Tensor, "steps classes"] | None:
     """Split one target window into contiguous categorical sequence steps."""
     if sequence_len < 1:
         raise ValueError("sequence_len must be at least 1.")
@@ -112,7 +113,7 @@ def build_multiclass_sequence(target: pd.DataFrame, target_classes: Sequence[str
     return torch.from_numpy(sequence_target)
 
 
-def build_sequence_mask(target: pd.DataFrame, sequence_len: int, step_mask: dict) -> torch.Tensor:
+def build_sequence_mask(target: pd.DataFrame, sequence_len: int, step_mask: dict[str, Any]) -> Bool[torch.Tensor, " steps"]:
     """Mark sequence steps whose configured labels cover enough of the step."""
     unknown = set(step_mask) - {"columns", "percentage"}
     if unknown:
@@ -151,7 +152,7 @@ def select_interval(labels: pd.DataFrame, start: pd.Timestamp, span: pd.Timedelt
     return labels.iloc[first:first + count]
 
 
-def annotation_coverage(target: pd.DataFrame, sequence_len: int, labels: Sequence[str]) -> torch.Tensor:
+def annotation_coverage(target: pd.DataFrame, sequence_len: int, labels: Sequence[str]) -> Float[torch.Tensor, "steps labels"]:
     """Measure each annotation label's coverage in every output step."""
     if len(target) % sequence_len != 0:
         raise ValueError(f"Annotation length {len(target)} is not divisible by sequence_len={sequence_len}.")
@@ -165,7 +166,7 @@ def output_interval(labels: pd.DataFrame, time: pd.Timestamp, spec: dict[str, An
     return select_interval(labels, time + pd.to_timedelta(spec["offset"]), pd.to_timedelta(spec["step"]) * spec["sequence_len"])
 
 
-def build_output_target(labels: pd.DataFrame, time: pd.Timestamp, spec: dict[str, Any], use_filters: bool = True) -> tuple | None:
+def build_output_target(labels: pd.DataFrame, time: pd.Timestamp, spec: dict[str, Any], use_filters: bool = True) -> tuple[Float[torch.Tensor, "steps classes"], Bool[torch.Tensor, " steps"]] | None:
     """Return (class probabilities, step mask) for one output, or None to reject it."""
     interval = output_interval(labels, time, spec)
     if interval is None or (use_filters and not passes_filters(interval, spec.get("filters"))):
@@ -180,7 +181,7 @@ def build_output_target(labels: pd.DataFrame, time: pd.Timestamp, spec: dict[str
     return values, mask
 
 
-def output_annotation(labels: pd.DataFrame, time: pd.Timestamp, spec: dict[str, Any], annotation_labels: list[str]) -> torch.Tensor:
+def output_annotation(labels: pd.DataFrame, time: pd.Timestamp, spec: dict[str, Any], annotation_labels: list[str]) -> Float[torch.Tensor, "steps labels"]:
     """Return annotation coverage per output step, zero where labels are unavailable."""
     interval = output_interval(labels, time, spec)
     if interval is None:
@@ -188,7 +189,7 @@ def output_annotation(labels: pd.DataFrame, time: pd.Timestamp, spec: dict[str, 
     return annotation_coverage(interval, spec["sequence_len"], annotation_labels)
 
 
-def build_multitask_target(labels: pd.DataFrame, time: pd.Timestamp, tasks: dict[str, Any], allow_invalid: bool = False) -> tuple | None:
+def build_multitask_target(labels: pd.DataFrame, time: pd.Timestamp, tasks: dict[str, Any], allow_invalid: bool = False) -> tuple[Float[torch.Tensor, "tasks steps classes"], Bool[torch.Tensor, "tasks steps"]] | None:
     """Pad every task's target and mask into shared tensors; None rejects the window."""
     max_steps = max(spec["sequence_len"] for spec in tasks.values())
     max_classes = max(len(spec["classes"]) for spec in tasks.values())
@@ -204,7 +205,7 @@ def build_multitask_target(labels: pd.DataFrame, time: pd.Timestamp, tasks: dict
     return values, masks
 
 
-def keep_for_balancing(values: torch.Tensor, masks: torch.Tensor, tasks: dict[str, Any], class_cnts: dict[str, Any]) -> bool:
+def keep_for_balancing(values: Float[torch.Tensor, "tasks steps classes"], masks: Bool[torch.Tensor, "tasks steps"], tasks: dict[str, Any], class_cnts: dict[str, dict[str, float]]) -> bool:
     """Randomly drop windows that contain only overrepresented classes."""
     keep_probability = 1.0
     for index, (task, spec) in enumerate(tasks.items()):

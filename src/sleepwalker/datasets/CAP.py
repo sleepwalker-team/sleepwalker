@@ -18,7 +18,7 @@ from sleepwalker.datasets.events import decode_event_labels
 from sleepwalker.utils import logger
 
 
-def convert_to_datetime(row, start_date: pd.Timestamp) -> datetime:  # noqa: ANN001
+def convert_to_datetime(row: str, start_date: pd.Timestamp) -> datetime:
     """Convert CAP time-of-day strings into absolute datetimes."""
     try:
         row_ts = datetime.strptime(row, '%H:%M:%S')
@@ -187,7 +187,7 @@ class CAP(BaseDataset):
     FILES_TO_EXCLUDE = ['brux1.edf', 'n4.edf', 'n8.edf', 'n16.edf', 'nfle6.edf', 'nfle25.edf', 'nfle27.edf', 'nfle33.edf', 'n12.edf', 'n16.edf']
 
     def __init__(self,
-            disorders = None,  # noqa: ANN001
+            disorders: list[str] | None = None,
             **kwargs: Any
         ) -> None:
         """Configure disorder-based CAP file filtering.

@@ -4,9 +4,10 @@ from typing import Any
 
 import pandas as pd
 import torch
+from jaxtyping import Float
 
 
-def add_evaluation_columns(frame: pd.DataFrame, batch: dict[str, Any], selection: tuple, annotation_labels: list[str] | None) -> pd.DataFrame:
+def add_evaluation_columns(frame: pd.DataFrame, batch: dict[str, Any], selection: tuple[Any, ...], annotation_labels: list[str] | None) -> pd.DataFrame:
     """Attach available ground truth, validity masks, and annotations to prediction rows."""
     if "target" in batch:
         frame["target"] = batch["target"][selection].argmax(dim=-1).reshape(-1).tolist()
@@ -25,7 +26,7 @@ def add_evaluation_columns(frame: pd.DataFrame, batch: dict[str, Any], selection
     return frame
 
 
-def format_task_predictions(task: str, contract: dict[str, Any], batch: dict[str, Any], outputs: torch.Tensor, selection: tuple, annotation_labels: list[str] | None = None) -> pd.DataFrame:
+def format_task_predictions(task: str, contract: dict[str, Any], batch: dict[str, Any], outputs: Float[torch.Tensor, "batch steps classes"], selection: tuple[Any, ...], annotation_labels: list[str] | None = None) -> pd.DataFrame:
     classes = list(contract["classes"])
     sequence_len = int(contract["sequence_len"])
     expected = (len(batch["patient"]), sequence_len, len(classes))
@@ -51,7 +52,7 @@ def format_task_predictions(task: str, contract: dict[str, Any], batch: dict[str
     return add_evaluation_columns(frame, batch, selection, annotation_labels)
 
 
-def format_prediction_batch(contract: dict[str, Any], batch: dict[str, Any], outputs: dict[str, Any] | torch.Tensor, annotation_labels: list[str] | None = None) -> pd.DataFrame:
+def format_prediction_batch(contract: dict[str, Any], batch: dict[str, Any], outputs: Float[torch.Tensor, "batch steps classes"] | dict[str, Float[torch.Tensor, "batch _ _"]], annotation_labels: list[str] | None = None) -> pd.DataFrame:
     contract_type = contract.get("type")
     if contract_type == "single-head-multiclass":
         if contract.get("task") is None:

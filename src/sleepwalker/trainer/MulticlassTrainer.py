@@ -16,7 +16,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import torch
+from jaxtyping import Int
 from sklearn.metrics import ConfusionMatrixDisplay, confusion_matrix
+from torch.utils.data import DataLoader
 
 from sleepwalker.datasets.utils import estimate_class_cnts
 from sleepwalker.deployment.contract import validate_output_contract
@@ -69,8 +71,8 @@ class MulticlassTrainer(BaseTrainer):
         self,
         epochs: int,
         optimizer: Callable[[torch.nn.Module], torch.optim.Optimizer],
-        output_contract: dict,
-        loss_function: Callable,
+        output_contract: dict[str, Any],
+        loss_function: Callable[..., torch.Tensor],
         device: str = "cuda:0",
         warmup_device: str = "cpu",
         save_every: int = 10,
@@ -78,7 +80,7 @@ class MulticlassTrainer(BaseTrainer):
         lr_scheduler: Callable[[torch.optim.Optimizer], torch.optim.lr_scheduler.LRScheduler] | None = None,
         early_stopping: int | None = None,
         return_best: bool = True,
-        train_transform: list[Callable] | None = None,
+        train_transform: list[Callable[..., Any]] | None = None,
         loss_mode: str = "regular",
         class_weights: dict[str, float] | None = None,
         class_counts: dict[str, float] | None = None,
@@ -142,8 +144,8 @@ class MulticlassTrainer(BaseTrainer):
         keep_prob = float(np.clip(raw_keep_prob ** self.balance_gamma, 0.0, 1.0))
         return random.random() <= keep_prob
 
-    def wrap_prepare_target_for_balancing(self, prepare_target: Callable, class_cnts: list[float]) -> Callable:
-        def wrapped_prepare_target(*args: Any, **kwargs: Any):  # noqa: ANN202
+    def wrap_prepare_target_for_balancing(self, prepare_target: Callable[..., Any], class_cnts: list[float]) -> Callable[..., Any]:
+        def wrapped_prepare_target(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
             prepared_target = prepare_target(*args, **kwargs)
             if prepared_target is None:
                 return None
@@ -157,7 +159,7 @@ class MulticlassTrainer(BaseTrainer):
 
         return wrapped_prepare_target
 
-    def warmup_trainer(self, data_loader: Any, device: str = "cuda") -> None:
+    def warmup_trainer(self, data_loader: DataLoader, device: str = "cuda") -> None:
         """Prepare class weighting and optional batch balancing.
 
         Notes:
@@ -165,7 +167,7 @@ class MulticlassTrainer(BaseTrainer):
             ``prepare_target_callback``. Tests explicitly cover the repeat and
             balancing paths.
         """
-        dataset = data_loader.dataset
+        dataset: Any = data_loader.dataset
 
         class_cnts = self.class_counts if self.class_counts is not None else self.estimated_class_counts
         if (self.balance_batches or self.loss_mode != "regular") and class_cnts is None:
@@ -212,7 +214,7 @@ class MulticlassTrainer(BaseTrainer):
         else:
             self.loss_function = self.base_loss_function
 
-    def log_from_cm(self, cm: np.ndarray, loss_value: float, mode: str, scope: str = "batch", step:int = 0, show_cm:bool = False) -> None:
+    def log_from_cm(self, cm: Int[np.ndarray, "classes classes"], loss_value: float, mode: str, scope: str = "batch", step:int = 0, show_cm:bool = False) -> None:
         """Centralized metric logging from confusion matrix."""
         total = cm.sum()
         if total == 0:
@@ -237,7 +239,7 @@ class MulticlassTrainer(BaseTrainer):
             plt.close(fig)
             logger.info(render_confusion_table_grid([format_confusion_table(self.classes, cm)], header=f"{mode.upper()} confusion matrix", n_cols=1))
 
-    def run_epoch(self, loader: Any, opt: torch.optim.Optimizer | None, model: Any, prefix: str = "", lr_scheduler: torch.optim.lr_scheduler.LRScheduler | None = None) -> tuple:
+    def run_epoch(self, loader: DataLoader, opt: torch.optim.Optimizer | None, model: torch.nn.Module, prefix: str = "", lr_scheduler: torch.optim.lr_scheduler.LRScheduler | None = None) -> tuple[float, Int[np.ndarray, "classes classes"]]:
         """Run one train, validation, or test epoch.
 
         Args:
@@ -252,7 +254,7 @@ class MulticlassTrainer(BaseTrainer):
         """
         target_step_resolution = pd.to_timedelta(self.output_contract["step"])
         if hasattr(model, "epoch_len_s") and model.epoch_len_s is not None:
-            model_step_resolution = pd.to_timedelta(model.epoch_len_s, unit="s")
+            model_step_resolution = pd.to_timedelta(model.epoch_len_s, unit="s")  # pyright: ignore[reportArgumentType, reportCallIssue]
             if model_step_resolution != target_step_resolution:
                 raise ValueError(f"Model epoch_len={model_step_resolution} does not match output step={target_step_resolution}.")
         logger.progress_start(total=len(loader) * loader.batch_size, desc=prefix, leave=True)
@@ -319,7 +321,7 @@ class MulticlassTrainer(BaseTrainer):
 
             self.steps[mode] += 1
             logger.progress_status(desc)
-            logger.progress_advance(loader.batch_size)
+            logger.progress_advance(loader.batch_size or 1)
             if lr_scheduler is not None:
                 lr_scheduler.step()
 

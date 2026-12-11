@@ -1,6 +1,9 @@
+from typing import Any
+
 import torch
 import torch.nn as nn
 from einops import rearrange
+from jaxtyping import Float, Int
 
 from sleepwalker.models.BaseModel import BaseModel, EmbeddingModel
 from sleepwalker.models.preprocessors.Normalize import Normalize
@@ -94,7 +97,7 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
         self.cls_token = nn.Parameter(torch.zeros(1, 1, self.enc_dim))
         nn.init.trunc_normal_(self.cls_token, std=0.02)
 
-    def get_hyperparameters(self):  # noqa: ANN201
+    def get_hyperparameters(self) -> dict[str, Any]:
         return {
             'token_size': self.token_size,
             'window_size': self.window_size,
@@ -112,17 +115,17 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
             'use_cls': self.use_cls,
         }
 
-    def random_mask(self, B: int, N: int, device):  # noqa: ANN001, ANN201
+    def random_mask(self, B: int, N: int, device: torch.device | str) -> tuple[Int[torch.Tensor, "batch masked"], Int[torch.Tensor, "batch kept"]]:
         rand_indices = torch.stack([torch.randperm(N) for _ in range(B)], 0).to(device)
         n_reconstruct = int((1 - self.mask_fraction) * N)
         ids_reconstruct = rand_indices[:, :n_reconstruct]
         ids_skip = rand_indices[:, n_reconstruct:]
         return ids_reconstruct, ids_skip
 
-    def feature_dim(self):  # noqa: ANN201
+    def feature_dim(self) -> int:
         return self.window_size // 2 + 1
 
-    def encode(self, x: torch.Tensor):  # noqa: ANN201
+    def encode(self, x: Float[torch.Tensor, "batch freq tokens channels"]) -> Float[torch.Tensor, "batch tokens+1 width channels"]:
         """Full unmasked encoder pass. Returns (B, N+1, enc_dim, D) — same shape as MaskedAutoencoder.embed()."""
         B, _, N, D = x.shape
         x = rearrange(x, 'B F N D -> (B D) N F')
@@ -137,7 +140,7 @@ class CLSMaskedAutoencoder(BaseModel, EmbeddingModel):
         z = self.encoder_norm(z)
         return rearrange(z, '(B D) N F -> B N F D', D=D, B=B)
 
-    def compute(self, x: torch.Tensor):  # noqa: ANN201
+    def compute(self, x: Float[torch.Tensor, "batch freq tokens channels"]) -> tuple[Float[torch.Tensor, "batch freq tokens channels"], Float[torch.Tensor, "batch 1 tokens channels"]]:
         B, _, N, D = x.shape
         x_enc = rearrange(x, 'B F N D -> (B D) N F')
         x_enc = self.input_projection(x_enc)

@@ -87,7 +87,7 @@ class MultiDataset(Dataset):
         """Return the number of component datasets."""
         return len(self.datasets)
 
-    def get_classes(self):  # noqa: ANN201
+    def get_classes(self) -> list[str]:
         """Return the shared class list."""
         # We enforced in the c'tor that all datasets have the same classes, so pick one here
         return self.datasets[0].get_classes()
@@ -97,7 +97,7 @@ class MultiDataset(Dataset):
         # We enforced in the c'tor that all datasets have the same classes, so pick one here
         return self.datasets[0].get_timeseries_len()
 
-    def get_input_channels(self):  # noqa: ANN201
+    def get_input_channels(self) -> list[str]:
         """Return the first dataset's reference input-channel order."""
         return list(self.input_channels)
 
@@ -139,7 +139,7 @@ class MultiDataset(Dataset):
         return {"dataset": d_idx, **item}
 
 
-def combine_datasets(parts: Sequence[object]):  # noqa: ANN201
+def combine_datasets(parts: Sequence[BaseDataset]) -> BaseDataset | MultiDataset:
     """Return one dataset-like object from one or more parts.
 
     Args:
@@ -153,4 +153,4 @@ def combine_datasets(parts: Sequence[object]):  # noqa: ANN201
         raise ValueError("Cannot combine an empty dataset list.")
     if len(parts) == 1:
         return parts[0]
-    return MultiDataset(list(parts))  # pyright: ignore[reportArgumentType]
+    return MultiDataset(list(parts))

@@ -3,10 +3,11 @@
 from typing import Any
 
 import numpy as np
+from jaxtyping import Float, Int
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 
-def probability_metrics(targets: list | np.ndarray, probabilities: list | np.ndarray, classes: list[str]) -> dict[str, Any]:
+def probability_metrics(targets: list[int] | Int[np.ndarray, " samples"] | Float[np.ndarray, " samples"], probabilities: list[list[float]] | Float[np.ndarray, "samples classes"], classes: list[str]) -> dict[str, Any]:
     """One-vs-rest AUROC/AP in declared class order, using sklearn definitions.
 
     No positives makes both metrics undefined; only positives gives AP=1 and
@@ -44,7 +45,7 @@ def probability_metrics(targets: list | np.ndarray, probabilities: list | np.nda
     return result
 
 
-def validate_confusion_matrix(confusion_matrix: np.ndarray) -> np.ndarray:
+def validate_confusion_matrix(confusion_matrix: Int[np.ndarray, "classes classes"]) -> Int[np.ndarray, "classes classes"]:
     matrix = np.asarray(confusion_matrix)
     if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1]:
         raise ValueError(f"Expected a square confusion matrix, got shape {matrix.shape}.")
@@ -53,37 +54,37 @@ def validate_confusion_matrix(confusion_matrix: np.ndarray) -> np.ndarray:
     return matrix
 
 
-def accuracy_from_confusion_matrix(confusion_matrix: np.ndarray) -> float:
+def accuracy_from_confusion_matrix(confusion_matrix: Int[np.ndarray, "classes classes"]) -> float:
     matrix = validate_confusion_matrix(confusion_matrix)
     total = matrix.sum()
     return 0.0 if total == 0 else float(np.trace(matrix) / total)
 
 
-def precision_from_confusion_matrix(confusion_matrix: np.ndarray) -> np.ndarray:
+def precision_from_confusion_matrix(confusion_matrix: Int[np.ndarray, "classes classes"]) -> Float[np.ndarray, " classes"]:
     matrix = validate_confusion_matrix(confusion_matrix)
     true_positive = np.diag(matrix).astype(float)
     denominator = matrix.sum(axis=0)
     return np.divide(true_positive, denominator, out=np.zeros_like(true_positive), where=denominator > 0)
 
 
-def recall_from_confusion_matrix(confusion_matrix: np.ndarray) -> np.ndarray:
+def recall_from_confusion_matrix(confusion_matrix: Int[np.ndarray, "classes classes"]) -> Float[np.ndarray, " classes"]:
     matrix = validate_confusion_matrix(confusion_matrix)
     true_positive = np.diag(matrix).astype(float)
     denominator = matrix.sum(axis=1)
     return np.divide(true_positive, denominator, out=np.zeros_like(true_positive), where=denominator > 0)
 
 
-def f1_per_class_from_confusion_matrix(confusion_matrix: np.ndarray) -> np.ndarray:
+def f1_per_class_from_confusion_matrix(confusion_matrix: Int[np.ndarray, "classes classes"]) -> Float[np.ndarray, " classes"]:
     precision = precision_from_confusion_matrix(confusion_matrix)
     recall = recall_from_confusion_matrix(confusion_matrix)
     return np.divide(2 * precision * recall, precision + recall, out=np.zeros_like(precision), where=precision + recall > 0)
 
 
-def support_from_confusion_matrix(confusion_matrix: np.ndarray) -> np.ndarray:
+def support_from_confusion_matrix(confusion_matrix: Int[np.ndarray, "classes classes"]) -> Int[np.ndarray, " classes"]:
     return validate_confusion_matrix(confusion_matrix).sum(axis=1)
 
 
-def cohen_kappa_from_confusion_matrix(confusion_matrix: np.ndarray) -> float:
+def cohen_kappa_from_confusion_matrix(confusion_matrix: Int[np.ndarray, "classes classes"]) -> float:
     matrix = validate_confusion_matrix(confusion_matrix)
     total = matrix.sum()
     if total == 0:
@@ -95,7 +96,7 @@ def cohen_kappa_from_confusion_matrix(confusion_matrix: np.ndarray) -> float:
     return float((observed - expected) / (1.0 - expected))
 
 
-def f1_score_from_confusion_matrix(confusion_matrix: np.ndarray, macro: bool = False) -> float:
+def f1_score_from_confusion_matrix(confusion_matrix: Int[np.ndarray, "classes classes"], macro: bool = False) -> float:
     matrix = validate_confusion_matrix(confusion_matrix)
     if macro:
         return float(f1_per_class_from_confusion_matrix(matrix).mean())

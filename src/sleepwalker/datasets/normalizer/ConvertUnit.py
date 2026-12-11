@@ -18,7 +18,7 @@ class ConvertUnit(Normalizer):
         unit_conversion_factor(target, target, assume_if_missing=False)
         self.target = target
 
-    def __call__(self, values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple | None:
+    def __call__(self, values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple[np.ndarray, str] | None:
         try:
             factor = unit_conversion_factor(unit, self.target, assume_if_missing=False)
         except ValueError:

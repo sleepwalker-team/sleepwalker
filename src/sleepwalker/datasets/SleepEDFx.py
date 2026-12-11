@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import os
 import re
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -428,7 +429,7 @@ ST_FILES = {
     "ST7242JO-Hypnogram.edf": "575198bc383377cc1d190d48744dfde43802892c903f7ff498e56d5fa0c99442"
 }
 
-def validate_sha256(local_path, sha256: str):  # noqa: ANN001, ANN201
+def validate_sha256(local_path: str | Path, sha256: str) -> bool:
     """Return whether a local file matches its expected SHA256 checksum."""
     file_hash = hashlib.sha256()
     with open(local_path, "rb") as in_f:
@@ -483,7 +484,7 @@ IN_BED_WAKE = pd.Timedelta(minutes=15)
 NIGHT_END_WAKE = pd.Timedelta(hours=3)
 
 
-def read_lights_off_times(path: str):  # noqa: ANN201
+def read_lights_off_times(path: str) -> dict[tuple[int, int], pd.Timedelta]:
     """Read the lights-off clock time per (subject, night) from PhysioNet's SC-subjects.xls."""
     table = pd.read_excel(path)
     return {(int(row.subject), int(row.night)): pd.to_timedelta(str(row.LightsOff)) for row in table.itertuples()}  # pyright: ignore[reportArgumentType]
@@ -508,7 +509,7 @@ def final_awakening(events: pd.DataFrame, sleep_onset: pd.Timestamp) -> pd.Times
     return run_start if run_start is not None else events["Endtime"].max()
 
 
-def in_bed_window(events: pd.DataFrame, start_date: pd.Timestamp, lights_off: pd.Timedelta, margin: pd.Timedelta) -> tuple:
+def in_bed_window(events: pd.DataFrame, start_date: pd.Timestamp, lights_off: pd.Timedelta, margin: pd.Timedelta) -> tuple[pd.Timestamp, pd.Timestamp]:
     """Return the in-bed part of one night plus margin on both sides.
 
     In-bed runs from lights-off to IN_BED_WAKE after the night's last sleep
@@ -651,8 +652,8 @@ class SleepEDFx(BaseDataset):
             return df
         begin, end = in_bed_window(df, start_datetime, self.lights_off(edf_path), self.in_bed_margin)
         df = df[(df["Endtime"] > begin) & (df["Starttime"] < end)].copy()
-        df["Starttime"] = df["Starttime"].clip(lower=begin)
-        df["Endtime"] = df["Endtime"].clip(upper=end)
+        df["Starttime"] = df["Starttime"].clip(lower=begin)  # pyright: ignore[reportArgumentType]
+        df["Endtime"] = df["Endtime"].clip(upper=end)  # pyright: ignore[reportArgumentType]
         return df.reset_index(drop=True)
 
 if __name__ == '__main__':

@@ -1,8 +1,10 @@
 """Online robust scaling preprocessor based on running quantile estimates."""
 
+from collections.abc import Sequence
 from typing import Any
 
 import torch
+from jaxtyping import Float
 
 from sleepwalker.models.preprocessors.Preprocessor import Preprocessor
 
@@ -15,7 +17,7 @@ class RobustScaler(Preprocessor):
         upper_quantile: Upper quantile used for the IQR estimate.
     """
 
-    def __init__(self, lower_quantile: float = 0.25, upper_quantile: float = 0.75, channels=None, **kwargs: Any) -> None:  # noqa: ANN001
+    def __init__(self, lower_quantile: float = 0.25, upper_quantile: float = 0.75, channels: Sequence[int] | None = None, **kwargs: Any) -> None:
         super().__init__(channels=channels)
 
         self.lower_quantile = lower_quantile
@@ -117,7 +119,7 @@ class RobustScaler(Preprocessor):
         self.push(data)
         self.cnt += 1
 
-    def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
+    def transform_selected(self, data: Float[torch.Tensor, " *shape"]) -> Float[torch.Tensor, " *shape"]:
         """Scale data using the current median and IQR estimates."""
         if self.is_initialized: #and self.cnt > 100
             batch_size, num_samples, num_features = data.shape

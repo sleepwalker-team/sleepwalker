@@ -4,6 +4,7 @@ from typing import Any
 
 import lightgbm as lgb
 import numpy as np
+from jaxtyping import Float, Int
 
 
 class LightGBMModel:
@@ -23,7 +24,7 @@ class LightGBMModel:
         self.booster = None
         self.validation_used = False
 
-    def fit(self, X, y, validation_data: tuple | None = None):  # noqa: ANN001, ANN201
+    def fit(self, X: Float[np.ndarray, "samples features"], y: Int[np.ndarray, " samples"], validation_data: tuple[np.ndarray, np.ndarray] | None = None) -> "LightGBMModel":
         # Sequence bin construction omits min_data_in_leaf from Dataset params.
         # Disable early feature filtering in both modes; tree fitting still
         # applies the configured leaf constraints.
@@ -52,7 +53,7 @@ class LightGBMModel:
     def probability_classes(self) -> list[str]:
         return list(self.classes)
 
-    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+    def predict_proba(self, X: Float[np.ndarray, "samples features"]) -> Float[np.ndarray, "samples classes"]:
         if not self.is_fitted():
             raise RuntimeError("LightGBMModel has not been fitted.")
         probabilities = np.asarray(self.booster.predict(X))
@@ -62,11 +63,11 @@ class LightGBMModel:
 class FeatureSequence(lgb.Sequence):
     batch_size = 4096
 
-    def __init__(self, values) -> None:  # noqa: ANN001
+    def __init__(self, values: np.ndarray) -> None:
         self.values = values
 
     def __len__(self) -> int:
         return len(self.values)
 
-    def __getitem__(self, index) -> np.ndarray:  # noqa: ANN001
+    def __getitem__(self, index: int | slice | list[int]) -> np.ndarray:
         return np.asarray(self.values[index], dtype=np.float64)

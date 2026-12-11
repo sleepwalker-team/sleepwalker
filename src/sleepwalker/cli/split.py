@@ -6,8 +6,9 @@ from __future__ import annotations
 import argparse
 import json
 import random
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -19,7 +20,7 @@ def find_edf_files(root: str | Path) -> list[str]:
     return sorted(str(path) for path in Path(root).resolve().rglob("*") if path.is_file() and path.suffix.lower() == ".edf")
 
 
-def build_holdout(files: list[str], fractions: tuple[float, float, float], seed: str, dataset: Callable = BaseDataset) -> dict:
+def build_holdout(files: list[str], fractions: tuple[float, float, float], seed: str, dataset: type[BaseDataset] = BaseDataset) -> dict[str, Any]:
     train_fraction, validation_fraction, test_fraction = fractions
     if min(fractions) < 0 or abs(sum(fractions) - 1.0) > 1e-8:
         raise ValueError("Train, validation, and test fractions must be non-negative and sum to 1.")
@@ -37,7 +38,7 @@ def build_holdout(files: list[str], fractions: tuple[float, float, float], seed:
     return {"seed": seed, "folds": {"holdout": split}}
 
 
-def build_cross_validation(files: list[str], n_folds: int, seed: str, dataset: Callable = BaseDataset) -> dict:
+def build_cross_validation(files: list[str], n_folds: int, seed: str, dataset: type[BaseDataset] = BaseDataset) -> dict[str, Any]:
     if n_folds < 3:
         raise ValueError("Cross-validation requires at least three folds so train, validation, and test are disjoint.")
     identities = {path: dataset.identify_patient(path) for path in files}
@@ -55,7 +56,7 @@ def build_cross_validation(files: list[str], n_folds: int, seed: str, dataset: C
     return {"seed": seed, "folds": folds}
 
 
-def manifest_summary(manifest: dict) -> dict:
+def manifest_summary(manifest: dict[str, Any]) -> dict[str, dict[str, int]]:
     return {fold: {partition: len(files) for partition, files in split.items()} for fold, split in manifest["folds"].items()}
 
 

@@ -38,6 +38,7 @@ class ProbeModel(torch.nn.Module):
         # This pass must see callback changes made after the count pass ended.
         self.warmup_rows = sum(len(batch["target"]) for batch in loader if batch is not None)
         self.warmup_calls += 1
+        return self
 
 
 class ObserveEpoch:

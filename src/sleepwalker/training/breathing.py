@@ -31,13 +31,13 @@ def clip_to_intervals(
     return pd.DataFrame(clipped_rows, columns=df.columns)
 
 
-def keep_sleep_desaturations(  # noqa: ANN201
+def keep_sleep_desaturations(
     label_df: pd.DataFrame | None,
     label_extra_df: pd.DataFrame | None,
     patient: str | None = None,
     *,
     min_desaturation_sleep_overlap_seconds: float = 1.0,
-):
+) -> tuple[pd.DataFrame | None, pd.DataFrame | None] | None:
     """Retain sleep intervals overlapping a desaturation for breathing labels."""
     if label_df is None:
         return None, label_extra_df

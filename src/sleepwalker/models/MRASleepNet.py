@@ -7,6 +7,7 @@ NOTE: The original pytorch code + the paper were used as a basis for this implem
 """
 import torch
 import torch.nn as nn
+from jaxtyping import Float
 from torch.nn import functional as F
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
@@ -28,7 +29,7 @@ class CNNBlock(nn.Module):
         self.bn3 = nn.BatchNorm1d(out_ch)
         self.bnt = nn.BatchNorm1d(out_ch)
 
-    def forward(self,x: torch.Tensor) -> torch.Tensor:
+    def forward(self,x: Float[torch.Tensor, "batch channels time"]) -> Float[torch.Tensor, "batch out_channels out_time"]:
         shortcut = self.bnt(self.convt(x))
         x = self.relu(self.bn1(self.conv1(x)))
         x = self.relu(self.bn2(self.conv2(x)))
@@ -47,7 +48,7 @@ class FE(nn.Module):
         self.maxpool2 = nn.MaxPool1d(4,4)
         self.dropout = nn.Dropout(0.3)
 
-    def forward(self,x: torch.Tensor) -> torch.Tensor:
+    def forward(self,x: Float[torch.Tensor, "batch channels time"]) -> Float[torch.Tensor, "batch out_channels out_time"]:
         x = self.conv1(x)
         x = self.maxpool1(x)
         x = self.dropout(x)
@@ -72,7 +73,7 @@ class MRA(nn.Module):
         self.relu = nn.ReLU(True)
         self.softmax = nn.Softmax(-1)
 
-    def forward(self,x: torch.Tensor) -> torch.Tensor:
+    def forward(self,x: Float[torch.Tensor, "batch channels time"]) -> Float[torch.Tensor, "batch channels time"]:
         ch1 = self.bn1(self.conv1(x))
         ch2 = self.bn2(self.conv2(x))
         x = ch1 + ch2
@@ -93,7 +94,7 @@ class SpatialGatingUnit(nn.Module):
         self.spatial_proj = nn.Conv1d(seq_len, seq_len, kernel_size=1)
         nn.init.constant_(self.spatial_proj.bias, 1.0)  # pyright: ignore[reportArgumentType]
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch time width"]) -> Float[torch.Tensor, "batch time gated"]:
         u, v = x.chunk(2, dim=-1)
         v = self.norm(v)
         v = self.spatial_proj(v)
@@ -108,7 +109,7 @@ class gMLPBlock(nn.Module):
         self.sgu = SpatialGatingUnit(d_ffn, seq_len)
         self.channel_proj2 = nn.Linear(d_ffn, d_model)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "batch time width"]) -> Float[torch.Tensor, "batch time width"]:
         residual = x
         x = self.norm(x)
         x = F.gelu(self.channel_proj1(x))
@@ -128,7 +129,7 @@ class MRASleepNet(BaseModel, EmbeddingModel, ClassifierModel):
     - Macro F1:     0.789 / 0.754
     - Cohens Kappa: 0.786 / 0.743
     """
-    def __init__(self, *, ts_len: int, n_channels=None, n_features: int | None = None, classes: list[str] | None = None, sequence_len: int = 1) -> None:  # noqa: ANN001
+    def __init__(self, *, ts_len: int, n_channels: int | None = None, n_features: int | None = None, classes: list[str] | None = None, sequence_len: int = 1) -> None:
         """Construct the MRASleepNet architecture.
 
         Args:
@@ -172,7 +173,7 @@ class MRASleepNet(BaseModel, EmbeddingModel, ClassifierModel):
         else:
             self.fc = None
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
         """Compute MRASleepNet features from one input batch."""
         batch_size, T, D = x.shape
         x = x.swapaxes(1,2) # (B, D, T)
@@ -196,7 +197,7 @@ class MRASleepNet(BaseModel, EmbeddingModel, ClassifierModel):
             {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels},
         )
 
-    def compute(self, x: torch.Tensor) -> torch.Tensor:
+    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps classes"]:
         """Encode preprocessed inputs and map them to class predictions."""
         x = self.encode(x)
         if self.fc is None or self.classes is None:

@@ -4,6 +4,7 @@ import math
 from collections.abc import Mapping, Sequence
 
 import torch
+from jaxtyping import Float
 from torch import nn
 
 
@@ -67,5 +68,5 @@ class ScaleChannels(nn.Module):
             result[..., channel] = values
         return result
 
-    def forward(self, data: torch.Tensor) -> torch.Tensor:
+    def forward(self, data: Float[torch.Tensor, " *shape"]) -> Float[torch.Tensor, " *shape"]:
         return self.transform(data)

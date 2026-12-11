@@ -25,10 +25,10 @@ class SaturationFilterNormalizer(SignalFilterNormalizer):
             `std`).
     """
 
-    def __init__(self, fs: float, highcut: float = 0.4, band_order: int = 2, clip_range: tuple = (50.0, 100.0), **kwargs: Any) -> None:
+    def __init__(self, fs: float, highcut: float = 0.4, band_order: int = 2, clip_range: tuple[float, float] = (50.0, 100.0), **kwargs: Any) -> None:
         super().__init__(fs=fs, highcut=highcut, band_order=band_order, clip_range=clip_range, **kwargs)
 
-    def __call__(self, values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple | None:  # pyright: ignore[reportIncompatibleMethodOverride]
+    def __call__(self, values: np.ndarray, *, unit: str | None, is_recording: bool) -> tuple[np.ndarray, str | None] | None:  # pyright: ignore[reportIncompatibleMethodOverride]
         # Clipping is meaningful only for physical percentage values. Counts
         # or an unknown waveform scale need an explicit correction first.
         if unit not in {"%", "percent"}:

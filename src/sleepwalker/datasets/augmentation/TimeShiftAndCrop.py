@@ -31,9 +31,9 @@ class TimeShiftAndCrop:
 
     def __init__(
         self,
-        output_size,  # noqa: ANN001
-        sampling_frequency,  # noqa: ANN001
-        max_shift,  # noqa: ANN001
+        output_size: str | pd.Timedelta,
+        sampling_frequency: float,
+        max_shift: str | pd.Timedelta,
         fill: str = 'closest',
         crop_pos: Literal["left", "middle", "right"] = "middle",
     ) -> None:

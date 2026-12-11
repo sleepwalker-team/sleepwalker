@@ -12,6 +12,7 @@ from typing import Any
 import pandas as pd
 import torch
 
+from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.PairedDataset import PairedDataset
 from sleepwalker.deployment.contract import validate_output_contract
 from sleepwalker.deployment.package import PackagedModel
@@ -58,7 +59,7 @@ class TimeSeriesResampler(torch.nn.Module):
         return (boundaries.diff(dim=1) / self.ratio).to(values.dtype)
 
 
-def compose_experts(*, packages: dict[str, Any], output_contract: dict[str, Any], dataset: Any, regime: str, context_init_std: float = 0.005, take_ownership: bool = False):  # noqa: ANN201
+def compose_experts(*, packages: dict[str, PackagedModel | str | Path], output_contract: dict[str, Any], dataset: BaseDataset, regime: str, context_init_std: float = 0.005, take_ownership: bool = False) -> PackagedModel:
     """Compose packaged experts under their native input and output contracts.
 
     Each output uses classes, sequence_len, step, and offset. The dataset
@@ -117,7 +118,7 @@ def compose_experts(*, packages: dict[str, Any], output_contract: dict[str, Any]
         target: {source: TimeSeriesResampler(*timelines[source], *grid) for source in loaded if source != target}
         for target, grid in output_grids.items()
     }
-    paired = PairedDataset({name: package.dataset.clone() for name, package in loaded.items()}, base=dataset, input_offsets=input_offsets)
+    paired = PairedDataset({name: package.dataset.clone() for name, package in loaded.items()}, base=dataset, input_offsets=input_offsets)  # pyright: ignore[reportArgumentType]
     model = ProbabilityCompositionModel(
         experts={name: package.model for name, package in loaded.items()},
         input_shapes=paired.input_spec(),

@@ -20,7 +20,7 @@ import os
 import time
 from abc import ABC, abstractmethod
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 import pyedflib
 import torch
+from jaxtyping import Bool, Float, Int
 from torch.utils.data import Dataset, default_collate
 
 from sleepwalker.core.signal import read_edf_native, resample_native_signals
@@ -48,7 +49,7 @@ def prepare_tensor_sample(  # noqa: C901
     data: pd.DataFrame,
     quality_data: pd.DataFrame | None = None,
     target: pd.DataFrame | torch.Tensor | None = None,
-    target_extra=None,  # noqa: ANN001
+    target_extra: torch.Tensor | None = None,
     patient: str | None = None,
     time: pd.Timestamp | None = None,
     window_start: pd.Timestamp | None = None,
@@ -154,7 +155,7 @@ class ChannelConfig:
     def read_mode_for(self, physical_name: str) -> str:
         return self.read_mode[physical_name] if isinstance(self.read_mode, Mapping) else self.read_mode
 
-    def preprocessors_for(self, physical_name: str) -> list:
+    def preprocessors_for(self, physical_name: str) -> list[Callable[..., Any]]:
         """Return configuration only; recording fitting operates on clones."""
         steps = self.preprocessors[physical_name] if isinstance(self.preprocessors, Mapping) else self.preprocessors
         if isinstance(steps, (str, bytes)) or not isinstance(steps, Sequence):
@@ -169,12 +170,12 @@ class ChannelConfig:
 
 
 
-def prepare_patient_worker(prepare, path: str):  # noqa: ANN001, ANN201
+def prepare_patient_worker(prepare: bytes, path: str) -> bytes:
     """Carry configured functions and fitted alias state across pool workers."""
     return cloudpickle.dumps(cloudpickle.loads(prepare)(path))
 
 
-def apply_preprocessors(values: np.ndarray, unit: str | None, steps: list, *, is_recording: bool) -> tuple | None:
+def apply_preprocessors(values: Float[np.ndarray, "samples channels"], unit: str | None, steps: list[Callable[..., Any]], *, is_recording: bool) -> tuple[Float[np.ndarray, "samples channels"], str | None] | None:
     """Apply one channel's steps; return values/unit or explicit exclusion.
 
     Recording preparation and window access share this application path.
@@ -197,7 +198,7 @@ def apply_preprocessors(values: np.ndarray, unit: str | None, steps: list, *, is
     return values, unit
 
 
-def fit_preprocessors(values: np.ndarray, unit: str | None, steps: list) -> bool:
+def fit_preprocessors(values: Float[np.ndarray, "samples channels"], unit: str | None, steps: list[Callable[..., Any]]) -> bool:
     """Fit one recording's processor list through its last fitted step.
 
     Predecessors run with is_recording=True so each fit sees their output.
@@ -273,7 +274,7 @@ class EDFFile:
         unknown_channels = sorted(set(requested_channels) - set(self.channels))
         if unknown_channels:
             raise ValueError(f"Requested channels not prepared for {self.path}: {unknown_channels}.")
-        def load_native(names: list[str], interval_start: pd.Timestamp, interval_end: pd.Timestamp) -> dict:
+        def load_native(names: list[str], interval_start: pd.Timestamp, interval_end: pd.Timestamp) -> dict[float, pd.DataFrame]:
             if self.X is None:
                 return read_edf_native(self.path, names, interval_start, interval_end, verbose=True, read_mode=read_mode)
             if len(self.X.index) < 2:
@@ -517,7 +518,7 @@ class WindowedDataset(Dataset):
             offset = int(file.start_offsets[offset])
         return file, file.start_date + self.stride * offset
 
-    def candidate_indices(self, original_index: int):  # noqa: ANN201
+    def candidate_indices(self, original_index: int) -> Iterator[int]:
         """Yield the requested candidate followed by configured rejection fallbacks."""
         patient_index = bisect.bisect_right(self.upper_bounds, original_index)
         yield original_index
@@ -841,14 +842,14 @@ class BaseDataset(WindowedDataset, ABC):
         allow_partial_window: bool = False,
         annotation_labels: Sequence[str] | None = None,
         load_annotations: bool = True,
-        prepare_annotations: Callable | None = None,
-        prepare_target: Callable | None = None,
-        prepare_sample: Callable = prepare_tensor_sample,
+        prepare_annotations: Callable[..., Any] | None = None,
+        prepare_target: Callable[..., dict[str, Any] | None] | None = None,
+        prepare_sample: Callable[..., dict[str, Any] | None] = prepare_tensor_sample,
         online_max_tries:int = 16,
         rejection_strategy: str = "patient_then_global",
         n_views: int = 1,
         force_one_day: bool = True,
-        prepare_channels: Callable | None = None,
+        prepare_channels: Callable[..., Any] | None = None,
         input_channels: Sequence[str] | None = None,
         group_sampling_strategy: str | None = 'random', # [random, None]
     ) -> None:
@@ -1083,7 +1084,7 @@ class BaseDataset(WindowedDataset, ABC):
         return {"start": start, "end": end, "label_df": primary, "label_extra_df": alternate,
                 "classes": set(primary["Label"]), "extra_classes": set(alternate["Label"]) if alternate is not None else set()}
 
-    def read_channels(self, file: EDFFile, start: pd.Timestamp, end: pd.Timestamp, selected_channels: list, index=None, origin: pd.Timestamp | None = None) -> dict[str, Any]:  # noqa: ANN001
+    def read_channels(self, file: EDFFile, start: pd.Timestamp, end: pd.Timestamp, selected_channels: list[tuple[ChannelConfig, str]], index: pd.Index | None = None, origin: pd.Timestamp | None = None) -> dict[str, tuple[pd.DataFrame, dict[str, str | None]]]:
         """Read all source modes onto one shared grid before channel processing."""
         names = {"physical": [], "digital": []}
         for cfg, name in selected_channels:
@@ -1124,7 +1125,7 @@ class BaseDataset(WindowedDataset, ABC):
                 del file.preprocessors[key]
         return set(self.channel_configs_by_logical_name) <= {logical for logical, name in file.preprocessors}
 
-    def transform_channel(self, file: EDFFile, cfg, selected_name: str, start_date: pd.Timestamp, raw: dict[str, Any]):  # noqa: ANN001, ANN201
+    def transform_channel(self, file: EDFFile, cfg: ChannelConfig, selected_name: str, start_date: pd.Timestamp, raw: dict[str, tuple[pd.DataFrame, dict[str, str | None]]]) -> tuple[pd.Series, str | None, pd.Series | None] | None:
         """Process one window source, trying eligible aliases on explicit rejection.
 
         Return its series, unit and optional quality series. The initial
@@ -1140,7 +1141,7 @@ class BaseDataset(WindowedDataset, ABC):
         selected_frame, _ = raw[selected_mode]
         window_index = selected_frame.index
 
-        def sources():  # noqa: ANN202
+        def sources() -> Iterator[tuple[str, dict[str, tuple[pd.DataFrame, dict[str, str | None]]]]]:
             yield selected_name, raw
             for name in alternatives:
                 source = self.read_channels(
@@ -1164,7 +1165,7 @@ class BaseDataset(WindowedDataset, ABC):
             return pd.Series(values[:, 0], index=data.index, name=cfg.logical_name), unit, quality
         return None
 
-    def transform_window(self, file: EDFFile, start_date: pd.Timestamp, selected_channels: list) -> tuple | None:
+    def transform_window(self, file: EDFFile, start_date: pd.Timestamp, selected_channels: list[tuple[ChannelConfig, str]]) -> tuple[pd.DataFrame, pd.DataFrame | None] | None:
         """Read sources, process each channel, then map the declared model inputs."""
         end_date = start_date + self.window_size
         read_start = max(start_date, file.start_date)
@@ -1208,12 +1209,12 @@ class BaseDataset(WindowedDataset, ABC):
         file.channels = [name for name in file.channels if name in required]
         file.units = {name: file.units[name] for name in file.channels}
 
-    def window_available(self, start, end, file_start: pd.Timestamp, file_end: pd.Timestamp) -> bool | np.ndarray:  # noqa: ANN001
+    def window_available(self, start: pd.Timestamp | pd.DatetimeIndex, end: pd.Timestamp | pd.DatetimeIndex, file_start: pd.Timestamp, file_end: pd.Timestamp) -> bool | Bool[np.ndarray, " windows"]:
         if self.allow_partial_window:
             return (end > file_start) & (start < file_end)
         return (start >= file_start) & (end <= file_end)
 
-    def build_window_index(self, labels: dict[str, Any]) -> tuple:
+    def build_window_index(self, labels: dict[str, Any]) -> tuple[Int[np.ndarray, " windows"], int]:
         """Keep stride anchors whose inputs fit, preserving annotation-gap filtering."""
         start, end = labels["start"], labels["end"]
         anchors = pd.date_range(start, end, freq=self.stride, inclusive="left")
@@ -1280,7 +1281,7 @@ class BaseDataset(WindowedDataset, ABC):
             logger.warning(f"Slow patient preparation: {edf_path} took {elapsed:.1f}s and produced {file.length} windows.")
         return file
 
-    def get_patient_stats(self, patients: Sequence[str | os.PathLike], summarize_patient: Callable, num_workers: int = 4) -> pd.DataFrame:
+    def get_patient_stats(self, patients: Sequence[str | os.PathLike], summarize_patient: Callable[..., Any], num_workers: int = 4) -> pd.DataFrame:
         """Compute per-patient summary rows before dataset initialization.
 
         Args:
@@ -1324,7 +1325,7 @@ class BaseDataset(WindowedDataset, ABC):
         logger.info(f"Collected patient stats for {len(rows)}/{len(patient_list)} patients.")
         return pd.DataFrame(rows)
 
-    def summarize_patient(self, edf_path: str, summarize_patient: Callable):  # noqa: ANN201
+    def summarize_patient(self, edf_path: str, summarize_patient: Callable[..., Any]) -> Any:
         """Inspect read/resampled physical columns before fitting or transforms."""
         try:
             file = EDFFile.from_edf(edf_path)
@@ -1385,7 +1386,7 @@ class BaseDataset(WindowedDataset, ABC):
 
         logger.progress_start(len(patients), desc="Preparing labels and sliding windows", leave=True)
 
-        def collect(iter_objects, prepare_inline: bool) -> None:  # noqa: ANN001
+        def collect(iter_objects: Iterable[Any], prepare_inline: bool) -> None:
             nonlocal lower, n_windows, all_classes
             for edf in iter_objects:
                 if prepare_inline:
@@ -1486,6 +1487,6 @@ class BaseDataset(WindowedDataset, ABC):
         item.update(prepared)
         return item
 
-    def get_items(self, file: EDFFile, start_dates: Sequence[pd.Timestamp]) -> list:
+    def get_items(self, file: EDFFile, start_dates: Sequence[pd.Timestamp] | pd.DatetimeIndex) -> list[dict[str, Any] | None]:
         """Load explicit stride anchors through the same single-item path."""
         return [self.get_item(file, time) for time in start_dates]

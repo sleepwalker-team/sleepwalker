@@ -9,6 +9,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 
 import torch
+from jaxtyping import Float
 from torch import nn
 
 
@@ -97,14 +98,14 @@ class Preprocessor(nn.Module, ABC):
                 f"Selected channel indices {invalid} are out of range for input with {n_channels} channels."
             )
 
-    def selected_channels(self, data: torch.Tensor) -> torch.Tensor:
+    def selected_channels(self, data: Float[torch.Tensor, "*shape channels"]) -> Float[torch.Tensor, "*shape selected"]:
         """Return either the full tensor or the selected channel subset."""
         if not self._has_channel_selection:
             return data
         return data.index_select(-1, self.channels)  # pyright: ignore[reportArgumentType]
 
     @abstractmethod
-    def update_selected(self, data: torch.Tensor):  # noqa: ANN201
+    def update_selected(self, data: torch.Tensor) -> None:
         """Update internal state from the selected tensor slice."""
         ...
 

@@ -29,7 +29,7 @@ def derive_patient_group_size(*, num_samples: int, patients_per_epoch: int, batc
     return min(patients_per_epoch, max(diversity_floor, group_size_for_prefetch))
 
 
-def collate_valid_samples(samples: list, *, collate_fn: Callable, drop_incomplete: bool) -> dict[str, Any] | list[str] | None:
+def collate_valid_samples(samples: list[dict[str, Any] | None], *, collate_fn: Callable[..., Any], drop_incomplete: bool) -> dict[str, Any] | list[str] | None:
     valid_samples = [sample for sample in samples if sample is not None]
     if len(valid_samples) == 0 or (drop_incomplete and len(valid_samples) != len(samples)):
         return None
@@ -47,7 +47,7 @@ def configure_dataset_execution(dataset: Any, *, rejection_strategy: str | None,
         raise TypeError(f"{dataset.__class__.__name__} does not support repeated views.")
 
 
-def build_loader(dataset: Any, *, batch_size: int, num_workers: int, n_samples: int | None, collate_fn: Callable, sampling: str, seed: int, patients_per_epoch: int | None = None, patient_group_size: int | None = None, rejection_strategy: str | None = None, n_views: int = 1, drop_last: bool = False, pin_memory: bool = True, persistent_workers: bool = True, stride: int = 1) -> DataLoader:
+def build_loader(dataset: Any, *, batch_size: int, num_workers: int, n_samples: int | None, collate_fn: Callable[..., Any], sampling: str, seed: int, patients_per_epoch: int | None = None, patient_group_size: int | None = None, rejection_strategy: str | None = None, n_views: int = 1, drop_last: bool = False, pin_memory: bool = True, persistent_workers: bool = True, stride: int = 1) -> DataLoader:
     """Build a loader with explicit index sampling and dataset execution policies.
 
     ``n_samples`` controls how many candidate indices are requested. Expected

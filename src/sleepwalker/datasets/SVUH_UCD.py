@@ -8,7 +8,7 @@ from sleepwalker.datasets.Basedataset import BaseDataset
 from sleepwalker.datasets.events import decode_event_labels
 
 
-def convert_to_datetime(row, start_date: pd.Timestamp) -> datetime:  # noqa: ANN001
+def convert_to_datetime(row: str, start_date: pd.Timestamp) -> datetime:
     row_ts = datetime.strptime(row, '%H:%M:%S')
     hours, minutes, seconds = row_ts.hour, row_ts.minute, row_ts.second
     year, month, day = start_date.year, start_date.month, start_date.day

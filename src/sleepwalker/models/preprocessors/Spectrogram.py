@@ -1,6 +1,7 @@
 """Short-time Fourier transform preprocessor."""
 
 import torch
+from jaxtyping import Float
 
 from sleepwalker.models.preprocessors.Preprocessor import Preprocessor
 
@@ -49,7 +50,7 @@ class Spectrogram(Preprocessor):
         return False
 
     @torch.inference_mode()
-    def transform_selected(self, data: torch.Tensor) -> torch.Tensor:
+    def transform_selected(self, data: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "*batch_steps freq frames channels"]:
         """Convert batched signals into batched spectrogram tensors.
 
         Args:

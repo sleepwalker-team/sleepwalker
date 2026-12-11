@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Callable, Sequence
+from typing import Any
 
 import pandas as pd
 
@@ -49,11 +50,11 @@ class UnlabelledDataset(BaseDataset):
         offset_left: str | pd.Timedelta = "0s",
         offset_right: str | pd.Timedelta = "30s",
         allow_partial_window: bool = False,
-        prepare_sample: Callable = prepare_tensor_sample,
+        prepare_sample: Callable[..., dict[str, Any] | None] = prepare_tensor_sample,
         online_max_tries: int = 128,
         rejection_strategy: str = "patient_then_global",
         n_views: int = 1,
-        prepare_channels: Callable | None = None,
+        prepare_channels: Callable[..., Any] | None = None,
         input_channels: Sequence[str] | None = None,
         group_sampling_strategy: str = "first",
     ) -> None:
@@ -110,7 +111,7 @@ class UnlabelledDataset(BaseDataset):
             kwargs["channels"] = list(channels)
         return UnlabelledDataset(**kwargs)
 
-    def dataset_kwargs(self) -> dict:
+    def dataset_kwargs(self) -> dict[str, Any]:
         """Return a fresh copy of the dataset constructor arguments."""
         return copy.deepcopy(self._init_kwargs)
 

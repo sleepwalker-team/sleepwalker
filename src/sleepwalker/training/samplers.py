@@ -4,7 +4,7 @@ from collections.abc import Iterator
 import random
 
 import torch
-from torch.utils.data import Sampler, RandomSampler as TorchRandomSampler
+from torch.utils.data import Sampler, RandomSampler as TorchRandomSampler, SequentialSampler as TorchSequentialSampler
 
 
 class RandomSampler(TorchRandomSampler):
@@ -16,6 +16,20 @@ class RandomSampler(TorchRandomSampler):
             yield from random.Random(seed).sample(range(len(self.data_source)), self.num_samples)
         else:
             yield from super().__iter__()
+
+
+class SequentialSampler(TorchSequentialSampler):
+    """Take every ``stride``-th index in order, at most ``num_samples`` of them."""
+
+    def __init__(self, data_source, *, num_samples: int | None = None, stride: int = 1):
+        super().__init__(data_source)
+        self.indices = range(0, len(data_source), stride)[:num_samples]
+
+    def __iter__(self):
+        return iter(self.indices)
+
+    def __len__(self):
+        return len(self.indices)
 
 
 class PatientSampler(Sampler[int]):

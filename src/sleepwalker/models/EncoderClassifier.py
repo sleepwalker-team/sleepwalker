@@ -1,9 +1,10 @@
 """Classification head on the concatenated features of one or more encoders."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 import torch
+from jaxtyping import Float
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 
@@ -56,7 +57,7 @@ class EncoderClassifier(BaseModel, ClassifierModel):
         dataset.total_input = dataset.total_input * self.epochs_per_window
         return dataset
 
-    def warmup_preprocessor(self, data_loader, device: str):
+    def warmup_preprocessor(self, data_loader: Iterable[dict[str, Any] | None], device: str) -> "EncoderClassifier":
         """Let every encoder fit itself (e.g. MiniRocket's biases) on the windows' epochs before training. The trainer calls this."""
         self.to(device)
         for encoder in self.encoders:
@@ -65,14 +66,6 @@ class EncoderClassifier(BaseModel, ClassifierModel):
                 encoder.warmup_preprocessor(epochs, device)
         return self
 
-    def compute(self, x: torch.Tensor) -> torch.Tensor:
-        """Logits shaped [B, sequence_len, classes] from the concatenated encoder features of the windows' epochs."""
-        with torch.no_grad():  # the encoders stay frozen; only the head is trained
-            epochs = self.split_epochs(x)
-            features = torch.cat([encoder.features(epochs) for encoder in self.encoders], dim=1)
-        # each window's epochs side by side
-        return self.head(features.reshape(x.shape[0], -1)).view(x.shape[0], self.sequence_len, len(self.classes))
-
     def split_epochs(self, x: torch.Tensor) -> torch.Tensor:
         """[B, T, C] windows -> [B * (2 * context + 1), T / (2 * context + 1), C]: each window's epochs, in order."""
         return x.reshape(x.shape[0] * self.epochs_per_window, self.ts_len, x.shape[2])
@@ -80,3 +73,11 @@ class EncoderClassifier(BaseModel, ClassifierModel):
     def input_spec(self) -> tuple[tuple[int, ...], dict[str, Any]]:
         window = self.epochs_per_window * self.ts_len
         return (1, window, self.n_channels), {"layout": "BTC", "ts_len": window, "n_channels": self.n_channels}
+
+    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps classes"]:
+        """Logits shaped [B, sequence_len, classes] from the concatenated encoder features of the windows' epochs."""
+        with torch.no_grad():  # the encoders stay frozen; only the head is trained
+            epochs = self.split_epochs(x)
+            features = torch.cat([encoder.features(epochs) for encoder in self.encoders], dim=1)
+        # each window's epochs side by side
+        return self.head(features.reshape(x.shape[0], -1)).view(x.shape[0], self.sequence_len, len(self.classes))

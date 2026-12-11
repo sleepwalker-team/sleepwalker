@@ -37,7 +37,7 @@ def filter_annotation(frame: pd.DataFrame, patient: str, signals: Sequence[str],
 
 def resolve_overlaps(frame: pd.DataFrame, patient: str, signals: Sequence[str], *, method: str = "mean_probability") -> pd.DataFrame:
     del patient, signals
-    if method not in {"mean_probability", "majority_vote"}:
+    if method not in {"mean_probability", "majority_vote", "mean_log_probability"}:
         raise ValueError(f"Unknown overlap method '{method}'.")
     probability_columns = [column for column in frame if column.startswith("prob__")]
     annotation_columns = [column for column in frame if column.startswith("annotation__")]
@@ -50,6 +50,11 @@ def resolve_overlaps(frame: pd.DataFrame, patient: str, signals: Sequence[str], 
         votes = work[probability_columns].to_numpy().argmax(axis=1)
         for class_index, column in enumerate(probability_columns):
             work[column] = (votes == class_index).astype(float)
+    if method == "mean_log_probability":
+        work[probability_columns] = np.log(work[probability_columns].to_numpy(dtype=float))
+        logs = work.groupby("time")[probability_columns].transform("mean").to_numpy()
+        probabilities = np.exp(logs - logs.max(axis=1, keepdims=True))
+        work[probability_columns] = probabilities / probabilities.sum(axis=1, keepdims=True)
     aggregation = {"target": "first", **{column: "mean" for column in probability_columns + annotation_columns}}
     return work.groupby("time", sort=True, as_index=False).agg(aggregation)
 

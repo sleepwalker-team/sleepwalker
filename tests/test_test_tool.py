@@ -194,6 +194,7 @@ def test_overlap_resolution_smoothing_and_metrics():
 
     assert len(resolved) == 2
     assert resolved.iloc[0]["prob__negative"] == pytest.approx(0.7)
+    assert prediction_transforms.resolve_overlaps(frame, "patient.edf", [], method="mean_log_probability").iloc[0]["prob__negative"] == pytest.approx(0.48 ** 0.5 / (0.48 ** 0.5 + 0.08 ** 0.5))
     assert metrics["accuracy"] == 1.0
     assert metrics["confusion_matrix"] == [[1, 0], [0, 1]]
     assert metrics["per_class"]["positive"]["sensitivity"] == 1.0

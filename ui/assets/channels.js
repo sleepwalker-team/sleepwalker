@@ -2,13 +2,14 @@
 const key = name => String(name).trim().toLowerCase();
 
 // Same rule as the server and sleepwalker: an input matches a signal named exactly like one of its
-// package names. `tolerant` ignores case and spaces, only to suggest connections in the dialog.
+// package names. `tolerant` also ignores case and spaces, only to suggest connections in the dialog;
+// an exact match still wins, so the suggestion never differs from the server's own choice.
 export function autoMatch(model, signals, tolerant = false) {
-  const normalize = tolerant ? key : String;
   const links = {};
   for (const input of model.input_channels) {
-    const names = (model.channel_aliases?.[input] || [input]).map(normalize);
-    links[input] = signals.find(signal => names.includes(normalize(signal.id)))?.id ?? null;
+    const names = model.channel_aliases?.[input] || [input], loose = names.map(key);
+    const exact = signals.find(signal => names.includes(signal.id));
+    links[input] = (exact ?? (tolerant ? signals.find(signal => loose.includes(key(signal.id))) : null))?.id ?? null;
   }
   return links;
 }

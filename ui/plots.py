@@ -13,10 +13,12 @@ from dash import Dash, Input, Output, Patch, State, ctx, dcc, html, no_update
 
 from .figures import PlotFigureNotFoundError, PlotSessionNotFoundError
 
-# Points per visible width. Data is also sent for one width on each side, so
-# panning shows signal right away instead of an empty edge until mouse release.
+# Points per visible width. A request names how many points per channel go to the browser
+# (default POINTS_PER_CHANNEL); the rest of that budget buffers whole widths on both sides,
+# so panning within it needs no new data.
 VISIBLE_POINTS = 2000
-BUFFER_WIDTHS = 1
+POINTS_PER_CHANNEL = 25_000
+MIN_POINTS, MAX_POINTS = 3 * VISIBLE_POINTS, 200_000
 
 
 def time_range(data, duration):
@@ -43,9 +45,13 @@ def time_range(data, duration):
     return None
 
 
-def with_buffer(bounds, duration):
+def buffer_widths(points):
+    return (points // VISIBLE_POINTS - 1) // 2
+
+
+def with_buffer(bounds, duration, widths):
     width = bounds[1] - bounds[0]
-    return [max(0.0, bounds[0] - BUFFER_WIDTHS * width), min(duration, bounds[1] + BUFFER_WIDTHS * width)]
+    return [max(0.0, bounds[0] - widths * width), min(duration, bounds[1] + widths * width)]
 
 
 def style_figure(figure, signals, bounds, revision, duration):
@@ -80,6 +86,7 @@ def apply_assignments(figure, patch):
 @dataclass
 class View:
     channels: tuple = ()
+    points: int = 0
     initial: dict | None = None
     accessed: float = field(default_factory=time.monotonic)
     revision: int = -1
@@ -129,6 +136,10 @@ class PlotController:
             available = {label: {"label": label, "unit": edf["units"][label]} for label in edf["signals"]}
             if not isinstance(channels, list) or not channels or any(not isinstance(c, str) for c in channels) or len(channels) != len(set(channels)) or any(channel not in available for channel in channels):
                 return no_update, {"error": "Mindestens einen gültigen Kanal auswählen.", "session": session_id, "view": view_id}
+            points = request.get("points", POINTS_PER_CHANNEL)
+            if type(points) is not int or not MIN_POINTS <= points <= MAX_POINTS:
+                return no_update, {"error": f"Punkte pro Kanal müssen zwischen {MIN_POINTS} und {MAX_POINTS} liegen.", "session": session_id, "view": view_id}
+            widths = buffer_widths(points)
             duration = float(edf["duration_s"])
             bounds = time_range(relayout, duration) if relayout else time_range({"xaxis.range": request.get("range")}, duration)
             if bounds is None:
@@ -136,19 +147,20 @@ class PlotController:
             # Matched axes synchronize the browser viewport, but the resampler
             # filters data by each trace's own subplot axis. Request every axis
             # so lower channels are not left at the whole-recording resolution.
-            fetch = with_buffer(bounds, duration)
+            fetch = with_buffer(bounds, duration, widths)
             viewport = {}
             for index in range(len(channels)):
                 axis = "xaxis" + (str(index + 1) if index else "")
                 viewport[axis + ".range[0]"] = fetch[0]
                 viewport[axis + ".range[1]"] = fetch[1]
             try:
-                created = view.channels != tuple(channels) or not self.service.has_figure(session_id, view_id=view_id)
+                # The resampler fixes its point count when the figure is created.
+                created = view.channels != tuple(channels) or view.points != points or not self.service.has_figure(session_id, view_id=view_id)
                 if created:
-                    initial = self.service.create_figure(session_id, channels, view_id=view_id, max_points=VISIBLE_POINTS * (1 + 2 * BUFFER_WIDTHS))
+                    initial = self.service.create_figure(session_id, channels, view_id=view_id, max_points=VISIBLE_POINTS * (1 + 2 * widths))
                     patch = self.service.update_figure(session_id, viewport, view_id=view_id)
                     apply_assignments(initial, patch)
-                    view.channels = tuple(channels)
+                    view.channels, view.points = tuple(channels), points
                     result = style_figure(initial, [available[c] for c in channels], bounds, f"{session_id}:{view_id}:{','.join(channels)}", duration)
                     view.initial = result
                 else:
@@ -160,14 +172,14 @@ class PlotController:
                             axis = "xaxis" + (str(i + 1) if i else "")
                             initial["layout"][axis]["range"] = bounds
                         view.initial = initial
-                        return initial, {"session": session_id, "view": view_id, "range": bounds, "revision": revision, "height": max(230, len(channels) * 100)}
+                        return initial, {"session": session_id, "view": view_id, "range": bounds, "loaded": fetch, "revision": revision, "height": max(230, len(channels) * 100)}
                     if result is no_update:
                         result = Patch()
                     for i in range(len(channels)):
                         axis = "xaxis" + (str(i + 1) if i else "")
                         result["layout"][axis]["range"] = bounds
                         result["layout"][axis]["autorange"] = False
-                return result, {"session": session_id, "view": view_id, "range": bounds, "revision": revision, "height": max(230, len(channels) * 100)}
+                return result, {"session": session_id, "view": view_id, "range": bounds, "loaded": fetch, "revision": revision, "height": max(230, len(channels) * 100)}
             except (PlotSessionNotFoundError, PlotFigureNotFoundError):
                 return no_update, no_update
             except ValueError as exc:

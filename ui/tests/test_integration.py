@@ -15,7 +15,7 @@ from tests.utils import edf_meta
 
 from ui.app import create_ui_app
 from ui.figures import PlotlyService
-from ui.plots import PlotController, apply_assignments, time_range, with_buffer
+from ui.plots import POINTS_PER_CHANNEL, PlotController, apply_assignments, time_range, with_buffer
 
 EDF = Path(__file__).resolve().parents[2] / "tests" / "data" / "signals_01.edf"
 
@@ -104,7 +104,7 @@ def test_initial_visible_range_uses_original_samples_without_second_read(service
     assert initial["layout"]["xaxis"]["minallowed"] == 0
     assert initial["layout"]["xaxis"]["maxallowed"] == 100
     assert 20 in initial["data"][0]["y"]
-    assert len(initial["data"][0]["x"]) <= 6000
+    assert len(initial["data"][0]["x"]) <= POINTS_PER_CHANNEL
     patch, status = controller.render(command(session, revision=2), {"xaxis.range[0]": 10, "xaxis.range[1]": 10.2})
     assert patch is not no_update
     assert status["range"] == [10, 10.2]
@@ -119,11 +119,11 @@ def test_navigation_before_browser_initialization_returns_complete_reduced_figur
     assert isinstance(initial, dict)
     assert initial["data"]
     assert initial["layout"]["xaxis"]["range"] == [10., 10.2]
-    assert len(initial["data"][0]["x"]) <= 6000
+    assert len(initial["data"][0]["x"]) <= POINTS_PER_CHANNEL
     assert reader.calls == 1
 
 
-def test_data_reaches_one_width_beyond_the_visible_range(service, monkeypatch):
+def test_data_reaches_five_widths_beyond_the_visible_range(service, monkeypatch):
     session, _ = prepared(service, monkeypatch)
     ui = PlotController(service)
     ui.render(command(session, initialize=True))
@@ -131,12 +131,13 @@ def test_data_reaches_one_width_beyond_the_visible_range(service, monkeypatch):
     x = figure["data"][0]["x"]
     assert status["range"] == [10., 10.2]
     assert figure["layout"]["xaxis"]["range"] == [10., 10.2]
-    assert min(x) == pytest.approx(9.8, abs=0.002) and max(x) == pytest.approx(10.4, abs=0.002)
+    assert status["loaded"] == pytest.approx([9., 11.2])
+    assert min(x) == pytest.approx(9., abs=0.002) and max(x) == pytest.approx(11.2, abs=0.002)
 
 
-@pytest.mark.parametrize("bounds,expected", [([0., 2.], [0., 4.]), ([98., 100.], [96., 100.]), ([0., 100.], [0., 100.])])
+@pytest.mark.parametrize("bounds,expected", [([0., 2.], [0., 12.]), ([98., 100.], [88., 100.]), ([0., 100.], [0., 100.])])
 def test_buffer_stays_inside_the_recording(bounds, expected):
-    assert with_buffer(bounds, 100.) == expected
+    assert with_buffer(bounds, 100., 5) == expected
 
 
 def test_zoom_resamples_every_subplot_at_the_visible_resolution(service, monkeypatch):
@@ -145,17 +146,17 @@ def test_zoom_resamples_every_subplot_at_the_visible_resolution(service, monkeyp
     initial, _ = ui.render(command(session, channels=["EEG", "EOG"]))
     for trace in initial["data"]:
         assert 20 in trace["y"]
-        assert len(trace["x"]) <= 32  # three widths of 0.01 s at 1000 Hz: visible part plus buffer
+        assert len(trace["x"]) <= 112  # eleven widths of 0.01 s at 1000 Hz: visible part plus buffer
     for axis in ["xaxis", "xaxis2"]:
         assert initial["layout"][axis]["minallowed"] == 0
         assert initial["layout"][axis]["maxallowed"] == session.edf["duration_s"]
     patch, _ = ui.render(command(session, channels=["EEG", "EOG"], revision=2, range=[20., 20.1]))
     apply_assignments(initial, patch)
-    # Visible range [20, 20.1] plus one width of buffer on each side.
+    # Visible range [20, 20.1] plus five widths of buffer on each side.
     for trace in initial["data"]:
-        assert 299 <= len(trace["x"]) <= 302
-        assert trace["x"][0] >= 19.9 - 1e-9
-        assert trace["x"][-1] <= 20.2 + 1e-9
+        assert 1099 <= len(trace["x"]) <= 1102
+        assert trace["x"][0] >= 19.5 - 1e-9
+        assert trace["x"][-1] <= 20.6 + 1e-9
     assert reader.calls == 1
 
 
@@ -169,7 +170,7 @@ def open_edf(client):
 def plot(ui, client, session_id, view="edf-tab"):
     request = {"session": session_id, "view": view, "channels": [client.get(f"/api/v1/sessions/{session_id}/signals").json()["signals"][0]["id"]], "range": [10, 10.05], "revision": 1}
     initial, _ = ui.state.plots.render(request)
-    assert len(initial["data"][0]["x"]) <= 6000
+    assert len(initial["data"][0]["x"]) <= POINTS_PER_CHANNEL
     assert np.diff(initial["data"][0]["x"]).min() <= .01
 
 
@@ -208,6 +209,18 @@ def test_unreachable_api_is_reported(tmp_path):
     ui = create_ui_app(httpx.AsyncClient(base_url="http://127.0.0.1:9"), TemporaryStorage(tmp_path / "ui"))
     with TestClient(ui) as client:
         assert client.get("/api/v1/models").json()["error"]["code"] == "API_UNAVAILABLE"
+
+
+def test_points_per_channel_set_the_buffer_and_rebuild_the_figure(service, monkeypatch):
+    session, reader = prepared(service, monkeypatch)
+    ui = PlotController(service)
+    initial, status = ui.render(command(session, range=[10., 10.2]))
+    assert status["loaded"] == pytest.approx([9., 11.2])
+    initial, status = ui.render(command(session, range=[10., 10.2], points=50_000, revision=2))
+    assert status["loaded"] == pytest.approx([7.6, 12.6])  # twelve widths on each side
+    assert len(initial["data"][0]["x"]) <= 50_000
+    assert reader.calls == 2
+    assert "error" in ui.render(command(session, points=1_000, revision=3))[1]
 
 
 def test_tabs_and_channel_replacement_do_not_share_or_delete_views(service, monkeypatch):

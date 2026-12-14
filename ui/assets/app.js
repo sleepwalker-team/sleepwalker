@@ -24,7 +24,7 @@ const state = {
   connected:false, file:null, models:[], session:null, title:t("Aufzeichnung"), channels:[], channelDraft:[],
   range:[0,120], time:0, interval:null, taskId:null, tasks:[], predictions:new Map(), modelEvents:new Map(), loading:new Set(), thresholds:{},
   annotations:{edits:[],labels:[],events:[]}, expanded:new Set(), absolute:false,
-  view:makeViewId(), revision:0, frameReady:false, plotLoaded:false, generation:0, rangeRequest:0,
+  view:makeViewId(), revision:0, frameReady:false, plotLoaded:false, loaded:null, points:readStorage(localStorage,"sleepwalker.points",25000), generation:0, rangeRequest:0,
   predictionAbort:null, predictionTimer:null, job:null, jobStream:null, jobTimer:null, jobEpoch:0,
   export:null, busy:false, mutation:false, selection:null, mode:"pan", correction:null, displayRange:null, predictionRange:null, overview:new Map(),
 };
@@ -280,8 +280,9 @@ function sendPlot(type,extra={}) { const frame=$("signal-frame"); if(frame.conte
 function requestPlot(action="view") {
   if(!state.frameReady || !state.session || state.session.state!=="ready")return;
   if(!state.channels.length)return;
+  if(action!=="heartbeat")state.loaded=null;
   sendPlot("theme",{theme:document.documentElement.dataset.theme || "light"});
-  sendPlot("view",{request:{session:state.session.id,view:state.view,channels:state.channels,range:state.range,duration:state.session.duration,initialize:!state.plotLoaded,revision:action==="heartbeat"?state.revision:++state.revision,action}});
+  sendPlot("view",{request:{session:state.session.id,view:state.view,channels:state.channels,points:state.points,range:state.range,duration:state.session.duration,initialize:!state.plotLoaded,revision:action==="heartbeat"?state.revision:++state.revision,action}});
   sendPlot("cursor",{time:state.time});
   sendPlot("mode",{mode:state.mode});
   sendPlot("interval",{range:state.interval});
@@ -360,7 +361,12 @@ function setRange(start,end,fromPlot=false) {
   const next=clampRange(start,end);if(next.every((x,i)=>Math.abs(x-state.range[i])<1e-6)){if(previewed){renderRange();drawTimeline();}return;}
   if(state.selection||state.interval)selectTime(state.time);
   state.range=next;renderRange();schedulePredictions();drawTimeline();rememberSession();
-  if(!fromPlot)requestPlot();
+  if(!fromPlot){if(needsPlotData(next))requestPlot();else sendPlot("preview",{range:next});}
+}
+// The plot already holds signal for loaded.range at the resolution of loaded.width.
+function needsPlotData([start,end]) {
+  const loaded=state.loaded;
+  return !loaded||start<loaded.range[0]||end>loaded.range[1]||end-start<loaded.width/2;
 }
 // Moves timeline and signals during a drag or wheel gesture, without requests; setRange settles it.
 function previewRange(start,end,fromPlot=false) {
@@ -870,11 +876,11 @@ window.addEventListener("message",event=>{
     const status=data.status;if(status.session!==state.session.id||status.view!==state.view)return;
     if(Number.isInteger(status.revision)&&status.revision<state.revision)return;
     if(status.error){show("plot-loading",false);handleError(Object.assign(new Error(status.error),status.expired?{code:"SESSION_NOT_FOUND"}:{}));return;}
-    if(status.range){state.plotLoaded=true;show("plot-loading",false);$("signal-frame").style.height=`${status.height}px`;setRange(status.range[0],status.range[1],true);}
+    if(status.range){state.plotLoaded=true;if(status.loaded)state.loaded={range:status.loaded,width:status.range[1]-status.range[0]};show("plot-loading",false);$("signal-frame").style.height=`${status.height}px`;setRange(status.range[0],status.range[1],true);}
   } else if(data.type==="ranging"&&data.session===state.session.id&&data.view===state.view&&Array.isArray(data.range)) {
     previewRange(data.range[0],data.range[1],true);
   } else if(data.type==="range"&&data.session===state.session.id&&data.view===state.view&&Array.isArray(data.range)) {
-    setRange(data.range[0],data.range[1]);
+    setRange(data.range[0],data.range[1],true);if(needsPlotData(state.range))requestPlot();
   } else if(data.type==="interval"&&data.session===state.session.id&&data.view===state.view&&Array.isArray(data.range)) {
     selectRegion({kind:"interval",task:state.taskId,start:data.range[0],end:data.range[1]});
   } else if(data.type==="context"&&data.session===state.session.id&&data.view===state.view) {
@@ -946,6 +952,8 @@ $("drop-zone").addEventListener("dragleave",()=>$("drop-zone").classList.remove(
 $("drop-zone").addEventListener("drop",event=>{event.preventDefault();$("drop-zone").classList.remove("dragging");if(!state.busy)setFile(event.dataTransfer.files[0]);});
 bind("refresh-sessions",refreshRecentSessions);
 bind("previous",()=>navigate(-1));bind("next",()=>navigate(1));
+$("plot-points").value=String(state.points);
+$("plot-points").addEventListener("change",()=>{state.points=Number($("plot-points").value);writeStorage(localStorage,"sleepwalker.points",state.points);requestPlot();});
 $("window-size").addEventListener("change",()=>{const width=$("window-size").value==="all"?state.session.duration:Number($("window-size").value);setRange(state.range[0],state.range[0]+width);});
 $("goto-form").addEventListener("submit",event=>{event.preventDefault();const time=parseTime($("goto-time").value);if(Number.isNaN(time)){notice(t("Zeit als HH:MM:SS eingeben."),true);return;}if(time>=state.session.duration){notice(t("Der Zeitpunkt liegt außerhalb der Aufnahme."),true);return;}const width=state.range[1]-state.range[0];setRange(time,time+width);selectTime(time);});
 bind("time-mode",()=>{state.absolute=!state.absolute;text("time-mode",state.absolute?t("Aufnahmeuhrzeit"):t("Zeit seit Aufnahmebeginn"));renderRange();renderContext();drawTimeline();rememberSession();});
@@ -986,6 +994,7 @@ for(const id of ["close-open","delete-open"])bind(id,()=>$("close-dialog").showM
 bind("close-save",()=>{$("close-dialog").close();openExport(true);});
 bind("close-keep",()=>{rememberSession();closeView();});bind("close-delete",deleteSession);
 bind("help-open",()=>$("help-dialog").showModal());
+bind("settings-open",()=>$("settings-dialog").showModal());
 bind("inspector-toggle",()=>{const hidden=$("viewer").classList.toggle("inspector-hidden");$("inspector-toggle").setAttribute("aria-expanded",String(!hidden));});
 const shortcuts={
   ArrowLeft:event=>event.shiftKey?zoom(.5):step(-1),ArrowRight:event=>event.shiftKey?zoom(2):step(1),

@@ -190,10 +190,14 @@ Pro Instanz wird **ein Webprozess** verwendet. Die vorhandenen In-Memory-Stores
 werden nicht zwischen Webworkern oder Replikaten geteilt. Die separate
 Inferenzumgebung bleibt ein eigener Subprozess.
 
-Der Resampler lädt vollständige ausgewählte Kanäle in den Server-RAM; die
-Übertragung in den Browser wird auf ungefähr 2.000 Punkte pro sichtbarer
-Fensterbreite und Kanal begrenzt; links und rechts wird je eine Fensterbreite
-mitgeschickt, damit beim Verschieben kein leerer Rand entsteht.
+Der Resampler lädt vollständige ausgewählte Kanäle in den RAM des UI-Prozesses;
+die Übertragung in den Browser wird auf ungefähr 2.000 Punkte pro sichtbarer
+Fensterbreite und eine Höchstzahl an Punkten pro Kanal begrenzt. Diese wählt man in
+der Kopfzeile unter **Einstellungen** (10.000 bis 100.000, Standard 25.000); der Browser merkt
+sich die Wahl. Der Rest des Budgets geht als Puffer links und rechts mit, bei 25 k
+je fünf Fensterbreiten, bei 100 k je 24. Eine andere Wahl baut die Figur neu auf. Solange das sichtbare Fenster im geladenen Bereich bleibt
+und nicht auf weniger als die halbe Breite hineingezoomt wird, verschiebt die UI
+den Plot ohne neue Anfrage an den Resampler.
 Zoom verwendet Resampler-Patches und lädt die EDF nicht erneut. Die
 Resampler-Aufrufe enthalten den Zeitbereich aller Subplots, damit auch untere
 Kanäle beim tiefen Zoom die Originalsamples erhalten. Die Plothöhe ist direkt an

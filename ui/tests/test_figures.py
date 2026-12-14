@@ -10,7 +10,7 @@ from ui.figures import PlotFigureNotFoundError, PlotlyService, PlotSessionNotFou
 from sleepwalker.server.core.sessions import SessionService
 from sleepwalker.server.recording.signals import SignalNotFoundError
 from sleepwalker.server.core.sessions import SessionState
-from tests.utils import edf_meta
+from tests.server.utils import edf_meta
 
 
 def make_session(service, source_path=Path("recording.edf")):

@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from sleepwalker.server.app import create_app
 from sleepwalker.server.core.storage import TemporaryStorage
 from sleepwalker.server.core.sessions import SessionService, SessionState
-from tests.utils import edf_meta
+from tests.server.utils import edf_meta
 
 from ui.app import create_ui_app
 from ui.figures import PlotlyService

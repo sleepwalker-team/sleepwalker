@@ -7,7 +7,7 @@ from dash import Dash, dcc, html, no_update
 from ui.figures import PlotlyService
 from sleepwalker.server.core.sessions import SessionService
 from sleepwalker.server.core.sessions import SessionState
-from tests.utils import edf_meta
+from tests.server.utils import edf_meta
 from pathlib import Path
 
 

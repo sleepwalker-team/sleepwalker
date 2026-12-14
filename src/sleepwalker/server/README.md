@@ -23,12 +23,14 @@ python -m sleepwalker.server \
   --device cuda --batch-size 1
 ```
 
-`--device cuda` needs a CUDA build of Torch in the venv. Without a GPU, use
+`--device cuda` needs a CUDA build of Torch in the venv and a visible GPU
+(`nvidia-smi`); otherwise the server refuses to start. Without a GPU, use
 `--device cpu`; that is also the default.
 
 Without `--models` the server runs without inference. It listens on
 `127.0.0.1:6006` and has no authentication, so do not expose it to a network.
-Interactive API docs are at `/docs`. The test UI lives in [`ui/`](../../../ui/README.md).
+Interactive API docs are at `/docs`. The browser UI lives in [`ui/`](../../../ui/README.md);
+it runs on the user's machine and reaches this API over the network.
 
 ## Endpoints
 
@@ -124,7 +126,7 @@ background jobs, signal and prediction reduction for display, events merged from
 intervals, the background-class guess, human corrections, the channel mapping chosen
 by a user, and JSON/workspace export and import.
 
-Deliberate choices worth knowing for a handover:
+Deliberate choices worth knowing:
 
 - Packages are loaded only in the worker, never in the API process: a package that
   fails or hangs while loading cannot take down the API, and a folder of many models
@@ -139,7 +141,7 @@ Deliberate choices worth knowing for a handover:
 ## Models
 
 Models are not registered. `ModelCatalog` reads the subfolders of `--models` on
-every lookup, so a newly trained model is usable without a restart:
+every lookup, so a newly added model is usable without a restart:
 
 ```text
 models/
@@ -158,11 +160,16 @@ models/
   in workspace exports, because the ID stays the same across retrainings.
 - Multi-task packages (`joint`) are skipped until multi-task results are implemented.
 
-The manifest fields used are `name`, `task`, `classification.classes`,
-`input_channels`, `config.data.channels[].physical_names` (accepted EDF channel
-names) and `classification.target_resolution / sequence_len` (output resolution).
-Packages contain pickled Python objects: only install packages you trust, and never
-accept them as uploads. Model packages are not part of the repository, so a fresh clone needs them copied into `models/`.
+The manifest fields used are `format_version` (equals sleepwalker's
+`FORMAT_VERSION`), `classification.type` (only `single-head-multiclass`), `name`,
+`task`, `classification.classes`, `input_channels`,
+`config.data.channels[].physical_names` (accepted EDF channel names),
+`classification.target_resolution / sequence_len` (output resolution) and `sha256`
+(becomes `version`). Packages contain pickled Python objects: only install packages
+you trust, and never accept them as uploads.
+
+Model packages are not part of the repository (`models/` is in `.gitignore`), so a
+fresh clone needs them copied into `models/`.
 
 ## Inference
 
@@ -179,7 +186,9 @@ Request and result travel as JSON and CSV through a private temporary directory
 that is removed even after a forced kill. Each model's result is published as soon
 as it is done. If a model fails, the others still run; the job then fails with the
 first error and lists all failed models in `details.failed_models`, so a client can
-start just those again. Inference jobs run one at a time in order of arrival, in a queue of their
+start just those again. A session holds one prediction per task: a model whose task
+already has predictions is rejected with `MODEL_INCOMPATIBLE` (see
+[Open points](#open-points)). Inference jobs run one at a time in order of arrival, in a queue of their
 own (`app.state.inference_queue`); the others stay `queued` and hold no thread the API
 needs for other requests. Cancelling a queued job takes effect when it is its turn. The
 worker's traceback goes to the server log, never to clients.
@@ -305,12 +314,48 @@ and on startup leftover session folders from an earlier run are removed.
 ## Tests
 
 ```bash
-pytest tests/test_server_*.py tests/test_job_*.py tests/test_catalog.py tests/test_export_service.py \
-  tests/test_workspace_import.py tests/test_prediction_*.py tests/test_signal_reader.py \
-  tests/test_session_cleanup_service.py ui/tests/test_*.py  # main server and UI tests
+python -m pytest tests/server ui/tests/test_*.py
+
+# UI modules; needs Node.js, which the cluster does not have
+for test in ui/tests/test_*.mjs; do node "$test"; done
 
 # Also runs the real models on synthetic EDFs:
-pytest tests/test_server_packaged_models.py --inference-models src/sleepwalker/server/models
+python -m pytest tests/server/test_real_models.py --inference-models src/sleepwalker/server/models
 ```
 
-The second command checks technical compatibility, not predictive quality.
+`tests/server/` holds all API tests, one file per topic (sessions, jobs, inference,
+predictions, corrections, exports); the rest of `tests/` belongs to the framework.
+The real-model run checks technical compatibility, not predictive quality.
+
+## Open points
+
+What is not done yet, roughly in order of importance for running this with patient data.
+
+- **TLS.** The API speaks plain HTTP on `127.0.0.1`. In operation a reverse proxy
+  (Caddy, nginx) terminates TLS in front of it, optionally with client certificates
+  per machine (mTLS). The proxy needs a body limit of about 10 GB for uploads,
+  `proxy_buffering off` for `/api/v1/jobs/*/events`, and long timeouts.
+- **Authentication and ownership.** Today the session ID is the only secret: whoever
+  knows it can read the session, and whoever knows a job or export ID can reach its
+  data. Plan: a `CurrentUser` dependency (identity from the proxy's client certificate
+  or a token/OIDC login, to be decided with the hospital IT), an `owner` on `Session`
+  set on upload and import, the check in `require_session` (`api/deps.py`), and the
+  same check in `/jobs/{id}*` and `/exports/{id}*` via `job.session_id` and
+  `export.session_id`, which do not go through `require_session`.
+- **One process.** Sessions, jobs and predictions live in memory, so uvicorn must run
+  with a single worker. The GPU is the bottleneck anyway.
+- **Storage and docs.** The server has no `--storage` option; files go to
+  `<tmp>/sleepwalker`. For patient data use a dedicated directory with mode 0700 on
+  an encrypted volume. Turn off `/docs` in operation.
+- **Memory of the API process.** The API imports torch (about 400 MB) only because
+  `inference/catalog.py` takes `FORMAT_VERSION` from `sleepwalker.deployment.package`.
+  Fixing that means a change in the framework.
+- **Predictions per model.** Predictions are stored per task, so a session holds one
+  model per task and models cannot be compared. Planned: a prediction ID per model run
+  (the same model may run several times, e.g. with another channel map), endpoints and
+  workspace format keyed by that ID, corrections still per task, and one UI track per
+  prediction, grouped by task. A row marking epochs where the models of a task disagree
+  is a possible follow-up.
+- **UI.** `starlette.middleware.wsgi` is deprecated
+  and should be replaced by `a2wsgi`. The browser test app (`ui/tests/browser_app.py`)
+  reaches the API in the same process, so job events arrive only at the end there.

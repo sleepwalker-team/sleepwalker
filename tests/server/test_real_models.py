@@ -10,7 +10,7 @@ import pytest
 
 from sleepwalker.server.app import create_local_app
 from sleepwalker.server.recording.relabel import relabel_edf
-from tests.utils import wait_for_job
+from tests.server.utils import wait_for_job
 
 
 @pytest.fixture

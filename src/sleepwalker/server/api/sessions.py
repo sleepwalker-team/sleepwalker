@@ -1,6 +1,6 @@
 from functools import partial
 
-from fastapi import APIRouter, BackgroundTasks, File, UploadFile, status
+from fastapi import APIRouter, File, UploadFile, status
 from starlette.concurrency import run_in_threadpool
 
 from ..core.jobs import ActiveJobExistsError, Job
@@ -10,7 +10,7 @@ from ..core.storage import FileTooLargeError
 from ..inference.catalog import ModelCatalog, ModelInfo
 from ..recording.study import InvalidStudyError, read_study
 from ..results.predictions import PredictionStore
-from .deps import Catalog, Cleanup, Executor, Inference, Jobs, Predictions, SessionDep, Sessions, Storage, require_ready
+from .deps import Catalog, Cleanup, Executor, Inference, InferenceQueue, Jobs, Predictions, SessionDep, Sessions, Storage, require_ready
 from .errors import APIError, bad_request, conflict, not_found, unprocessable
 from .predictions import to_task_response
 from .schemas import InferenceRequest, SessionResponse, TaskResponse
@@ -55,7 +55,7 @@ def delete_session(session_id: str, cleanup: Cleanup) -> None:
 
 
 @router.post("/{session_id}/inference", response_model=Job, status_code=status.HTTP_202_ACCEPTED)
-def start_inference(session: SessionDep, payload: InferenceRequest, background_tasks: BackgroundTasks, jobs: Jobs, catalog: Catalog, executor: Executor, runner: Inference, predictions: Predictions, cleanup: Cleanup) -> Job:
+def start_inference(session: SessionDep, payload: InferenceRequest, queue: InferenceQueue, jobs: Jobs, catalog: Catalog, executor: Executor, runner: Inference, predictions: Predictions, cleanup: Cleanup) -> Job:
     require_ready(session, "inference")
     # Resolved once here: this job keeps using these packages even if a newer one appears.
     models = resolve_models(payload.models, catalog)
@@ -70,8 +70,10 @@ def start_inference(session: SessionDep, payload: InferenceRequest, background_t
     except ActiveJobExistsError as exc:
         raise job_already_running(exc) from exc
 
-    background_tasks.add_task(run_session_job, job.id, session.id, partial(runner.run, session, models, channel_map=payload.channel_map), executor, cleanup)
-    return job
+    # The answer shows the job as accepted, even if the queue has already started it.
+    accepted = jobs.snapshot(job.id)
+    queue.submit(run_session_job, job.id, session.id, partial(runner.run, session, models, channel_map=payload.channel_map), executor, cleanup)
+    return accepted
 
 
 def job_already_running(exc: ActiveJobExistsError) -> APIError:

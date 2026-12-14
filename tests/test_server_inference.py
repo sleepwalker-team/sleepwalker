@@ -1,5 +1,7 @@
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
+import time
 
 from fastapi.testclient import TestClient
 import pytest
@@ -11,7 +13,7 @@ from sleepwalker.server.core.jobs import JobService
 from sleepwalker.server.inference.catalog import ModelInfo, ModelCatalog
 from sleepwalker.server.core.sessions import SessionService
 from sleepwalker.server.core.jobs import JobPhase, JobState
-from tests.utils import edf_meta
+from tests.utils import edf_meta, wait_for_job
 
 
 class SuccessfulInferenceRunner:
@@ -68,6 +70,7 @@ def test_start_inference_creates_queued_job() -> None:
 
     with TestClient(app) as client:
         response = client.post(f"/api/v1/sessions/{session.id}/inference", json={"models": [model.id]})
+        wait_for_job(client, response.json()["id"])
 
     assert response.status_code == 202
     assert response.json()["state"] == "queued"
@@ -90,6 +93,7 @@ def test_start_inference_accepts_physical_signal_aliases() -> None:
     runner = SuccessfulInferenceRunner()
     with TestClient(create_app(session_service=service, model_catalog=ModelCatalog(models=[model]), inference_runner=runner)) as client:
         response = client.post(f"/api/v1/sessions/{session.id}/inference", json={"models": [model.id]})
+        wait_for_job(client, response.json()["id"])
     assert response.status_code == 202
     assert runner.model_ids == [model.id]
 
@@ -229,6 +233,7 @@ def test_start_inference_records_background_failure() -> None:
 
     with TestClient(app) as client:
         response = client.post(f"/api/v1/sessions/{session.id}/inference", json={"models": [model.id]})
+        wait_for_job(client, response.json()["id"])
 
     assert response.status_code == 202
     assert response.json()["state"] == "queued"
@@ -285,6 +290,7 @@ def test_start_inference_uses_channel_map_for_unmatched_inputs() -> None:
             f"/api/v1/sessions/{session.id}/inference",
             json={"models": [model.id], "channel_map": {model.id: {"eeg": "EEG Fpz-Cz"}}},
         )
+        wait_for_job(client, response.json()["id"])
     assert response.status_code == 202
     assert runner.channel_map == {model.id: {"eeg": "EEG Fpz-Cz"}}
 
@@ -316,3 +322,28 @@ def test_start_inference_rejects_one_signal_for_two_inputs() -> None:
             json={"models": [model.id], "channel_map": {model.id: {"eeg": "EEG", "eog": "EEG"}}},
         )
     assert response.status_code == 400
+
+
+def test_inference_jobs_wait_queued_and_run_one_after_another() -> None:
+    session_service = SessionService()
+    sessions = [session_service.create(source_files=[]) for _ in range(2)]
+    for session in sessions:
+        session.state, session.edf = SessionState.READY, edf_meta(["EEG"], sample_rate=200.0)
+    model = create_model()
+    release, order = Event(), []
+
+    class BlockingRunner:
+        def run(self, session, models, report_progress, check_cancelled, channel_map=None):
+            order.append(session.id)
+            release.wait(10)
+
+    app = create_app(model_catalog=ModelCatalog(models=[model]), session_service=session_service, inference_runner=BlockingRunner())
+    with TestClient(app) as client:
+        first, second = (client.post(f"/api/v1/sessions/{session.id}/inference", json={"models": [model.id]}).json()["id"] for session in sessions)
+        while client.get(f"/api/v1/jobs/{first}").json()["state"] != "running":
+            time.sleep(0.01)
+        # The API still answers while the first job holds the queue.
+        assert client.get(f"/api/v1/jobs/{second}").json()["state"] == "queued"
+        release.set()
+        assert wait_for_job(client, second)["state"] == "succeeded"
+    assert order == [session.id for session in sessions]

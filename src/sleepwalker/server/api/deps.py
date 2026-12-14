@@ -1,5 +1,6 @@
 """FastAPI dependencies shared by the routes."""
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
 from fastapi import Depends, Path, Request
@@ -31,6 +32,7 @@ Executor = Annotated[JobExecutor, from_state("job_executor")]
 Exports = Annotated[ExportService, from_state("export_service")]
 Importer = Annotated[WorkspaceImportService, from_state("workspace_import_service")]
 Inference = Annotated[InferenceRunner | None, from_state("inference_runner")]
+InferenceQueue = Annotated[ThreadPoolExecutor, from_state("inference_queue")]
 Jobs = Annotated[JobService, from_state("job_service")]
 Predictions = Annotated[PredictionStore, from_state("prediction_store")]
 Sessions = Annotated[SessionService, from_state("session_service")]

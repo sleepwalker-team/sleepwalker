@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
@@ -67,6 +68,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             cleanup_task.cancel()
             with suppress(asyncio.CancelledError):
                 await cleanup_task
+            app.state.inference_queue.shutdown(wait=False, cancel_futures=True)
 
 
 def create_app(*, model_catalog: ModelCatalog | None = None, inference_runner: InferenceRunner | None = None, prediction_store: PredictionStore | None = None, temporary_storage: TemporaryStorage | None = None, session_service: SessionService | None = None, job_service: JobService | None = None, annotation_service: AnnotationService | None = None) -> FastAPI:
@@ -87,6 +89,8 @@ def create_app(*, model_catalog: ModelCatalog | None = None, inference_runner: I
     state.job_service.on_completion = state.session_service.renew_after_job
 
     state.job_executor = JobExecutor(state.job_service)
+    # One inference job at a time, in order of arrival; waiting jobs stay queued and hold no thread of the API.
+    state.inference_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="inference")
     state.export_service = ExportService(state.temporary_storage, state.prediction_store, state.annotation_service)
     state.session_cleanup_service = SessionCleanupService(session_service=state.session_service, job_service=state.job_service, storage=state.temporary_storage, prediction_store=state.prediction_store, annotation_service=state.annotation_service, export_service=state.export_service)
     state.workspace_import_service = WorkspaceImportService(state.session_service, state.temporary_storage, state.prediction_store, state.annotation_service)

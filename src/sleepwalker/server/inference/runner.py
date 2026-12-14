@@ -8,7 +8,6 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Semaphore
 from typing import Protocol
 
 import pandas as pd
@@ -91,14 +90,13 @@ def read_worker_result(root: Path, model: ModelInfo, returncode: int, log) -> pd
 
 class PackageInferenceRunner:
     """Runs the selected models one after another and publishes each result as soon as it is done. """
-    def __init__(self, prediction_store: PredictionStore, *, device: str = "cpu", batch_size: int = 1, prediction_client: SubprocessInferenceClient | None = None, max_parallel_jobs: int = 1) -> None:
+    def __init__(self, prediction_store: PredictionStore, *, device: str = "cpu", batch_size: int = 1, prediction_client: SubprocessInferenceClient | None = None) -> None:
         if batch_size <= 0:
             raise ValueError("Inference batch size must be positive.")
         self.prediction_store = prediction_store
         self.device = device
         self.batch_size = batch_size
         self.prediction_client = prediction_client if prediction_client is not None else SubprocessInferenceClient()
-        self._slots = Semaphore(max_parallel_jobs) # limits all workers over all jobs because of memory
 
     def run(self, session: Session, models: list[ModelInfo], report_progress: ProgressCallback, check_cancelled: CancellationCheck, channel_map: dict[str, dict[str, str]] | None = None) -> None:
         channel_map = channel_map or {}
@@ -107,21 +105,15 @@ class PackageInferenceRunner:
         if not models:
             raise JobExecutionError("MODEL_INCOMPATIBLE", "At least one model is required.")
 
-        report_progress(JobPhase.LOADING, 0.0, "Waiting for a free inference slot")
-        while not self._slots.acquire(timeout=0.1):
-            check_cancelled()
         failures = []
-        try:
-            for index, model in enumerate(models):
-                try:
-                    result = self.predict_model(session, model, channel_map.get(model.id), index / len(models), report_progress, check_cancelled)
-                except JobExecutionError as exc:
-                    failures.append((model.id, exc))
-                    continue
-                self.prediction_store.add(result)
-                session.model_provenance = [*session.model_provenance, model_provenance(model, channel_map.get(model.id))]
-        finally:
-            self._slots.release()
+        for index, model in enumerate(models):
+            try:
+                result = self.predict_model(session, model, channel_map.get(model.id), index / len(models), report_progress, check_cancelled)
+            except JobExecutionError as exc:
+                failures.append((model.id, exc))
+                continue
+            self.prediction_store.add(result)
+            session.model_provenance = [*session.model_provenance, model_provenance(model, channel_map.get(model.id))]
 
         if failures:
             model_id, first = failures[0]

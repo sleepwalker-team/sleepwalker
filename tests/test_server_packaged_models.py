@@ -10,6 +10,7 @@ import pytest
 
 from sleepwalker.server.app import create_local_app
 from sleepwalker.server.recording.relabel import relabel_edf
+from tests.utils import wait_for_job
 
 
 @pytest.fixture
@@ -54,7 +55,7 @@ def test_real_package_from_edf_upload_to_api_predictions(real_model_configuratio
         session_id = uploaded.json()["id"]
         accepted = client.post(f"/api/v1/sessions/{session_id}/inference", json={"models": [model["id"]]})
         assert accepted.status_code == 202, accepted.text
-        job = client.get(f"/api/v1/jobs/{accepted.json()['id']}").json()
+        job = wait_for_job(client, accepted.json()['id'])
         assert job["state"] == "succeeded", job
         response = client.get(f"/api/v1/sessions/{session_id}/predictions/{task}")
         assert response.status_code == 200
@@ -86,7 +87,7 @@ def test_real_package_from_edf_upload_to_api_predictions(real_model_configuratio
             imported = client.post("/api/v1/sessions/import", files={"bundle": ("corrected.sleepwalker.zip", downloaded.content, "application/zip")})
             assert imported.status_code == 202, imported.text
             imported_id = imported.json()["session_id"]
-            imported_job = client.get(f"/api/v1/jobs/{imported.json()['id']}").json()
+            imported_job = wait_for_job(client, imported.json()['id'])
             assert imported_job["state"] == "succeeded", imported_job
             restored = client.get(f"/api/v1/sessions/{imported_id}/corrections").json()["events"]
             assert len(restored) == 1
@@ -120,7 +121,7 @@ def test_real_worker_rejects_modified_model_without_partial_results(real_model_c
         session_id = created.json()["id"]
         accepted = client.post(f"/api/v1/sessions/{session_id}/inference", json={"models": [model.id]})
         assert accepted.status_code == 202
-        job = client.get(f"/api/v1/jobs/{accepted.json()['id']}").json()
+        job = wait_for_job(client, accepted.json()['id'])
         assert job["state"] == "failed", job
         assert job["error"]["code"] == "MODEL_INCOMPATIBLE"
         assert "Traceback" not in json.dumps(job["error"])
@@ -141,7 +142,7 @@ def test_real_worker_rejects_recording_shorter_than_context(real_model_configura
         session_id = created.json()["id"]
         accepted = client.post(f"/api/v1/sessions/{session_id}/inference", json={"models": [model.id]})
         assert accepted.status_code == 202
-        job = client.get(f"/api/v1/jobs/{accepted.json()['id']}").json()
+        job = wait_for_job(client, accepted.json()['id'])
         assert job["state"] == "failed", job
         assert job["error"]["code"] == "MODEL_INCOMPATIBLE"
         assert app.state.prediction_store.list_for_session(session_id) == []
@@ -159,18 +160,18 @@ def test_real_model_runs_with_a_hand_mapped_channel_and_exports_the_mapping(real
         # Without a mapping, sleepwalker finds no signal for "eeg" in the worker; the job fails with a specific error.
         unmapped = client.post(f"/api/v1/sessions/{session_id}/inference", json={"models": [model["id"]]})
         assert unmapped.status_code == 202, unmapped.text
-        error = client.get(f"/api/v1/jobs/{unmapped.json()['id']}").json()["error"]
+        error = wait_for_job(client, unmapped.json()['id'])["error"]
         assert error["code"] == "MISSING_REQUIRED_CHANNEL"
         assert error["details"]["model_id"] == model["id"] and "'eeg'" in error["details"]["reason"]
         accepted = client.post(f"/api/v1/sessions/{session_id}/inference", json={"models": [model["id"]], "channel_map": {model["id"]: {"eeg": "EEG Fpz-Cz"}}})
         assert accepted.status_code == 202, accepted.text
-        job = client.get(f"/api/v1/jobs/{accepted.json()['id']}").json()
+        job = wait_for_job(client, accepted.json()['id'])
         assert job["state"] == "succeeded", job
         assert client.get(f"/api/v1/sessions/{session_id}/predictions/sleep").json()["predictions"]
         exported = client.post(f"/api/v1/sessions/{session_id}/exports", json={"mode": "workspace"})
         assert exported.status_code == 202, exported.text
         bundle = client.get(f"/api/v1/exports/{exported.json()['id']}/download").content
         imported = client.post("/api/v1/sessions/import", files={"bundle": ("mapped.sleepwalker.zip", bundle, "application/zip")})
-        assert client.get(f"/api/v1/jobs/{imported.json()['id']}").json()["state"] == "succeeded"
+        assert wait_for_job(client, imported.json()['id'])["state"] == "succeeded"
     session = app.state.session_service.peek(imported.json()["session_id"])
     assert session.model_provenance[0]["channel_map"] == {"eeg": "EEG Fpz-Cz"}

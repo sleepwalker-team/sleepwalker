@@ -179,7 +179,9 @@ Request and result travel as JSON and CSV through a private temporary directory
 that is removed even after a forced kill. Each model's result is published as soon
 as it is done. If a model fails, the others still run; the job then fails with the
 first error and lists all failed models in `details.failed_models`, so a client can
-start just those again. One job runs at a time; others wait in `running`. The
+start just those again. Inference jobs run one at a time in order of arrival, in a queue of their
+own (`app.state.inference_queue`); the others stay `queued` and hold no thread the API
+needs for other requests. Cancelling a queued job takes effect when it is its turn. The
 worker's traceback goes to the server log, never to clients.
 
 ### Channel mapping

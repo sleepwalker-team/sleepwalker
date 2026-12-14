@@ -57,7 +57,7 @@ def test_runner_stores_predictions_with_correct_interval_boundaries(tmp_path):
     assert list(predictions[["start", "end", "label"]].itertuples(index=False, name=None)) == [(300, 330, "wake"), (330, 360, "n1")]
     assert client.calls == [(model.package_path, session.source_files[0], "cpu", 16)]
     assert session.model_provenance == [model.provenance()]
-    assert [phase for phase, _, _ in progress] == [JobPhase.LOADING, JobPhase.INFERENCE]
+    assert [phase for phase, _, _ in progress] == [JobPhase.INFERENCE]
 
 
 @pytest.mark.parametrize("bad_case", ["empty", "missing_class", "nan_probability", "bad_time", "duplicate_time"])
@@ -130,21 +130,6 @@ def test_runner_rejects_session_without_edf_before_starting_worker(tmp_path):
 def test_runner_rejects_invalid_batch_size(batch_size):
     with pytest.raises(ValueError, match="batch size"):
         PackageInferenceRunner(PredictionStore(), prediction_client=FakeClient(), batch_size=batch_size)
-
-
-def test_waiting_for_a_busy_inference_slot_can_be_cancelled(tmp_path):
-    model = create_model(tmp_path / "model")
-    session = create_session(tmp_path / "recording.edf")
-    client = FakeClient()
-    runner = PackageInferenceRunner(PredictionStore(), prediction_client=client)
-    runner._slots.acquire()
-
-    def cancel():
-        raise JobCancelledError
-
-    with pytest.raises(JobCancelledError):
-        runner.run(session, [model], lambda *args: None, cancel)
-    assert client.calls == []
 
 
 def test_runner_gives_the_worker_a_relabeled_copy_and_records_the_mapping(tmp_path):

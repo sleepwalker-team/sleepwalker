@@ -34,7 +34,6 @@ class Session:
     # sleepwalker's read_edf_meta plus "patient", see recording.study.read_study.
     edf: dict | None = None
     # Metadata of the exact models behind this session's predictions.
-    model_provenance: list[dict] = field(default_factory=list)
 
 
 class SessionService:

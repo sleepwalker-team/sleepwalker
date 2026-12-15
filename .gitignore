@@ -17,6 +17,7 @@ build/
 .venv/
 *.csv
 *.png
+!ui/screenshots/*.png
 *.pdf
 bin/outdir
 *.log

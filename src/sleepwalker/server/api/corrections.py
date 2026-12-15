@@ -40,8 +40,8 @@ def create_correction(session: SessionDep, payload: CorrectionRequest, predictio
             raise not_found("EDIT_NOT_FOUND", "Correction not found.", {"edit_id": edit_id}) from exc
 
     task_id = required(payload.task, "task")
-    task = predictions.get_by_task(session.id, task_id)
-    if task is None:
+    results = [result for result in predictions.list_for_session(session.id) if result.task == task_id]
+    if not results:
         raise not_found("TASK_NOT_FOUND", "Task not found.", {"task_id": task_id})
 
     operation = payload.operation
@@ -53,9 +53,9 @@ def create_correction(session: SessionDep, payload: CorrectionRequest, predictio
         values["label"] = required(payload.label, "label")
         if operation == AnnotationOperation.ADD_EVENT:
             values["end"] = required_number(payload.end, "end")
-    model_event_ids = set(model_events(task, session.edf["start"])["id"])
+    model_event_ids = {event_id for result in results for event_id in model_events(result, session.edf["start"])["id"]}
     try:
-        edit = corrections.record(session.id, operation, task, duration=session.edf["duration_s"], recording_start=session.edf["start"], model_event_ids=model_event_ids, **values)
+        edit = corrections.record(session.id, operation, results, duration=session.edf["duration_s"], recording_start=session.edf["start"], model_event_ids=model_event_ids, **values)
     except InvalidAnnotationError as exc:
         raise bad_request(str(exc), exc.details) from exc
     except AnnotationEventNotFoundError as exc:

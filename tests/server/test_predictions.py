@@ -20,8 +20,8 @@ from tests.server.utils import edf_meta
 SLEEP = pd.DataFrame({"time": [pd.Timestamp("2025-01-01 00:00:15"), pd.Timestamp("2025-01-01 00:00:45")], "prob__wake": [0.9, 0.2], "prob__n1": [0.1, 0.8]})
 
 
-def result(session_id="sess-a", model_id="model-a", task="sleep_stage", classes=("wake", "n1"), resolution=30.0, frame=SLEEP, kind=PredictionKind.EPOCH):
-    return PredictionResult(session_id=session_id, model_id=model_id, task=task, classes=classes, resolution=resolution, frame=frame.copy(), kind=kind)
+def result(session_id="sess-a", model_id="model-a", task="sleep_stage", classes=("wake", "n1"), resolution=30.0, frame=SLEEP, kind=PredictionKind.EPOCH, **changes):
+    return PredictionResult(session_id=session_id, model_id=model_id, task=task, classes=classes, resolution=resolution, frame=frame.copy(), kind=kind, **changes)
 
 
 def arousal(times, arousal_probabilities, resolution=5.0):
@@ -34,27 +34,25 @@ def prediction_app(**changes):
     session = sessions.create(source_files=[])
     session.state, session.edf = SessionState.READY, edf_meta(duration=60.0)
     store = PredictionStore()
-    store.add(result(session_id=session.id, model_id="sleep-model", **changes))
+    # The prediction ID is named after its task here, so URLs and event IDs stay readable.
+    store.add(result(session_id=session.id, model_id="sleep-model", id=changes.get("task", "sleep_stage"), **changes))
     return create_app(session_service=sessions, prediction_store=store), session
 
 
 # Store and interval logic
 
-def test_prediction_store_adds_copies_lists_and_deletes_results() -> None:
+def test_prediction_store_keeps_every_model_run_and_copies_frames() -> None:
     store = PredictionStore()
-    added = result()
-    store.add_many([result(model_id="model-b", task="arousal"), added])
-    added.frame.loc[0, "prob__wake"] = 0.0
-    assert store.get_by_task("sess-a", "sleep_stage").frame.loc[0, "prob__wake"] == 0.9
-    assert [stored.model_id for stored in store.list_for_session("sess-a")] == ["model-a", "model-b"]
+    first, other_model, same_model_again = result(), result(model_id="model-b"), result()
+    for added in (first, other_model, same_model_again, result(session_id="sess-b")):
+        store.add(added)
+    first.frame.loc[0, "prob__wake"] = 0.0
 
-    with pytest.raises(ValueError, match="task sleep_stage"):
-        store.add(result(model_id="model-c"))
-    with pytest.raises(ValueError, match="already exist"):
-        store.add_many([result(session_id="sess-b", model_id="model-b"), result()])
-    assert store.list_for_session("sess-b") == []
-
-    assert store.delete_session("sess-a") == 2 and store.list_for_session("sess-a") == []
+    assert len({first.id, other_model.id, same_model_again.id}) == 3 and first.id.startswith("pred_")
+    assert store.get("sess-a", first.id).frame.loc[0, "prob__wake"] == 0.9
+    assert [stored.id for stored in store.list_for_session("sess-a")] == [first.id, other_model.id, same_model_again.id]
+    assert store.delete_session("sess-a") == 3 and store.list_for_session("sess-a") == []
+    assert len(store.list_for_session("sess-b")) == 1
 
 
 @pytest.mark.parametrize("absolute", [False, True])
@@ -90,11 +88,12 @@ def test_model_events_merge_adjacent_intervals_of_the_same_class() -> None:
     classes = ("apnea", "hypopnea", "regular breathing")
     probabilities = [(0.1, 0.1, 0.8), (0.6, 0.3, 0.1), (0.8, 0.1, 0.1), (0.2, 0.7, 0.1), (0.1, 0.1, 0.8), (0.1, 0.5, 0.4)]
     frame = pd.DataFrame({"time": [i + 0.5 for i in range(len(probabilities))]} | {f"prob__{label}": [row[i] for row in probabilities] for i, label in enumerate(classes)})
-    events = model_events(PredictionResult("sess-test", "model", "arousal", classes, 1.0, frame, PredictionKind.EVENT), datetime(2025, 1, 1))
+    events = model_events(PredictionResult("sess-test", "model", "breathing", classes, 1.0, frame, PredictionKind.EVENT, id="pred-a"), datetime(2025, 1, 1))
+    # The prediction ID in the event ID keeps the events of two model runs apart.
     assert list(events[["id", "start", "end", "label"]].itertuples(index=False, name=None)) == [
-        ("model:arousal:1000", 1.0, 3.0, "apnea"),
-        ("model:arousal:3000", 3.0, 4.0, "hypopnea"),
-        ("model:arousal:5000", 5.0, 6.0, "hypopnea"),
+        ("model:pred-a:1000", 1.0, 3.0, "apnea"),
+        ("model:pred-a:3000", 3.0, 4.0, "hypopnea"),
+        ("model:pred-a:5000", 5.0, 6.0, "hypopnea"),
     ]
     # Probabilities of an event are the mean over its merged intervals.
     merged = [record["probabilities"] for record in records(events, classes)]
@@ -115,13 +114,13 @@ def test_get_predictions_filters_requested_time_range() -> None:
     with TestClient(app) as client:
         response = client.get(f"/api/v1/sessions/{session.id}/predictions/sleep_stage?start=35&end=50")
     assert response.status_code == 200
-    assert response.json() == {"task": "sleep_stage", "kind": "epoch", "classes": ["wake", "n1"], "predictions": [{"start": 30.0, "end": 60.0, "label": "n1", "probabilities": {"wake": 0.2, "n1": 0.8}}], "downsampled": False}
+    assert response.json() == {"id": "sleep_stage", "task": "sleep_stage", "kind": "epoch", "classes": ["wake", "n1"], "predictions": [{"start": 30.0, "end": 60.0, "label": "n1", "probabilities": {"wake": 0.2, "n1": 0.8}}], "downsampled": False}
 
 
 @pytest.mark.parametrize(("path", "status", "code"), [
     ("/sleep_stage?start=50&end=40", 400, "INVALID_TIME_RANGE"),
     ("/sleep_stage?max_points=1", 400, "INVALID_MAX_POINTS"),
-    ("/unknown", 404, "TASK_NOT_FOUND"),
+    ("/unknown", 404, "PREDICTION_NOT_FOUND"),
     ("?time=-1", 400, "INVALID_TIME_RANGE"),
     ("?time=61", 400, "INVALID_TIME_RANGE"),
 ])
@@ -145,8 +144,8 @@ def test_get_context_returns_prediction_of_every_task_at_time_or_null_in_gaps() 
     with TestClient(app) as client:
         hit = client.get(f"/api/v1/sessions/{session.id}/predictions?time=5").json()
         gap = client.get(f"/api/v1/sessions/{session.id}/predictions?time=45").json()
-    assert hit == {"time": 5.0, "tasks": {"sleep_stage": {"start": 0.0, "end": 30.0, "label": "wake", "probabilities": {"wake": 0.9, "n1": 0.1}}}}
-    assert gap == {"time": 45.0, "tasks": {"sleep_stage": None}}
+    assert hit == {"time": 5.0, "predictions": {"sleep_stage": {"start": 0.0, "end": 30.0, "label": "wake", "probabilities": {"wake": 0.9, "n1": 0.1}}}}
+    assert gap == {"time": 45.0, "predictions": {"sleep_stage": None}}
 
 
 def test_get_predictions_applies_label_corrections() -> None:

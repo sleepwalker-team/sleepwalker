@@ -6,6 +6,11 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+from ui.plots import POINTS_PER_CHANNEL, buffer_widths
+
+# Whole window widths of buffer on each side of the visible range.
+WIDTHS = buffer_widths(POINTS_PER_CHANNEL)
+
 EDF = Path(__file__).resolve().parents[1] / "assets/examples/sleepwalker-demo-690s.edf"
 GRAPH = "document.querySelector('#signals .js-plotly-plot')"
 
@@ -52,12 +57,13 @@ def main():
             frame.wait_for_function(f"""(() => {{
                 const g = {GRAPH}, range = g?.layout?.xaxis?.range;
                 return g?.getBoundingClientRect().height >= 790 && g.data.length === 8 &&
-                    g._fullData.every(t => t._length > 0 && t._length <= 6000) &&
-                    // Data covers the visible range plus one window width on each side.
+                    g._fullData.every(t => t._length > 0 && t._length <= {POINTS_PER_CHANNEL}) &&
+                    // Data covers the visible range. Panning within the buffer loads nothing, so the data
+                    // spans at most the buffered width of a window up to twice as wide (app.js, needsPlotData).
                     g.data.every(t => {{
                         const width = range[1] - range[0], end = g.layout.xaxis.maxallowed;
-                        return Math.abs(t.x[0] - Math.max(0, range[0] - width)) < .1 &&
-                            Math.abs(t.x[t.x.length-1] - Math.min(end, range[1] + width)) < .1;
+                        return t.x[0] <= Math.max(0, range[0]) + .1 && t.x[t.x.length-1] >= Math.min(end, range[1]) - .1 &&
+                            t.x[t.x.length-1] - t.x[0] <= {2 * WIDTHS + 1} * 2 * width + .1;
                     }});
             }})()""", timeout=10000)
             expect(frame.locator(".js-plotly-plot")).to_be_visible()
@@ -73,8 +79,8 @@ def main():
         # The original responsive Graph collapsed to 0 px after this update.
         # A deep zoom also needs original samples in every lower subplot.
         frame.evaluate(f"Plotly.relayout({GRAPH}, {{'xaxis.range': [120.12, 120.17]}})")
-        # Visible samples plus one window width of buffer on each side.
-        frame.wait_for_function(f"{GRAPH}.data.every(t => t.x.length >= 12 && t.x.length <= 18)")
+        # 4 to 6 original samples per window width, visible plus buffer on each side.
+        frame.wait_for_function(f"{GRAPH}.data.every(t => t.x.length >= {4 * (2 * WIDTHS + 1)} && t.x.length <= {6 * (2 * WIDTHS + 1)})")
         settled()
         frame.evaluate(f"Plotly.relayout({GRAPH}, {{'xaxis.range': [120, 150]}})")
         expect(page.locator("#range-label")).to_have_text("00:02:00 – 00:02:30")
@@ -110,15 +116,17 @@ def main():
                 return response;
             };
         }""")
-        frame.evaluate(f"Plotly.relayout({GRAPH}, {{'xaxis.range': [200, 230]}})")
+        # Far enough to leave the buffer, so this range needs new data.
+        frame.evaluate(f"Plotly.relayout({GRAPH}, {{'xaxis.range': [600, 630]}})")
         frame.wait_for_function("typeof window.releasePlotResponse === 'function'")
+        # Dash reports the newer range only once the held response is in, since that
+        # callback reads plot-status, the output of the pending request.
         frame.evaluate(f"Plotly.relayout({GRAPH}, {{'xaxis.range': [320, 350]}})")
+        frame.evaluate("window.releasePlotResponse()")
         expect(page.locator("#range-label")).to_have_text("00:05:20 – 00:05:50")
         settled()
-        frame.evaluate("window.releasePlotResponse()")
         page.wait_for_timeout(400)
         expect(page.locator("#range-label")).to_have_text("00:05:20 – 00:05:50")
-        settled()
 
         # Cursor updates must not redraw the figure or emit relayout events.
         frame.evaluate(f"window.cursorRelayouts = 0; {GRAPH}.on('plotly_relayout', () => window.cursorRelayouts++)")

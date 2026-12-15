@@ -9,11 +9,10 @@ from ..core.sessions import Session, SessionState
 from ..core.storage import FileTooLargeError
 from ..inference.catalog import ModelCatalog, ModelInfo
 from ..recording.study import InvalidStudyError, read_study
-from ..results.predictions import PredictionStore
 from .deps import Catalog, Cleanup, Executor, Inference, InferenceQueue, Jobs, Predictions, SessionDep, Sessions, Storage, require_ready
 from .errors import APIError, bad_request, conflict, not_found, unprocessable
-from .predictions import to_task_response
-from .schemas import InferenceRequest, SessionResponse, TaskResponse
+from .predictions import to_prediction_response
+from .schemas import InferenceRequest, PredictionResponse, SessionResponse
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
 
@@ -44,8 +43,7 @@ async def create_session(sessions: Sessions, storage: Storage, files: list[Uploa
 
 @router.get("/{session_id}", response_model=SessionResponse)
 def get_session(session: SessionDep, predictions: Predictions) -> SessionResponse:
-    tasks = [to_task_response(result) for result in predictions.list_for_session(session.id)]
-    return to_session_response(session, tasks)
+    return to_session_response(session, [to_prediction_response(result) for result in predictions.list_for_session(session.id)])
 
 
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -55,11 +53,10 @@ def delete_session(session_id: str, cleanup: Cleanup) -> None:
 
 
 @router.post("/{session_id}/inference", response_model=Job, status_code=status.HTTP_202_ACCEPTED)
-def start_inference(session: SessionDep, payload: InferenceRequest, queue: InferenceQueue, jobs: Jobs, catalog: Catalog, executor: Executor, runner: Inference, predictions: Predictions, cleanup: Cleanup) -> Job:
+def start_inference(session: SessionDep, payload: InferenceRequest, queue: InferenceQueue, jobs: Jobs, catalog: Catalog, executor: Executor, runner: Inference, cleanup: Cleanup) -> Job:
     require_ready(session, "inference")
     # Resolved once here: this job keeps using these packages even if a newer one appears.
     models = resolve_models(payload.models, catalog)
-    check_tasks_available(models, session, predictions)
     check_channel_map(payload.channel_map, models, session)
 
     if runner is None:
@@ -95,20 +92,6 @@ def resolve_models(model_ids: list[str], catalog: ModelCatalog) -> list[ModelInf
     return models
 
 
-def check_tasks_available(models: list[ModelInfo], session: Session, predictions: PredictionStore) -> None:
-    by_task: dict[str, list[str]] = {}
-    for model in models:
-        by_task.setdefault(model.task, []).append(model.id)
-
-    for task, model_ids in by_task.items():
-        if len(model_ids) > 1:
-            raise unprocessable("MODEL_INCOMPATIBLE", "Multiple models cannot produce the same task in one session.", {"task": task, "model_ids": model_ids})
-
-    for task in by_task:
-        if predictions.get_by_task(session.id, task):
-            raise unprocessable("MODEL_INCOMPATIBLE", "Predictions already exist for this task.", {"task": task})
-
-
 def check_channel_map(channel_map: dict[str, dict[str, str]], models: list[ModelInfo], session: Session) -> None:
     """Check user's explicit mapping: each model gets every input assigned to an existing signal"""
     by_id = {model.id: model for model in models}
@@ -127,7 +110,7 @@ def check_channel_map(channel_map: dict[str, dict[str, str]], models: list[Model
             raise bad_request("Channel map uses a signal for more than one input of the model.", {"model_id": model_id})
 
 
-def to_session_response(session: Session, tasks: list[TaskResponse]) -> SessionResponse:
+def to_session_response(session: Session, predictions: list[PredictionResponse]) -> SessionResponse:
     edf = session.edf
     study = {} if edf is None else {"duration": edf["duration_s"], "recording_start": edf["start"], "patient": edf["patient"]}
-    return SessionResponse(id=session.id, state=session.state, tasks=tasks, created_at=session.created_at, last_accessed_at=session.last_accessed_at, expires_at=session.expires_at, models=session.model_provenance, **study)
+    return SessionResponse(id=session.id, state=session.state, predictions=predictions, created_at=session.created_at, last_accessed_at=session.last_accessed_at, expires_at=session.expires_at, **study)

@@ -62,8 +62,8 @@ export function drawOverview(canvas, {tasks, overview, events, annotations, dura
       const y = top + i * 8, {predictions = []} = overview.get(task.id);
       if (task.kind === "epoch") for (const p of predictions) bar(task, p.label, p.start, p.end, y);
       else for (const e of activeModelEvents(events(task.id), annotations)) bar(task, e.label, e.start, e.end, y);
-      for (const l of annotations.labels) if (l.task === task.id) bar(task, l.label, l.start, l.start + task.resolution, y);
-      for (const e of annotations.events) if (e.task === task.id) bar(task, e.label, e.start, e.end, y);
+      for (const l of annotations.labels) if (l.task === task.task) bar(task, l.label, l.start, l.start + task.resolution, y);
+      for (const e of annotations.events) if (e.task === task.task) bar(task, e.label, e.start, e.end, y);
     });
     overviewCache = {key:cacheKey, image};
   }
@@ -104,7 +104,7 @@ export class Timeline {
       const time = this.timeAt(p.x);
       const selected = this.hit(row,time);
       const value = selected?.kind === "prediction" ? currentPrediction(row.task, this.data.predictions.get(row.task.id) || [], time)?.probabilities?.[selected.label] : null;
-      this.tip.textContent = `${this.data.taskName(row.task)} · ${this.data.timeLabel(time)} · ${selected ? this.data.className(selected.label) + (["label","event"].includes(selected.kind)&&selected.source!=="model"?this.data.t(" · manuell"):"") + (Number.isFinite(value) ? ` · ${Math.round(value * 100)} %` : "") : this.data.t("Keine Vorhersage")}`;
+      this.tip.textContent = `${this.data.trackName(row.task)} · ${this.data.timeLabel(time)} · ${selected ? this.data.className(selected.label) + (["label","event"].includes(selected.kind)&&selected.source!=="model"?this.data.t(" · manuell"):"") + (Number.isFinite(value) ? ` · ${Math.round(value * 100)} %` : "") : this.data.t("Keine Vorhersage")}`;
       this.tip.hidden = false;
       Object.assign(this.tip.style, {left:`${Math.min(event.clientX + 14, innerWidth - this.tip.offsetWidth - 8)}px`, top:`${event.clientY + 16}px`});
     });
@@ -174,7 +174,7 @@ export class Timeline {
   geometry(left, right) { this.left = left; this.right = right; this.draw(); }
   draw() {
     if (!this.data) return;
-    const {tasks, predictions, modelEvents, loading, annotations, expanded, range, time, taskId, selection, timeLabel, taskName, className, t} = this.data;
+    const {tasks, predictions, modelEvents, loading, annotations, expanded, range, time, taskId, selection, timeLabel, taskName, modelName, className, t} = this.data;
     this.width = this.canvas.clientWidth;
     if (!this.width) return;
     this.rows = []; let y = 8;
@@ -216,7 +216,9 @@ export class Timeline {
       const label = klass ? `  ${className(klass)}` : taskName(task);
       c.save(); c.beginPath(); c.rect(10,y,this.left - 18,32); c.clip();
       c.fillStyle = task.id === taskId ? ink : secondary;
-      c.fillText((klass || !expandable(task) ? "" : expanded.has(task.id) ? "▾ " : "▸ ") + label,12,y+15); c.restore();
+      c.fillText((klass || !expandable(task) ? "" : expanded.has(task.id) ? "▾ " : "▸ ") + label,12,y+15);
+      if (!klass && modelName(task)) { c.font = "9px Arial, sans-serif"; c.fillStyle = muted; c.fillText(modelName(task),12,y+27); }
+      c.restore();
       const baseline=y+15.5;
       c.strokeStyle=track;c.lineWidth=1;c.beginPath();c.moveTo(this.left,baseline);c.lineTo(this.width-this.right,baseline);c.stroke();
       c.save(); c.beginPath(); c.rect(this.left,y,plotWidth,32); c.clip();
@@ -226,7 +228,7 @@ export class Timeline {
       }
       const active=activeModelEvents(modelEvents.get(task.id)||[],annotations);
       // A set, not a search per block: after a fully scored night this runs for every block on every frame.
-      const labelled=new Set(annotations.labels.filter(e=>e.task===task.id).map(e=>Math.round(e.start*1e3)));
+      const labelled=new Set(annotations.labels.filter(e=>e.task===task.task).map(e=>Math.round(e.start*1e3)));
       let next=0;
       for (const p of items) {
         if (labelled.has(Math.round(p.start*1e3))) continue;
@@ -247,12 +249,12 @@ export class Timeline {
         const x=xx(e.start),w=xx(e.end)-x;
         c.strokeStyle=labelColor(e.label);c.lineWidth=1;c.strokeRect(x+.5,y+6.5,Math.max(1,w-1),17);
       }
-      for (const edit of annotations.labels.filter(e => e.task===task.id)) {
+      for (const edit of annotations.labels.filter(e => e.task===task.task)) {
         const end=edit.start+task.resolution;
         if (end<=range[0] || edit.start>=range[1] || (klass && edit.label!==klass)) continue;
         segment(task,edit.label,edit.start,end,y,true);
       }
-      for (const event of annotations.events.filter(e => e.task===task.id)) {
+      for (const event of annotations.events.filter(e => e.task===task.task)) {
         if (event.end<=range[0] || event.start>=range[1] || (klass && event.label!==klass)) continue;
         segment(task,event.label,event.start,event.end,y,true);
       }

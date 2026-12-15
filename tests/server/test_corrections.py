@@ -20,7 +20,7 @@ def correction_app(*, task="sleep_stage", classes=("wake", "n1", "n2", "n3", "re
     session.state, session.edf = SessionState.READY, edf_meta(duration=120.0)
     store = PredictionStore()
     frame = pd.DataFrame({"time": [start + resolution / 2 for start in starts]} | {f"prob__{label}": [float(index == 0)] * len(starts) for index, label in enumerate(classes)})
-    store.add(PredictionResult(session_id=session.id, model_id=f"{task}-model", task=task, classes=classes, resolution=resolution, frame=frame, kind=kind))
+    store.add(PredictionResult(session_id=session.id, model_id=f"{task}-model", task=task, classes=classes, resolution=resolution, frame=frame, kind=kind, id=task))
     annotations = AnnotationService()
     return create_app(session_service=sessions, prediction_store=store, annotation_service=annotations), session, annotations
 
@@ -69,7 +69,7 @@ def test_deleting_a_session_removes_only_its_edits() -> None:
 def test_label_history_resolves_without_changing_model_predictions() -> None:
     app, session, _ = correction_app()
     store = app.state.prediction_store
-    result = store.get_by_task(session.id, "sleep_stage")
+    result = store.get(session.id, "sleep_stage")
     store.delete_session(session.id)
     store.add(replace(result, frame=pd.DataFrame({"time": [45.0], "prob__wake": [0.05], "prob__n1": [0.05], "prob__n2": [0.8], "prob__n3": [0.05], "prob__rem": [0.05]})))
     url = f"/api/v1/sessions/{session.id}/corrections"
@@ -95,13 +95,13 @@ def test_label_history_resolves_without_changing_model_predictions() -> None:
 @pytest.mark.parametrize("start", [35.0, 35.0000001, 34.9999999, 55.0])
 def test_set_label_accepts_actual_shifted_epochs_and_stores_canonical_start(start):
     app, session, annotations = correction_app(**DESATURATION)
-    original = app.state.prediction_store.get_by_task(session.id, "desaturation").frame.copy()
+    original = app.state.prediction_store.get(session.id, "desaturation").frame.copy()
     with TestClient(app) as client:
         response = client.post(f"/api/v1/sessions/{session.id}/corrections", json={"operation": "set_label", "task": "desaturation", "start": start, "label": "desaturation"})
     expected = 35.0 if start < 40 else 55.0
     assert response.status_code == 201, response.text
     assert response.json()["start"] == annotations.snapshot(session.id).labels[0].start == expected
-    pd.testing.assert_frame_equal(app.state.prediction_store.get_by_task(session.id, "desaturation").frame, original)
+    pd.testing.assert_frame_equal(app.state.prediction_store.get(session.id, "desaturation").frame, original)
 
 
 @pytest.mark.parametrize(("setup", "start"), [(DESATURATION, start) for start in (0.0, 30.0, 35.1, 40.0, 45.0, 65.0, 115.0)] + [({"starts": ()}, 0.0)])
@@ -174,6 +174,31 @@ def test_model_event_can_be_deleted_once_and_restored() -> None:
     assert unknown.status_code == again.status_code == 404 and deleted.status_code == 201
     assert [edit["event_id"] for edit in listed] == [event_id]
     assert annotations.snapshot(session.id).deleted_events == []
+
+
+def test_corrections_apply_to_every_prediction_of_the_task_but_model_events_to_one() -> None:
+    # Two runs of an arousal model; both predict one model event over the whole recording.
+    app, session, _ = correction_app(task="arousal", classes=("arousal", "no_arousal"), kind=PredictionKind.EVENT)
+    first = app.state.prediction_store.get(session.id, "arousal")
+    second = replace(first, id="arousal-again")
+    app.state.prediction_store.add(second)
+    # A sleep model with a shifted grid: an epoch at 45 s exists only in the second sleep prediction.
+    sleep = PredictionResult(session_id=session.id, model_id="sleep-a", task="sleep_stage", classes=("wake", "n1"), resolution=30.0, frame=pd.DataFrame({"time": [15.0], "prob__wake": [1.0], "prob__n1": [0.0]}), id="sleep-a")
+    app.state.prediction_store.add(sleep)
+    app.state.prediction_store.add(replace(sleep, id="sleep-b", frame=pd.DataFrame({"time": [15.0, 60.0], "prob__wake": [1.0, 1.0], "prob__n1": [0.0, 0.0]})))
+    url = f"/api/v1/sessions/{session.id}/corrections"
+
+    with TestClient(app) as client:
+        assert client.post(url, json={"operation": "set_label", "task": "sleep_stage", "start": 0.0, "label": "n1"}).status_code == 201
+        assert client.post(url, json={"operation": "set_label", "task": "sleep_stage", "start": 45.0, "label": "n1"}).status_code == 201
+        assert client.post(url, json={"operation": "delete_event", "task": "arousal", "event_id": "model:arousal-again:0"}).status_code == 201
+        added = client.post(url, json={"operation": "add_event", "task": "arousal", "start": 10.0, "end": 20.0, "label": "arousal"}).json()
+        corrected = {prediction: client.get(f"/api/v1/sessions/{session.id}/predictions/{prediction}?corrected=true").json()["corrected"] for prediction in ("sleep-a", "sleep-b", "arousal", "arousal-again")}
+
+    assert [(entry["start"], entry["label"], entry["source"]) for entry in corrected["sleep-a"]] == [(0.0, "n1", "human")]
+    assert [(entry["start"], entry["label"], entry["source"]) for entry in corrected["sleep-b"]] == [(0.0, "n1", "human"), (45.0, "n1", "human")]
+    assert [entry["id"] for entry in corrected["arousal"]] == ["model:arousal:0", added["event_id"]]
+    assert [entry["id"] for entry in corrected["arousal-again"]] == [added["event_id"]]
 
 
 # Rejections and session scope

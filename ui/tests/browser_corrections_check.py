@@ -36,7 +36,8 @@ def main():
         session=json.loads(page.evaluate("sessionStorage.getItem('sleepwalker.session')"))["id"]
         path=f"{args.url}/api/v1/sessions/{session}"
         snapshot=lambda:context.request.get(path+"/corrections").json()
-        original=context.request.get(path+"/predictions/sleep?start=0&end=120").json()
+        sleep=next(prediction["id"] for prediction in context.request.get(path).json()["predictions"] if prediction["task"]=="sleep")
+        original=context.request.get(path+f"/predictions/{sleep}?start=0&end=120").json()
 
         def point(time,row=0):
             box=page.locator("#timeline").bounding_box()
@@ -70,7 +71,7 @@ def main():
         page.screenshot(path=str(args.artifacts/"interval-dialog.png"),full_page=True)
         save("n3")
         assert [(edit["start"],edit["label"]) for edit in snapshot()["labels"]]==[(0,"n3"),(30,"n3"),(60,"n3")]
-        assert context.request.get(path+"/predictions/sleep?start=0&end=120").json()==original
+        assert context.request.get(path+f"/predictions/{sleep}?start=0&end=120").json()==original
         assert page.locator("#correction-section").count()==0
 
         # Click a corrected epoch: selected outline is drawn in the canvas.
@@ -100,7 +101,7 @@ def main():
         x,y=point(40,1);end_x,_=point(50,1)
         page.mouse.move(x,y);page.mouse.down();page.mouse.move(end_x,y,steps=8);page.mouse.up()
         menu(45,1);page.locator("#context-edit").click()
-        expect(page.locator("#correction-task")).to_have_value("arousal")
+        expect(page.locator("#correction-task option:checked")).to_have_text("Arousal · TEST · arousal")
         page.locator("#correction-start").fill("00:00:40");page.locator("#correction-end").fill("00:00:50")
         save()
         first=snapshot()["events"][0]
@@ -153,7 +154,7 @@ def main():
         page.locator("#context-delete").click()
         expect(page.locator("#notice-text")).to_have_text("2 Änderungen gelöscht.")
         assert not snapshot()["labels"]
-        assert context.request.get(path+"/predictions/sleep?start=0&end=120").json()==original
+        assert context.request.get(path+f"/predictions/{sleep}?start=0&end=120").json()==original
         # Wheel zoom also remains available in the selection tool.
         box=frame.locator(".nsewdrag").first.bounding_box()
         page.mouse.move(box["x"]+box["width"]/2,box["y"]+box["height"]/2)

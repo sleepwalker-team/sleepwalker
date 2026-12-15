@@ -110,16 +110,16 @@ class ExportService:
 
         if options.metadata:
             payload["session"] = session_metadata(session)
-            payload["models"] = session.model_provenance
+            payload["models"] = [result.model for result in self.prediction_store.list_for_session(session.id)]
         if options.predictions:
             snapshot = self.annotation_service.snapshot(session.id)
-            payload["tasks"] = []
+            payload["predictions"] = []
             for result in self.prediction_store.list_for_session(session.id):
                 task = prediction_task(result, session, options.probabilities)
                 if options.corrections:
                     corrected = apply_corrections(result, intervals(result, session.edf["start"]), model_events(result, session.edf["start"]), snapshot)
                     task["corrected"] = records(corrected, result.classes, options.probabilities)
-                payload["tasks"].append(task)
+                payload["predictions"].append(task)
         if options.corrections:
             payload["corrections"] = [annotation_edit(edit) for edit in self.annotation_service.list_edits(session.id)]
 
@@ -128,15 +128,14 @@ class ExportService:
     def build_workspace_documents(self, session: Session) -> tuple[dict, dict[str, Path]]:
         sources = archive_sources(session)
         payload = self.build_payload(session)
-        tasks = payload["tasks"]
-        models = [model_metadata(task, session) for task in tasks]
-        prediction_files = {task["task"]: f"predictions/{index:04d}.json" for index, task in enumerate(tasks)}
-        documents = {"manifest.json": {"format": "sleepwalker", "format_version": 2, "created_at": payload["exported_at"], "created_with": created_with(), "source_files": list(sources), "prediction_files": prediction_files, "models": models}, "annotations/edits.json": payload["corrections"]}  # the archive keeps its v2 file name
+        tasks = payload["predictions"]
+        prediction_files = {task["id"]: f"predictions/{index:04d}.json" for index, task in enumerate(tasks)}
+        documents = {"manifest.json": {"format": "sleepwalker", "format_version": 2, "created_at": payload["exported_at"], "created_with": created_with(), "source_files": list(sources), "prediction_files": prediction_files}, "annotations/edits.json": payload["corrections"]}  # the archive keeps its v2 file name
         for task in tasks:
             # Events and the corrected predictions are derived again on import.
             task.pop("events", None)
             task.pop("corrected", None)
-            documents[prediction_files[task["task"]]] = task
+            documents[prediction_files[task["id"]]] = task
 
         return documents, sources
 
@@ -152,7 +151,9 @@ def prediction_task(result: PredictionResult, session: Session, include_probabil
         raise ValueError("Cannot export predictions without a recording start time.")
 
     predictions = records(intervals(result, session.edf["start"]), result.classes, include_probabilities)
-    task = {"model_id": result.model_id, "task": result.task, "kind": result.kind.value, "classes": list(result.classes), "resolution": result.resolution, "predictions": predictions}
+    task = {"id": result.id, "model_id": result.model_id, "task": result.task, "kind": result.kind.value, "classes": list(result.classes), "resolution": result.resolution, "predictions": predictions}
+    if result.model:
+        task["model"] = result.model
     if result.kind == PredictionKind.EVENT:
         task["events"] = records(model_events(result, session.edf["start"]), result.classes, include_probabilities)
     return task
@@ -182,13 +183,6 @@ def archive_sources(session: Session) -> dict[str, Path]:
         sources[archive_name] = path
 
     return sources
-
-
-def model_metadata(task: dict, session: Session) -> dict:
-    recorded = next((model for model in session.model_provenance if model["id"] == task["model_id"]), None)
-    if recorded is not None:
-        return dict(recorded)
-    return {"id": task["model_id"], "task": task["task"], "classes": task["classes"], "output_kind": task["kind"], "output_resolution": task["resolution"]}
 
 
 def created_with() -> str:

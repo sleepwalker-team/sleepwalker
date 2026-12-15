@@ -4,6 +4,11 @@ import json
 from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
+from ui.plots import POINTS_PER_CHANNEL, buffer_widths
+
+# Whole window widths of buffer on each side of the visible range.
+WIDTHS = buffer_widths(POINTS_PER_CHANNEL)
+
 ROOT=Path(__file__).resolve().parents[2]
 GRAPH="document.querySelector('.js-plotly-plot')"
 
@@ -46,8 +51,8 @@ def main():
         page.locator('#goto-time').fill('00:02:00');page.locator('#goto-form button').click()
         frame.wait_for_function(f"{GRAPH}._fullLayout.xaxis.range[0]===120")
         expect(page.locator('#prediction-loading')).to_be_hidden(timeout=30000)
-        # The visible range [120, 240] plus one window width of buffer on each side.
-        frame.wait_for_function(f"{GRAPH}.data[0].x[0]>=0 && {GRAPH}.data[0].x[0]<=120 && {GRAPH}.data[0].x.at(-1)>=239 && {GRAPH}.data[0].x.at(-1)<=360")
+        # The visible range [120, 240] plus the buffer on each side.
+        frame.wait_for_function(f"{GRAPH}.data[0].x[0]>=0 && {GRAPH}.data[0].x[0]<=120 && {GRAPH}.data[0].x.at(-1)>=239 && {GRAPH}.data[0].x.at(-1)<={240 + WIDTHS * 120}")
         page.locator('#select-tool').click()
         box=frame.locator('.nsewdrag').first.bounding_box()
         x,y=box['x']+box['width']*.1,box['y']+box['height']*.5

@@ -14,8 +14,8 @@ export function correctionRange(task, start, end, duration) {
 
 export function correctionOperations(task, range, label) {
   if (!task.classes.includes(label)) throw new Error("Eine gültige Klasse auswählen.");
-  if (task.kind !== "epoch") return [{operation:"add_event", task:task.id, start:range.start, end:range.end, label}];
-  return Array.from({length:range.count}, (_, i) => ({operation:"set_label", task:task.id, start:range.start + i * task.resolution, label}));
+  if (task.kind !== "epoch") return [{operation:"add_event", task:task.task, start:range.start, end:range.end, label}];
+  return Array.from({length:range.count}, (_, i) => ({operation:"set_label", task:task.task, start:range.start + i * task.resolution, label}));
 }
 
 export async function saveCorrection({task, range, label, event = null}, post, progress = () => {}) {
@@ -28,7 +28,7 @@ export async function saveCorrection({task, range, label, event = null}, post, p
     // Preserve the original until its replacement is saved. If deleting the
     // original fails, undo the replacement so a failed edit does not duplicate it.
     try {
-      await post({operation:"delete_event", task:task.id, event_id:event.eventId});
+      await post({operation:"delete_event", task:task.task, event_id:event.eventId});
     } catch (error) {
       try { await post({operation:"revert", edit_id:saved[0].edit_id}); }
       catch { throw new Error("Das neue Ereignis wurde gespeichert, das bisherige aber nicht ersetzt. Beide sind sichtbar; bitte den Verlauf prüfen."); }
@@ -45,10 +45,10 @@ export const activeModelEvents = (modelEvents, annotations) => {
 };
 
 export function selectionAt(task, predictions, annotations, time, klass = null, modelEvents = []) {
-  const matches = item => item.task === task.id && item.start <= time && time < (item.end ?? item.start + task.resolution) && (!klass || item.label === klass);
+  const matches = item => item.task === task.task && item.start <= time && time < (item.end ?? item.start + task.resolution) && (!klass || item.label === klass);
   const event = [...annotations.events].reverse().find(matches);
   if (event) return {kind:"event", task:task.id, start:event.start, end:event.end, label:event.label, editId:event.edit_id, eventId:event.event_id};
-  const label = annotations.labels.find(item => item.task===task.id && item.start<=time && time<item.start+task.resolution);
+  const label = annotations.labels.find(item => item.task===task.task && item.start<=time && time<item.start+task.resolution);
   if (label) return klass && label.label!==klass ? null : {kind:"label", task:task.id, start:label.start, end:label.start + task.resolution, label:label.label, editId:label.edit_id};
   const model = activeModelEvents(modelEvents, annotations).find(e => e.start <= time && time < e.end && (!klass || e.label === klass));
   if (model) return {kind:"event", source:"model", task:task.id, start:model.start, end:model.end, label:model.label, eventId:model.id};
@@ -59,12 +59,12 @@ export function selectionAt(task, predictions, annotations, time, klass = null, 
 
 export function selectedCorrections(selection, task, annotations, modelEvents = []) {
   if (!selection || !task) return [];
-  const labels = annotations.labels.filter(item => item.task===task.id && (
+  const labels = annotations.labels.filter(item => item.task===task.task && (
     selection.kind==="label" ? item.edit_id===selection.editId :
     selection.kind==="interval" && item.start<selection.end && item.start+task.resolution>selection.start));
-  const ids = [...annotations.events.filter(item => item.task===task.id).map(item => ({...item, id:item.event_id})), ...activeModelEvents(modelEvents, annotations)]
+  const ids = [...annotations.events.filter(item => item.task===task.task).map(item => ({...item, id:item.event_id})), ...activeModelEvents(modelEvents, annotations)]
     .filter(item => selection.kind==="event" ? item.id===selection.eventId : selection.kind==="interval" && item.start>=selection.start && item.end<=selection.end)
     .map(item => item.id);
   return [...labels.map(item=>({operation:"revert",edit_id:item.edit_id})),
-    ...ids.map(id=>({operation:"delete_event",task:task.id,event_id:id}))];
+    ...ids.map(id=>({operation:"delete_event",task:task.task,event_id:id}))];
 }

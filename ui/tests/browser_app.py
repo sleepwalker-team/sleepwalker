@@ -13,6 +13,7 @@ from sleepwalker.server.app import create_app
 from sleepwalker.server.inference.catalog import ModelInfo, ModelCatalog
 from sleepwalker.server.core.storage import TemporaryStorage
 from sleepwalker.server.core.jobs import JobPhase
+from sleepwalker.server.inference.runner import model_provenance
 from sleepwalker.server.results.predictions import PredictionKind, PredictionResult, PredictionStore
 
 from ui.app import create_ui_app
@@ -42,9 +43,10 @@ class TestRunner:
                 winner = "n2" if "n2" in model.classes else model.classes[0]
                 values = {f"prob__{label}": np.full(len(times), 1 - .04 * (len(model.classes) - 1) if label == winner else .04) for label in model.classes}
                 frame = pd.DataFrame({"time": times, **values})
-            results.append(PredictionResult(session_id=session.id, model_id=model.id, task=model.task, classes=model.classes, resolution=model.output_resolution, frame=frame, kind=model.output_kind))
+            results.append(PredictionResult(session_id=session.id, model_id=model.id, task=model.task, classes=model.classes, resolution=model.output_resolution, frame=frame, kind=model.output_kind, model=model_provenance(model, (channel_map or {}).get(model.id))))
         check_cancelled()
-        self.store.add_many(results)
+        for result in results:
+            self.store.add(result)
 
 
 def test_api(root):

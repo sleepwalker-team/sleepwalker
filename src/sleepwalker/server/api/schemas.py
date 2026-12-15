@@ -17,9 +17,12 @@ class ErrorResponse(BaseModel):
     error: JobError
 
 
-class TaskResponse(BaseModel):
-    id: str
-    name: str
+class PredictionResponse(BaseModel):
+    id: str  # one per model run
+    task: str
+    name: str  # display name of the task
+    # Which package produced it: "id", "name", "version" (SHA-256 of the weights), "channel_map" if chosen by hand.
+    model: dict[str, Any]
     kind: PredictionKind
     classes: list[str]
     background_class: str | None
@@ -36,7 +39,7 @@ class SignalResponse(BaseModel):
 class SessionResponse(BaseModel):
     id: str
     state: SessionState
-    tasks: list[TaskResponse]
+    predictions: list[PredictionResponse]
     created_at: datetime
     last_accessed_at: datetime
     expires_at: datetime
@@ -44,8 +47,6 @@ class SessionResponse(BaseModel):
     recording_start: datetime | None = None
     # From the EDF+ header, if stated: "sex" as written and "age" in years.
     patient: dict[str, int | str] = {}
-    # Exactly which models produced the predictions; "version" is the SHA-256 of the weights.
-    models: list[dict[str, Any]] = []
 
 
 class SignalListResponse(BaseModel):

@@ -189,14 +189,13 @@ def test_start_inference_queues_a_job_that_runs_in_the_background(runner) -> Non
     ("same model twice", 400, "INVALID_REQUEST"),
     ("not ready", 409, "INVALID_SESSION_STATE"),
     ("active job", 409, "JOB_ALREADY_RUNNING"),
-    ("two models of one task", 422, "MODEL_INCOMPATIBLE"),
     ("no compute", 503, "COMPUTE_UNAVAILABLE"),
 ])
 def test_start_inference_rejects_invalid_requests(case, status, code) -> None:
     sessions, jobs = SessionService(), JobService()
     session = ready_session(sessions, state=SessionState.CREATED if case == "not ready" else SessionState.READY)
     first, second = make_model(), make_model("second-sleep-model")
-    models = {"unknown model": ["unknown"], "no models": [], "same model twice": [first.id, first.id], "two models of one task": [first.id, second.id]}.get(case, [first.id])
+    models = {"unknown model": ["unknown"], "no models": [], "same model twice": [first.id, first.id]}.get(case, [first.id])
     active = jobs.create(session.id, "inference") if case == "active job" else None
     runner = None if case == "no compute" else RecordingRunner()
     with TestClient(create_app(model_catalog=ModelCatalog(models=[first, second]), job_service=jobs, session_service=sessions, inference_runner=runner)) as client:
@@ -207,10 +206,19 @@ def test_start_inference_rejects_invalid_requests(case, status, code) -> None:
         "unknown model": {"model_id": "unknown"},
         "not ready": {"state": "created"},
         "active job": {"job_id": active.id if active else None, "state": "queued"},
-        "two models of one task": {"task": "sleep", "model_ids": [first.id, second.id]},
     }
     if case in details:
         assert response.json()["error"]["details"] == details[case]
+
+
+def test_start_inference_accepts_several_models_of_one_task() -> None:
+    sessions, runner = SessionService(), RecordingRunner()
+    session = ready_session(sessions)
+    first, second = make_model(), make_model("second-sleep-model")
+    with TestClient(create_app(model_catalog=ModelCatalog(models=[first, second]), session_service=sessions, inference_runner=runner)) as client:
+        response = start(client, session.id, [first.id, second.id])
+        assert wait_for_job(client, response.json()["id"])["state"] == "succeeded"
+    assert runner.model_ids == [first.id, second.id]
 
 
 def test_start_inference_uses_channel_map_for_unmatched_inputs() -> None:
@@ -287,13 +295,13 @@ def test_runner_stores_predictions_with_correct_interval_boundaries(tmp_path):
     model, session, client, store = make_model(), runner_session(tmp_path / "recording.edf"), FakeClient(), PredictionStore()
     progress = []
     PackageInferenceRunner(store, batch_size=16, prediction_client=client).run(session, [model], lambda *args: progress.append(args), lambda: None)
-    result = store.get_by_task(session.id, model.task)
+    [result] = store.list_for_session(session.id)
     assert result.kind == PredictionKind.EPOCH
     assert result.frame["time"].tolist() == [315, 345]
     assert client.frame["time"].tolist() == ["2025-01-01 00:05:00", "2025-01-01 00:05:30"]
     assert list(intervals(result, session.edf["start"])[["start", "end", "label"]].itertuples(index=False, name=None)) == [(300, 330, "wake"), (330, 360, "n1")]
     assert client.calls == [(model.package_path, session.source_files[0], "cpu", 16)]
-    assert session.model_provenance == [model.provenance()]
+    assert result.model == model.provenance()
     assert [phase for phase, _, _ in progress] == [JobPhase.INFERENCE]
 
 
@@ -331,7 +339,6 @@ def test_runner_keeps_results_of_other_models_when_one_fails(tmp_path):
     assert error.value.code == "INFERENCE_FAILED"
     assert error.value.details == {"model_id": "failing", "failed_models": ["failing"]}
     assert [result.model_id for result in store.list_for_session("sess-test")] == [working.id]
-    assert [model["id"] for model in session.model_provenance] == [working.id]
 
 
 def test_runner_discards_results_if_cancelled_during_worker(tmp_path):
@@ -351,6 +358,21 @@ def test_runner_discards_results_if_cancelled_during_worker(tmp_path):
     with pytest.raises(JobCancelledError):
         PackageInferenceRunner(store, prediction_client=CancellingClient()).run(runner_session(tmp_path / "recording.edf"), [make_model()], lambda *_: None, check_cancelled)
     assert store.list_for_session("sess-test") == []
+
+
+def test_runner_keeps_one_prediction_per_model_run(tmp_path):
+    (tmp_path / "session").mkdir()
+    edf = write_edf(tmp_path / "session" / "recording.edf", ["EEG Fpz-Cz", "C3-M2"])
+    first, second = make_model(channel_aliases={"eeg": ("C3-M2",)}), make_model("second-sleep-model", channel_aliases={"eeg": ("C3-M2",)})
+    session, store = runner_session(edf), PredictionStore()
+    runner = PackageInferenceRunner(store, prediction_client=FakeClient())
+    runner.run(session, [first, second], lambda *_: None, lambda: None)
+    runner.run(session, [first], lambda *_: None, lambda: None, channel_map={first.id: {"eeg": "EEG Fpz-Cz"}})
+
+    results = store.list_for_session(session.id)
+    assert [result.model_id for result in results] == [first.id, second.id, first.id]
+    assert len({result.id for result in results}) == 3 and {result.task for result in results} == {"sleep"}
+    assert [result.model.get("channel_map") for result in results] == [None, None, {"eeg": "EEG Fpz-Cz"}]
 
 
 def test_runner_rejects_missing_edf_and_invalid_batch_size(tmp_path):
@@ -375,11 +397,12 @@ def test_runner_gives_the_worker_a_relabeled_copy_and_records_the_mapping(tmp_pa
             seen["path"], seen["labels"] = edf_path, read_edf_labels(edf_path)
             return super().predict(model, edf_path, **kwargs)
 
-    PackageInferenceRunner(PredictionStore(), prediction_client=InspectingClient()).run(session, [model], lambda *args: None, lambda: None, channel_map={model.id: {"eeg": "EEG Fpz-Cz"}})
+    store = PredictionStore()
+    PackageInferenceRunner(store, prediction_client=InspectingClient()).run(session, [model], lambda *args: None, lambda: None, channel_map={model.id: {"eeg": "EEG Fpz-Cz"}})
     assert seen["labels"][:2] == ["C3-M2", "unused 0"]
     assert seen["path"] != edf and not seen["path"].exists()
     assert read_edf_labels(edf)[:2] == ["EEG Fpz-Cz", "C4-M1"]
-    assert session.model_provenance == [{**model.provenance(), "channel_map": {"eeg": "EEG Fpz-Cz"}}]
+    assert [result.model for result in store.list_for_session(session.id)] == [{**model.provenance(), "channel_map": {"eeg": "EEG Fpz-Cz"}}]
 
 
 # Relabeled EDF copy for a channel mapping

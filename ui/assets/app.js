@@ -18,7 +18,10 @@ const show = (id, visible = true) => { $(id).hidden = !visible; };
 const sessionPath = id => `/api/v1/sessions/${encodeURIComponent(id)}`;
 const taskNames = {sleep:"Schlafstadium",sleep_stage:"Schlafstadium",arousal:"Arousal",breathing:"Atmung",desaturation:"Desaturation"};
 const classNames = {wake:"W",w:"W",n1:"N1",n2:"N2",n3:"N3",rem:"REM",arousal:"Arousal",no_arousal:"Kein Arousal",apnea:"Apnoe",hypopnea:"Hypopnoe","regular breathing":"Reguläre Atmung",desaturation:"Desaturation","no desaturation":"Keine Desaturation"};
-const taskName = task => taskNames[task.task || task.id] ? t(taskNames[task.task || task.id]) : task.name || task.id || task.task;
+const taskName = task => taskNames[task.task] ? t(taskNames[task.task]) : task.name || task.task;
+// A track is one prediction: the task plus the model that produced it, numbered when the same model ran again.
+const modelName = task => task.model?.name ? `${task.model.name}${task.run > 1 ? ` (${task.run})` : ""}` : "";
+const trackName = task => modelName(task) ? `${taskName(task)} · ${modelName(task)}` : taskName(task);
 const className = label => classNames[String(label).toLowerCase()] ? t(classNames[String(label).toLowerCase()]) : label;
 const state = {
   connected:false, file:null, models:[], session:null, title:t("Aufzeichnung"), channels:[], channelDraft:[],
@@ -170,7 +173,7 @@ function renderModels() {
     input.type="checkbox"; input.value=model.id; input.dataset.task=model.task; input.checked=!seen.has(model.task); seen.add(model.task);
     description.append(element("small",model.name),element("small",t`Benötigte Eingänge: ${model.input_channels.join(", ")}`)); label.append(input,description); cell.append(label);
     row.append(cell,element("td",`${model.output_resolution} s`,"mono"),element("td",model.classes.map(className).join(", "),"model-classes"));
-    input.addEventListener("change",() => { if(input.checked) for(const other of tbody.querySelectorAll("input")) if(other !== input && other.dataset.task === input.dataset.task) other.checked=false; updateOpenButtons(); });
+    input.addEventListener("change",updateOpenButtons);
     tbody.append(row);
   }
   if(!state.models.length) { const row=element("tr"),cell=element("td",t("Keine Modelle auf diesem Server eingerichtet. Signalansicht und Workspace-Import sind verfügbar."),"muted");cell.colSpan=3;row.append(cell);tbody.append(row); }
@@ -309,7 +312,7 @@ async function activateSession(session,{title,saved}={}) {
   if(Number.isFinite(saved?.time))state.time=Math.max(0,Math.min(saved.time,(session.duration||1)-1e-6));
   state.absolute=Boolean(saved?.absolute);text("time-mode",state.absolute?t("Aufnahmeuhrzeit"):t("Zeit seit Aufnahmebeginn"));
   setInteractionMode(["select","zoom"].includes(saved?.mode)?saved.mode:"pan");setSessionURL(session.id);
-  state.tasks=session.tasks||[];setViewer(true);text("study-title",state.title);text("study-meta",studyMeta(session));
+  setTasks(session.predictions||[]);setViewer(true);text("study-title",state.title);text("study-meta",studyMeta(session));
   text("recording-start",session.recording_start?.replace("T"," ")||"—");text("expires-at",session.expires_at ? new Date(session.expires_at).toLocaleTimeString(locale()) : "—");
   show("plot-loading");show("signal-frame",session.state==="ready");
   state.job=saved?.job||null;state.export=saved?.export||null;
@@ -322,7 +325,7 @@ async function refreshTasks() {
   if(!state.session)return;const id=state.session.id,generation=state.generation;
   const result=await api(sessionPath(id));
   if(generation!==state.generation)return;
-  state.tasks=result.tasks;updateTaskOptions();schedulePredictions();refreshOverview().catch(handleError);
+  setTasks(result.predictions);updateTaskOptions();schedulePredictions();refreshOverview().catch(handleError);
 }
 // The whole night for the overview and for jumps: every epoch, and for event tasks just their events.
 async function refreshOverview() {
@@ -332,10 +335,13 @@ async function refreshOverview() {
     if(generation===state.generation){state.overview.set(task.id,data);state.overviewRevision=(state.overviewRevision||0)+1;drawTimeline();}
   }));
 }
+function setTasks(predictions) {
+  const runs={};state.tasks=predictions.map(prediction=>({...prediction,run:runs[prediction.model?.id]=(runs[prediction.model?.id]||0)+1}));
+}
 function updateTaskOptions() {
-  state.tasks.sort((a,b)=>{const order=["sleep","sleep_stage","arousal","breathing","desaturation"];const ai=order.indexOf(a.id),bi=order.indexOf(b.id);return (ai<0?99:ai)-(bi<0?99:bi)||a.name.localeCompare(b.name);});
+  state.tasks.sort((a,b)=>{const order=["sleep","sleep_stage","arousal","breathing","desaturation"];const ai=order.indexOf(a.task),bi=order.indexOf(b.task);return (ai<0?99:ai)-(bi<0?99:bi)||a.name.localeCompare(b.name);});
   if(!state.tasks.some(t=>t.id===state.taskId))state.taskId=state.tasks[0]?.id||null;
-  text("task-count",t`${state.tasks.length} Tasks`);renderContext();drawTimeline();
+  text("task-count",t`${state.tasks.length} Ergebnisspuren`);renderContext();drawTimeline();
   if(!state.job)text("inference-state",state.tasks.length?t`${state.tasks.length} Ergebnisspuren`:t("Signale bereit"));
 }
 async function refreshAnnotations() {
@@ -399,7 +405,7 @@ const uncertain=p=>Math.max(...Object.values(p.probabilities))<.6;
 // What needs a look in the selected track: an uncertain epoch or an event; with changes, an own change.
 function jump(direction,changes=false) {
   const task=state.tasks.find(t=>t.id===state.taskId),data=state.overview.get(task?.id);if(!data)return;
-  const {labels,events}=state.annotations,own=[...labels.filter(l=>l.task===task.id).map(l=>({start:l.start,end:l.start+task.resolution})),...events.filter(e=>e.task===task.id)];
+  const {labels,events}=state.annotations,own=[...labels.filter(l=>l.task===task.task).map(l=>({start:l.start,end:l.start+task.resolution})),...events.filter(e=>e.task===task.task)];
   const items=changes?own:task.kind==="epoch"?data.predictions.filter(p=>uncertain(p)&&!own.some(l=>Math.abs(l.start-p.start)<1e-6))
     :[...activeModelEvents(displayedEvents(task.id,data),state.annotations),...own];
   items.sort((a,b)=>a.start-b.start);
@@ -450,7 +456,7 @@ function renderTimelineLegend() {
   const key=language()+JSON.stringify(state.tasks.map(task=>[task.id,task.classes]));
   if(key===legendKey)return;legendKey=key;
   const legend=$("timeline-legend");legend.replaceChildren();
-  for(const task of state.tasks){
+  for(const task of state.tasks.filter((task,index,all)=>all.findIndex(other=>other.task===task.task)===index)){
     const group=element("div",undefined,"legend-task");group.append(element("span",taskName(task),"legend-task-name"));
     for(const label of task.classes){
       const item=element("span",undefined,"legend-class"),swatch=element("span",undefined,label===task.background_class?"legend-line":"legend-swatch");
@@ -465,7 +471,7 @@ function drawTimeline() {
   renderTimelineLegend();
   drawOverview($("overview"),{tasks:state.tasks,overview:state.overview,events:id=>displayedEvents(id,state.overview.get(id)),annotations:state.annotations,duration:state.session?.duration,range:state.displayRange||state.range,left:timeline.left,right:timeline.right,title:t("Ganze Aufnahme"),
     key:[state.overviewRevision,state.tasks.length,state.annotations.edits.length,JSON.stringify(state.thresholds),document.documentElement.dataset.theme,language()].join("|")});
-  timeline.update({tasks:state.tasks,predictions:state.predictions,modelEvents:new Map(state.tasks.map(task=>[task.id,displayedEvents(task.id)])),loading:state.loading,annotations:state.annotations,expanded:state.expanded,range:state.displayRange||state.range,mode:state.mode,time:state.time,taskId:state.taskId,selection:state.selection,timeLabel,taskName,className,t});
+  timeline.update({tasks:state.tasks,predictions:state.predictions,modelEvents:new Map(state.tasks.map(task=>[task.id,displayedEvents(task.id)])),loading:state.loading,annotations:state.annotations,expanded:state.expanded,range:state.displayRange||state.range,mode:state.mode,time:state.time,taskId:state.taskId,selection:state.selection,timeLabel,taskName,trackName,modelName,className,t});
 }
 const timeline=new Timeline($("timeline"),{
   select:(task,time,target)=>target?selectRegion(target,time):selectTime(time,task),
@@ -496,10 +502,10 @@ function renderTaskRows() {
   rows.replaceChildren();
   for(const task of state.tasks) {
     const {label,manual,value}=taskSummary(task,state.time),row=element("button",undefined,"task-row");
-    row.dataset.task=task.id;row.setAttribute("aria-pressed",String(task.id===state.taskId));
+    row.dataset.task=task.id;row.title=trackName(task);row.setAttribute("aria-pressed",String(task.id===state.taskId));
     const swatch=element("span",undefined,label&&label!==task.background_class?"legend-swatch":"legend-line");
     swatch.style.setProperty("--class-color",label?taskLabelColor(task,label):"transparent");
-    row.append(swatch,element("span",taskName(task)),element("span",label?className(label):"—"),element("span",manual?"M":Number.isFinite(value)?`${Math.round(value*100)} %`:"","mono small"));
+    row.append(swatch,element("span",trackName(task)),element("span",label?className(label):"—"),element("span",manual?"M":Number.isFinite(value)?`${Math.round(value*100)} %`:"","mono small"));
     rows.append(row);
     if(task.id===focused)row.focus();
   }
@@ -514,7 +520,7 @@ function renderContext() {
   text("selection-meta",t`${selectionKind?selectionKind+" · ":task?.kind==="epoch"?t`${task.resolution}-s-Epoche · `:""}Zeitpunkt ${timeLabel(state.time)}`);
   text("prediction-label",prediction?className(prediction.label):"—");
   const confidence=prediction?.probabilities?.[prediction.label];text("prediction-confidence",Number.isFinite(confidence)?`${Math.round(confidence*100)} %`:"");
-  const human=prediction&&task?.kind==="epoch"?state.annotations.labels.find(e=>e.task===task.id&&Math.abs(e.start-prediction.start)<1e-6):null;
+  const human=prediction&&task?.kind==="epoch"?state.annotations.labels.find(e=>e.task===task.task&&Math.abs(e.start-prediction.start)<1e-6):null;
   text("effective-label",human?t`Manuell: ${className(human.label)} · Modell: ${className(prediction.label)}`:prediction?t("Modellwahrscheinlichkeit"):t("Keine Vorhersage an diesem Zeitpunkt."));
   const probabilities=$("probabilities");probabilities.replaceChildren();
   for(const [label,value] of Object.entries(prediction?.probabilities||{})) {
@@ -526,8 +532,8 @@ function renderContext() {
   $("threshold").value=threshold??.5;$("threshold-reset").disabled=threshold===undefined;
   text("threshold-value",threshold===undefined?t("höchste Klasse"):`${Math.round(threshold*100)} %`);
   $("selection-edit").disabled=state.mutation||!state.selection||!state.tasks.length;
-  text("viewer-status",t`Auswahl: ${timeLabel(state.time)}${task?` · ${taskName(task)}`:""}${human?t(" · manuell korrigiert"):""}`);
-  text("timeline-summary",task?t`${taskName(task)} bei ${timeLabel(state.time)}: ${human?className(human.label):prediction?className(prediction.label):t("keine Vorhersage")}`:t("Keine Ergebnisspuren verfügbar."));
+  text("viewer-status",t`Auswahl: ${timeLabel(state.time)}${task?` · ${trackName(task)}`:""}${human?t(" · manuell korrigiert"):""}`);
+  text("timeline-summary",task?t`${trackName(task)} bei ${timeLabel(state.time)}: ${human?className(human.label):prediction?className(prediction.label):t("keine Vorhersage")}`:t("Keine Ergebnisspuren verfügbar."));
 }
 // Patient fields only as the EDF states them; the sex code is shown as written, not interpreted.
 function studyMeta(session) {
@@ -610,7 +616,7 @@ function openSelectionMenu({task=state.taskId,time=state.time,target=null,x,y}) 
   }
   const selection=state.selection;if(!selection)return;
   const spec=state.tasks.find(t=>t.id===selection.task);
-  text("selection-menu-summary",`${spec?taskName(spec):t("Auswahl")} · ${formatTime(selection.start,true)}–${formatTime(selection.end,true)}`);
+  text("selection-menu-summary",`${spec?trackName(spec):t("Auswahl")} · ${formatTime(selection.start,true)}–${formatTime(selection.end,true)}`);
   text("context-edit",isChange(selection)?t("Änderung bearbeiten"):t("Korrigieren"));
   $("context-edit").disabled=!state.tasks.length;
   const changes=selectedCorrections(selection,spec,state.annotations,modelEvents(selection.task));
@@ -631,7 +637,7 @@ function openCorrection() {
   if(!state.selection||state.mutation||!state.tasks.length)return;
   state.correction={...state.selection};
   const select=$("correction-task");select.replaceChildren();
-  for(const task of state.tasks)select.add(new Option(taskName(task),task.id));
+  for(const task of state.tasks)select.add(new Option(trackName(task),task.id));
   select.value=state.tasks.some(t=>t.id===state.correction.task)?state.correction.task:state.tasks[0].id;
   select.disabled=["event","label","prediction"].includes(state.correction.kind);
   $("correction-start").value=formatTime(state.correction.start,true,3);$("correction-end").value=formatTime(state.correction.end,true,3);
@@ -767,13 +773,14 @@ function watchJob(job) {
     stream.onerror=()=>{stream.close();if(epoch===state.jobEpoch&&!terminal){state.jobStream=null;poll();}};
   } else poll();
 }
-async function startInference(models) {
+async function startInference(models,manual=false) {
   if(!state.session||!models.length)return;
   const id=state.session.id,generation=state.generation,signals=state.session.signals||[];
   let channelMap={};
-  // Ask only when some input has no match; matched models keep the server's own matching.
-  const chosen=models.map(modelId=>state.models.find(model=>model.id===modelId)).filter(Boolean);
-  if(chosen.some(model=>!isMatched(model,signals))) {
+  // Ask when some input has no match or the user wants another mapping; matched models keep the server's own matching.
+  const chosen=models.map(modelId=>state.models.find(model=>model.id===modelId)).filter(Boolean),unmatched=chosen.some(model=>!isMatched(model,signals));
+  if(unmatched||manual) {
+    show("mapping-unmatched",unmatched);
     const request=await openChannelDialog(chosen,signals,model=>`${taskName(model)} · ${model.name}`);
     if(!request||generation!==state.generation)return;
     models=request.models;channelMap=request.channel_map;
@@ -788,18 +795,17 @@ async function startInference(models) {
   }
 }
 function openInferenceDialog() {
-  const container=$("inference-models");container.replaceChildren();const existing=new Set(state.tasks.map(t=>t.id)),seen=new Set();
+  const container=$("inference-models");container.replaceChildren();$("inference-manual").checked=false;const seen=new Set(state.tasks.map(t=>t.task));
   const available=element("details",undefined,"available-signals"),summary=element("summary",t("Vorhandene EDF-Kanäle"));available.append(summary,element("p",(state.session.signals||[]).map(signal=>signal.label).join(", "),"small mono"));container.append(available);
   const updateButton=()=>{$("inference-start").disabled=!container.querySelector("input:checked:not(:disabled)")||Boolean(state.job);};
   for(const model of state.models) {
-    if(existing.has(model.task))continue;
     const row=element("div",undefined,"channel-row inference-model-row"),label=element("label"),input=element("input"),description=element("span",`${taskName(model)} · ${model.name}`);
     input.type="checkbox";input.value=model.id;input.dataset.task=model.task;input.checked=!seen.has(model.task);seen.add(model.task);
     description.append(element("small",t`Benötigte Eingänge: ${model.input_channels.join(", ")}`));
     label.append(input,description);row.append(label);container.append(row);
-    input.addEventListener("change",()=>{if(input.checked)for(const other of container.querySelectorAll("input"))if(other!==input&&other.dataset.task===input.dataset.task)other.checked=false;updateButton();});
+    input.addEventListener("change",updateButton);
   }
-  if(!container.querySelector("input"))container.append(element("p",t("Für alle verfügbaren Aufgaben liegen bereits Ergebnisse vor, oder auf diesem Server sind keine Modelle eingerichtet."),"muted"));
+  if(!container.querySelector("input"))container.append(element("p",t("Auf diesem Server sind keine Modelle eingerichtet."),"muted"));
   updateButton();if(!$("inference-dialog").open)$("inference-dialog").showModal();
 }
 async function importWorkspace(file) {
@@ -924,7 +930,7 @@ function refreshLanguage() {
     }
     if ($("correction-dialog").open && !state.mutation) {
       const taskId = $("correction-task").value, label = $("correction-label").value;
-      $("correction-task").replaceChildren(...state.tasks.map(task => new Option(taskName(task),task.id)));
+      $("correction-task").replaceChildren(...state.tasks.map(task => new Option(trackName(task),task.id)));
       $("correction-task").value = taskId; updateCorrectionClasses(); $("correction-label").value = label;
       updateCorrectionPreview();
     }
@@ -986,7 +992,7 @@ bind("channels-open",()=>{
 });
 bind("channels-apply",()=>{const channels=state.channelDraft.filter(s=>s.checked).map(s=>s.signal.id);if(!channels.length)throw new Error(t("Mindestens einen Kanal auswählen."));state.channels=channels;state.plotLoaded=false;$("channels-dialog").close();show("plot-loading");rememberSession();requestPlot();});
 bind("infer-open",openInferenceDialog);
-bind("inference-start",async()=>{const models=[...$("inference-models").querySelectorAll("input:checked")].map(input=>input.value);if(!models.length)throw new Error(t("Mindestens ein Modell auswählen."));$("inference-dialog").close();await startInference(models);});
+bind("inference-start",async()=>{const models=[...$("inference-models").querySelectorAll("input:checked")].map(input=>input.value);if(!models.length)throw new Error(t("Mindestens ein Modell auswählen."));$("inference-dialog").close();await startInference(models,$("inference-manual").checked);});
 bind("cancel-job",async()=>{if(state.job){await api(`/api/v1/jobs/${encodeURIComponent(state.job.id)}/cancel`,{method:"POST"});$("cancel-job").disabled=true;}});
 bind("export-open",()=>openExport());bind("workspace-export",()=>openExport(true));bind("export-start",startExport);
 $("export-mode").addEventListener("change",configureExport);

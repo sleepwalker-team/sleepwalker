@@ -67,12 +67,13 @@ class WorkspaceManifest(WorkspaceDocument):
     created_with: Text
     source_files: list[Text] = Field(min_length=1)
     prediction_files: dict[Text, Text]
-    models: list[WorkspaceModel]
     checksums: dict[Text, Text]
 
 
 class WorkspaceTask(WorkspaceDocument):
+    id: Text
     model_id: Text
+    model: WorkspaceModel | None = None
     task: Text
     kind: PredictionKind
     classes: list[Text] = Field(min_length=1)
@@ -246,6 +247,8 @@ class WorkspaceImportService:
             check_cancelled()
             edf = read_study(workspace.sources)
             results = [restore_prediction(task, session.id, check_cancelled) for task in workspace.tasks]
+            if len({result.id for result in results}) != len(results):
+                raise InvalidWorkspaceError("Workspace contains duplicate prediction IDs.")
             for result in results:
                 check_cancelled()
                 intervals(result, edf["start"])
@@ -253,12 +256,12 @@ class WorkspaceImportService:
             edits = restore_edits(workspace, results, session.id, edf, check_cancelled)
             check_cancelled()
             report_progress(JobPhase.IMPORTING, 0.8, "Restoring workspace data")
-            self.prediction_store.add_many(results)
+            for result in results:
+                self.prediction_store.add(result)
             for edit in edits:
                 self.annotation_service.add(edit)
 
             session.source_files, session.edf = workspace.sources, edf
-            session.model_provenance = [model.model_dump(mode="json", exclude_none=True) for model in workspace.manifest.models]
             bundle_path.unlink()
             # Renew before the job becomes terminal, so expiry cleanup cannot
             # discard an import that took longer than the original session TTL.
@@ -282,7 +285,6 @@ class WorkspaceImportService:
             self.annotation_service.delete_session(session.id)
             session.source_files = []
             session.edf = None
-            session.model_provenance = []
             session.state = SessionState.FAILED
 
 
@@ -309,15 +311,18 @@ def restore_prediction(task: WorkspaceTask, session_id: str, check_cancelled: Ca
         rows.append(row)
 
     columns = ["time", *(f"prob__{label}" for label in task.classes)]
-    return PredictionResult(session_id=session_id, model_id=task.model_id, task=task.task, classes=tuple(task.classes), resolution=task.resolution, kind=task.kind, frame=pd.DataFrame(rows, columns=columns))
+    model = task.model.model_dump(mode="json", exclude_none=True) if task.model else {}
+    return PredictionResult(session_id=session_id, model_id=task.model_id, task=task.task, classes=tuple(task.classes), resolution=task.resolution, kind=task.kind, frame=pd.DataFrame(rows, columns=columns), model=model, id=task.id)
 
 
 def restore_edits(workspace: LoadedWorkspace, results: list[PredictionResult], session_id: str, edf: dict, check_cancelled: CancellationCheck) -> list[AnnotationEdit]:
     """Replay the edit history through the same rules as the API; IDs are new, timestamps are kept."""
     if len({edit.id for edit in workspace.edits}) != len(workspace.edits):
         raise InvalidWorkspaceError("Workspace contains duplicate annotation edits.")
-    tasks = {result.task: result for result in results}
-    model_event_ids = {result.task: set(model_events(result, edf["start"])["id"]) for result in results}
+    tasks: dict[str, list[PredictionResult]] = {}
+    for result in results:
+        tasks.setdefault(result.task, []).append(result)
+    model_event_ids = {task: {event_id for result in group for event_id in model_events(result, edf["start"])["id"]} for task, group in tasks.items()}
     replay = AnnotationService()
     edit_ids, event_ids, created = {}, {}, {}
     for edit in workspace.edits:
@@ -325,10 +330,10 @@ def restore_edits(workspace: LoadedWorkspace, results: list[PredictionResult], s
         if edit.operation == AnnotationOperation.REVERT:
             restored = replay.revert(session_id, edit_ids.get(edit.reverted_edit_id))
         else:
-            task = tasks.get(edit.task)
-            if task is None:
+            group = tasks.get(edit.task)
+            if group is None:
                 raise InvalidWorkspaceError("Workspace annotation refers to an unknown task.")
-            restored = replay.record(session_id, edit.operation, task, duration=edf["duration_s"], recording_start=edf["start"], model_event_ids=model_event_ids[task.task], start=edit.start, end=edit.end, label=edit.label, event_id=event_ids.get(edit.event_id, edit.event_id))
+            restored = replay.record(session_id, edit.operation, group, duration=edf["duration_s"], recording_start=edf["start"], model_event_ids=model_event_ids[edit.task], start=edit.start, end=edit.end, label=edit.label, event_id=event_ids.get(edit.event_id, edit.event_id))
             if edit.operation == AnnotationOperation.ADD_EVENT:
                 event_ids[edit.event_id] = restored.event_id
         edit_ids[edit.id] = restored.id

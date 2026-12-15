@@ -42,11 +42,11 @@ All paths start with `/api/v1`, except `/health`.
 | `GET /models` | List available models | 200 |
 | `GET /models/{id}` | One model | 200 |
 | `POST /sessions` | Upload a study (`files`, multipart) | 201 session |
-| `GET /sessions/{id}` | Session state, recording metadata, tasks | 200 |
+| `GET /sessions/{id}` | Session state, recording metadata, predictions (one per model run) | 200 |
 | `DELETE /sessions/{id}` | Cancel its jobs and delete all its data | 204 |
 | `POST /sessions/{id}/inference` | Start models: `{"models": ["id"], "channel_map": {...}}` | 202 job |
-| `GET /sessions/{id}/predictions/{task}?start=&end=&max_points=&corrected=` | One task's predictions in a time window | 200 |
-| `GET /sessions/{id}/predictions?time=` | Every task's prediction at one time | 200 |
+| `GET /sessions/{id}/predictions/{prediction_id}?start=&end=&max_points=&corrected=` | One prediction in a time window | 200 |
+| `GET /sessions/{id}/predictions?time=` | Every prediction's interval at one time | 200 |
 | `GET /sessions/{id}/signals` | Signals of the recording and their metadata | 200 |
 | `GET /sessions/{id}/signals/{signal}?start=&end=&max_points=` | Reduced signal data | 200 |
 | `GET /sessions/{id}/corrections` | Edit history and corrections in effect | 200 |
@@ -186,9 +186,10 @@ Request and result travel as JSON and CSV through a private temporary directory
 that is removed even after a forced kill. Each model's result is published as soon
 as it is done. If a model fails, the others still run; the job then fails with the
 first error and lists all failed models in `details.failed_models`, so a client can
-start just those again. A session holds one prediction per task: a model whose task
-already has predictions is rejected with `MODEL_INCOMPATIBLE` (see
-[Open points](#open-points)). Inference jobs run one at a time in order of arrival, in a queue of their
+start just those again. Every model run becomes its own prediction with an ID
+(`pred_<uuid>`) and `model`: the model's ID, name, task, classes, `version` (SHA-256 of
+the weights) and any channel map. Several models of one task, or the same model twice
+(e.g. with another channel map), stand side by side. Inference jobs run one at a time in order of arrival, in a queue of their
 own (`app.state.inference_queue`); the others stay `queued` and hold no thread the API
 needs for other requests. Cancelling a queued job takes effect when it is its turn. The
 worker's traceback goes to the server log, never to clients.
@@ -217,9 +218,9 @@ derivations are a clinical decision; the API only applies what the client chose.
   exclusive, length = the task's `resolution`. A record looks like
   `{"start": 30.0, "end": 60.0, "label": "n1", "probabilities": {"wake": 0.2, "n1": 0.8}}`;
   `label` is the most likely class.
-- **A window** `start`/`end` in `GET .../predictions/{task}` returns every interval that
+- **A window** `start`/`end` in `GET .../predictions/{prediction_id}` returns every interval that
   overlaps it, including intervals cut by its edges. `GET .../predictions?time=t`
-  returns, per task, the interval with `start <= t < end`, or `null`.
+  returns, per prediction ID, the interval with `start <= t < end`, or `null`.
 - **`max_points`** (2–100,000, default 2000) caps `predictions`. Beyond it, consecutive
   intervals are merged into equal groups that keep each class's highest probability,
   so short peaks stay visible; `downsampled` is then true. Merging never spans a gap
@@ -256,13 +257,18 @@ Corrections never change model output; they are appended as edits.
 `GET .../corrections` returns `edits` (full history), `labels` (the latest active
 `set_label` per task and start), `events` (active human events) and `deleted_events`.
 
+Corrections belong to a task, not to one prediction: the request names the `task`,
+and a correction shows up in every prediction of that task. Only `delete_event` of a
+model event hits one prediction, because the event ID `model:<prediction_id>:<ms>`
+names it.
+
 - `set_label` applies to `epoch` tasks. `start` must be the start of an existing
-  prediction interval, within 1 µs. It is not a multiple of the resolution: a
+  prediction interval of the task, within 1 µs. It is not a multiple of the resolution: a
   desaturation interval `[35, 45]` is corrected with `start: 35`.
 - `add_event` and `delete_event` apply to `event` tasks.
 - `revert` undoes any edit except another `revert`.
 
-`GET .../predictions/{task}?corrected=true` and the JSON export (with `corrections`)
+`GET .../predictions/{prediction_id}?corrected=true` and the JSON export (with `corrections`)
 also return `corrected`: the model output with all active edits applied. For `epoch`
 tasks one entry per epoch, for `event` tasks the remaining model events plus human
 events. Each entry is an interval record with `source` (`model` or `human`); human
@@ -286,15 +292,15 @@ resamples it itself (`ui/figures.py`), so the server holds no plot state.
 
 - `{"mode": "results", "include": {...}}` writes a JSON result document.
   `include` selects `predictions`, `probabilities`, `corrections` and `metadata`.
-  `metadata` also adds `models`: the models behind the predictions, with `version`
-  (SHA-256 of the weights) and any channel map. `GET /sessions/{id}` returns the same list.
+  Each entry of `predictions` carries its `id` and `model`; `metadata` also adds
+  `models`, the same `model` entries as a list.
 - `{"mode": "workspace"}` writes `<id>.sleepwalker.zip`,
   which `POST /sessions/import` can restore:
 
 ```text
-manifest.json           format version, models (incl. version and channel map), file lists, SHA-256 of all files
+manifest.json           format version, file lists (predictions by ID), SHA-256 of all files
 study/source/<file>     the original study files
-predictions/0000.json   one document per task
+predictions/0000.json   one document per prediction, with its ID and model
 annotations/edits.json  all correction edits in order
 ```
 
@@ -316,8 +322,9 @@ and on startup leftover session folders from an earlier run are removed.
 ```bash
 python -m pytest tests/server ui/tests/test_*.py
 
-# UI modules; needs Node.js, which the cluster does not have
-for test in ui/tests/test_*.mjs; do node "$test"; done
+# UI modules; on the cluster with the Node.js that ships with Playwright
+NODE=$(python -c "import os, playwright; print(os.path.join(os.path.dirname(playwright.__file__), 'driver', 'node'))")
+for test in ui/tests/test_*.mjs; do "$NODE" "$test"; done
 
 # Also runs the real models on synthetic EDFs:
 python -m pytest tests/server/test_real_models.py --inference-models src/sleepwalker/server/models
@@ -350,12 +357,8 @@ What is not done yet, roughly in order of importance for running this with patie
 - **Memory of the API process.** The API imports torch (about 400 MB) only because
   `inference/catalog.py` takes `FORMAT_VERSION` from `sleepwalker.deployment.package`.
   Fixing that means a change in the framework.
-- **Predictions per model.** Predictions are stored per task, so a session holds one
-  model per task and models cannot be compared. Planned: a prediction ID per model run
-  (the same model may run several times, e.g. with another channel map), endpoints and
-  workspace format keyed by that ID, corrections still per task, and one UI track per
-  prediction, grouped by task. A row marking epochs where the models of a task disagree
-  is a possible follow-up.
+- **Comparing models.** Predictions of several models of a task appear as separate
+  UI tracks. A row marking epochs where they disagree is a possible follow-up.
 - **UI.** `starlette.middleware.wsgi` is deprecated
   and should be replaced by `a2wsgi`. The browser test app (`ui/tests/browser_app.py`)
   reaches the API in the same process, so job events arrive only at the end there.

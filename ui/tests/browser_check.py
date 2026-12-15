@@ -6,6 +6,8 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright, expect
 
+from ui.plots import POINTS_PER_CHANNEL
+
 EDF = Path(__file__).resolve().parents[2] / "tests" / "data" / "signals_01.edf"
 
 
@@ -80,7 +82,8 @@ def main():
         # Verify model output remains unchanged, not merely the displayed label.
         saved = json.loads(page.evaluate("sessionStorage.getItem('sleepwalker.session')"))
         session_id = saved["id"]
-        original = context.request.get(f"{args.url}/api/v1/sessions/{session_id}/predictions/sleep?start=0&end=30").json()
+        sleep = next(prediction["id"] for prediction in context.request.get(f"{args.url}/api/v1/sessions/{session_id}").json()["predictions"] if prediction["task"] == "sleep")
+        original = context.request.get(f"{args.url}/api/v1/sessions/{session_id}/predictions/{sleep}?start=0&end=30").json()
         assert original["predictions"][0]["label"] == "n2"
         page.locator("#history button").filter(has_text="Rückgängig").first.click()
         expect(page.locator("#effective-label")).to_have_text("Modellwahrscheinlichkeit")
@@ -90,7 +93,7 @@ def main():
         plot_frame.evaluate("Plotly.relayout(document.querySelector('.js-plotly-plot'), {'xaxis.range[0]':40,'xaxis.range[1]':70})")
         expect(page.locator("#range-label")).to_have_text("00:00:40 – 00:01:10")
         sample_count = plot_frame.evaluate("document.querySelector('.js-plotly-plot').data[0].x.length")
-        assert sample_count <= 6000
+        assert sample_count <= POINTS_PER_CHANNEL
 
         page.locator("#channels-open").click()
         page.locator("#channel-list input").nth(1).uncheck()
@@ -99,7 +102,7 @@ def main():
         plot_frame.wait_for_function("document.querySelector('.js-plotly-plot')?.data?.length === 1")
 
         # Event tasks support separate human intervals.
-        page.locator("#task-rows [data-task=arousal]").click()
+        page.locator("#task-rows [data-task]", has_text="Arousal").click()
         x,y=timeline_point(45,1,(40,70))
         end_x,_=timeline_point(49,1,(40,70))
         page.mouse.move(x,y);page.mouse.down();page.mouse.move(end_x,y,steps=8);page.mouse.up()
@@ -118,7 +121,7 @@ def main():
         expect(page.locator("#notice-text")).to_have_text("Änderung gelöscht.")
         assert not context.request.get(f"{args.url}/api/v1/sessions/{session_id}/corrections").json()["events"]
 
-        page.locator("#task-rows [data-task=desaturation]").click()
+        page.locator("#task-rows [data-task]", has_text="Desaturation").click()
         expect(page.locator("#prediction-confidence")).not_to_have_text("")
 
         # Full workspace download and import preserve predictions and history.

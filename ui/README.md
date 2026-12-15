@@ -61,9 +61,17 @@ python -m ui --port 6017                   # Browser: http://localhost:6017/ui/
 
 ## Using the UI
 
+| Start page | Viewer |
+| --- | --- |
+| ![Start page with server and model selection](screenshots/entry.png) | ![Viewer with two runs of the sleep model, a corrected epoch and two event tasks](screenshots/viewer.png) |
+| **Correction dialog** | **Channel mapping** |
+| ![Correcting one sleep epoch](screenshots/correction.png) | ![Second run of the sleep model with EEG mapped to EOG by hand](screenshots/channel-mapping.png) |
+
+The screenshots show the browser test instance (`python -m ui.tests.browser_app`) with its deterministic test models.
+
 - At startup, the UI checks the current instance. Enter additional server addresses in the server form. Only these server profiles are saved persistently in the browser.
-- Select an EDF file and choose whether to open it without inference or run inference after upload. If multiple models support the same task, select one per task. In the viewer, use **Models…** to run additional tasks that have no predictions yet. Existing tasks are never overwritten.
-- The model selector lists the required inputs. The UI uses the same naming rules as the server, based on `channel_aliases` from `GET /models`. If it cannot match all inputs for a selected model, the **Channel mapping** dialog opens before inference starts.
+- Select an EDF file and choose whether to open it without inference or run inference after upload. You can select several models of the same task. In the viewer, use **Models…** to run more models, or the same model again, for example with another channel mapping. Each model run gets its own track, named after the task and the model, with (2), (3) … for repeated runs. Existing tracks are never overwritten.
+- The model selector lists the required inputs. The UI uses the same naming rules as the server, based on `channel_aliases` from `GET /models`. If it cannot match all inputs for a selected model, the **Channel mapping** dialog opens before inference starts. To run a model with another mapping, for example a second time with a different EEG derivation, check **Map channels by hand** in **Models…**; the dialog then always opens, with the automatic matches preset.
 
   Model inputs appear on the left and EDF channels on the right. Lines in each model's color connect matching pairs. Solid lines indicate automatic matches and dashed lines indicate manual connections. The UI suggests matches for names that differ only in case or spacing. It sends these suggestions to the API as `channel_map`, just like manual connections.
 
@@ -72,14 +80,14 @@ python -m ui --port 6017                   # Browser: http://localhost:6017/ui/
   The UI sends a `channel_map` for each model with manual connections. Other models use the server's mapping. A qualified clinician must review any differences in signal derivations. Sleepwalker's inference worker checks whether the channels match. If a signal is missing, only the affected model fails. The other models continue, and the error message identifies the missing input. Changing which channels appear in the plot has no effect on model inputs.
 - Use **Channels…** to select and reorder channels. The existing resampler loads only the selected channels.
 - Drag in the signal plot to select an interval. **Select** is the default mouse tool. Switch to **Pan** to move along the time axis. Use the mouse wheel to zoom. The tracks below share the same time range. Navigation affects only the time axis. Amplitude axes stay locked while you drag or zoom. Use the left and right arrow keys to shift the visible window. Each channel's time axis runs from zero to the end of the recording. Zooming out stops at the full recording, and panning to either edge preserves the window width. The UI resets these limits when you change the EDF file or the visible channels.
-- Click a class segment to select it and display an outline. You can also drag directly in a prediction track to select an interval. Right-click the selection to open the correction and editing menu, or choose **Edit selection…** to open the dialog. As elsewhere in the UI, start and end times show elapsed time since the recording began (`HH:MM:SS`, with a decimal point for fractional seconds). When the timeline has focus, press **Shift+F10** to open the context menu. Click a task name to expand its individual class tracks. Use the up and down arrow keys on the focused timeline or the details panel to select a task.
+- Click a class segment to select it and display an outline. You can also drag directly in a prediction track to select an interval. Right-click the selection to open the correction and editing menu, or choose **Edit selection…** to open the dialog. As elsewhere in the UI, start and end times show elapsed time since the recording began (`HH:MM:SS`, with a decimal point for fractional seconds). When the timeline has focus, press **Shift+F10** to open the context menu. Click a track name to expand its individual class tracks. Use the up and down arrow keys on the focused timeline or the details panel to select a track.
 - Predictions follow the API's `kind` and `resolution` fields. Sleep staging uses epochs. Arousal, respiration, and desaturation use events. Gaps indicate missing predictions and carry no negative class label.
 - Tracks use thin gray baselines in place of background bars. Active classes appear as solid, flat segments. W is yellow, N1 light blue, N2 blue, N3 purple, REM magenta, arousal orange, apnea red, and desaturation turquoise. Negative classes have no color fill. Class names and a compact legend supplement the colors. Reordering tasks preserves the colors.
-- In the dialog, set the task, start time, end time, and class, then select **Save**. For epoch-based tasks, corrections apply to every complete epoch that overlaps the selection. The dialog shows the actual epoch boundaries and count before you save. For event-based tasks, you define the boundaries of manually annotated events.
+- In the dialog, set the task, start time, end time, and class, then select **Save**. For epoch-based tasks, corrections apply to every complete epoch that overlaps the selection. The dialog shows the actual epoch boundaries and count before you save. For event-based tasks, you define the boundaries of manually annotated events. Corrections belong to the task, so they appear on every track of that task.
 
   A small **M** marks corrected classes in the track. A black outline indicates the current selection. The outline is dashed for intervals. The details panel still shows the original model prediction and its probabilities. The former correction form in the right panel has been removed.
 - Click your edits directly and use the context menu to edit or delete them. Deleting a class correction reverses that specific change, revealing any earlier correction for the same epoch. The history still supports **Undo**. When you edit an event, the UI saves the replacement first and then deletes the old event. If deletion fails, it rolls back the replacement. The UI saves multiple epochs through separate calls to the existing API. If some calls fail, the dialog stays open and reports how many epochs were saved. The context menu for a selected interval also lets you undo multiple class corrections within it at once. This action deletes manually added events only if they fall entirely within the selection.
-- Use **Delete event** (`delete_event`) to hide a model-generated event. Its boundaries cannot be changed. **Delete prediction** is disabled and explains this restriction. Corrections are stored separately, leaving the original model results intact. The API has no general redo operation.
+- Use **Delete event** (`delete_event`) to hide a model-generated event on its own track only. Its boundaries cannot be changed. **Delete prediction** is disabled and explains this restriction. Corrections are stored separately, leaving the original model results intact. The API has no general redo operation.
 - **Export** creates a JSON file with the components you select or a complete `.sleepwalker.zip` workspace containing the EDF file, results, metadata, and history. You can reopen a workspace from the start page. Downloads come directly from the export endpoint, so the browser does not need to load large files into a Blob.
 - **Close…** lets you save, keep the temporary session, or explicitly delete it. **Return to start page and keep session** leaves the viewer and keeps the recording on the server.
 - **F5** automatically reopens the same session. The URL includes the session ID as `/ui/?session=…`. You can open this link in another tab. The UI restores the time window, channel selection, time cursor position, selected task, expanded tracks, and mouse tool. It reconnects to known running jobs and imports a legacy session reference from the previous GUI on first load.
@@ -110,10 +118,11 @@ python -m pip install pytest
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest ui/tests/test_*.py -q
 ```
 
-You can also test the JavaScript logic with Node.js. Run these tests locally because Node.js is unavailable on the cluster.
+You can also test the JavaScript logic with Node.js. The cluster has no system Node.js, but Playwright ships one:
 
 ```bash
-for test in ui/tests/test_*.mjs; do node "$test"; done
+NODE=$(python -c "import os, playwright; print(os.path.join(os.path.dirname(playwright.__file__), 'driver', 'node'))")
+for test in ui/tests/test_*.mjs; do "$NODE" "$test"; done
 ```
 
 The integration tests cover API forwarding, real EDF uploads and workspace imports with local copies, resampling during zoom, tab isolation, channel changes, rejection of stale commands, and cleanup of inactive views.
@@ -132,13 +141,22 @@ python -m ui.tests.browser_corrections_check --url http://localhost:6019
 python -m ui.tests.browser_sessions_check --url http://localhost:6019
 ```
 
+On the cluster, Chromium lacks a few system libraries. Without root, unpack them into any directory and put it on `LD_LIBRARY_PATH`:
+
+```bash
+mkdir -p ~/chromium-libs && cd ~/chromium-libs
+apt-get download libnss3 libnspr4 libgbm1 libdrm2 libwayland-server0 libxcb-randr0
+for deb in *.deb; do dpkg -x "$deb" .; done
+export LD_LIBRARY_PATH=~/chromium-libs/usr/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH
+```
+
 The browser test instance uses only the EDF test file and explicitly configured deterministic test models. These models exercise GUI workflows and have no medical purpose. The UI starts without test models during normal use.
 
 The integration uses [Dash clientside callbacks](https://dash.plotly.com/clientside-callbacks) and [plotly-resampler](https://github.com/predict-idlab/plotly-resampler).
 
-**Test status after the UI and API were separated (December 2026)**
+**Test status (December 2026)**
 
-The Python tests in `ui/tests/` pass. The browser and JavaScript tests have not been rerun since the split because the cluster has neither Node.js nor Playwright browsers.
+The Python and JavaScript tests in `ui/tests/` pass, and so do all browser checks except `browser_bounds_check`: after "Go to 00:09:30" the plot does end at 690 s, but its `wait_for_function` times out; the cause is still open.
 
 ### Signal navigation
 

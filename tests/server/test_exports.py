@@ -2,6 +2,7 @@ import hashlib
 import json
 import shutil
 import stat
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from io import BytesIO
@@ -60,7 +61,7 @@ def ready_session(service: SessionService):
 
 def test_builds_portable_result_payload_with_predictions_and_annotations() -> None:
     predictions, annotations = PredictionStore(), AnnotationService()
-    predictions.add(sleep_result())
+    predictions.add(replace(sleep_result(), model={"id": "sleep-model", "version": "sha256:abc"}))
     edit = annotations.set_label("sess-test", "sleep_stage", 0.0, "n1")
     payload = ExportService(None, predictions, annotations, clock=lambda: datetime(2025, 1, 2, 12, 0, tzinfo=timezone.utc)).build_payload(session())
 
@@ -69,8 +70,10 @@ def test_builds_portable_result_payload_with_predictions_and_annotations() -> No
         "id": "sess-test", "created_at": "2025-01-01T00:00:00Z", "expires_at": "2025-01-01T02:00:00Z", "duration": 60.0,
         "recording_start": "2025-01-01T00:00:00", "patient": {}, "signals": [{"id": "EEG", "label": "EEG", "unit": "uV", "sample_rate": 200.0}],
     }
-    assert payload["tasks"] == [{
-        "model_id": "sleep-model", "task": "sleep_stage", "kind": "epoch", "classes": ["wake", "n1"], "resolution": 30.0,
+    result = predictions.list_for_session("sess-test")[0]
+    assert payload["models"] == [{"id": "sleep-model", "version": "sha256:abc"}]
+    assert payload["predictions"] == [{
+        "id": result.id, "model_id": "sleep-model", "model": {"id": "sleep-model", "version": "sha256:abc"}, "task": "sleep_stage", "kind": "epoch", "classes": ["wake", "n1"], "resolution": 30.0,
         "predictions": [{"start": 0.0, "end": 30.0, "label": "wake", "probabilities": {"wake": 0.8, "n1": 0.2}}],
         "corrected": [{"start": 0.0, "end": 30.0, "label": "n1", "source": "human"}],
     }]
@@ -82,7 +85,7 @@ def test_result_payload_can_omit_probabilities_and_sections() -> None:
     predictions.add(sleep_result(model_id="arousal-model", task="arousal", classes=("no_arousal", "arousal"), probabilities=(0.1, 0.9)))
     service = ExportService(None, predictions, AnnotationService())
 
-    task = service.build_payload(session(), ResultExportOptions(probabilities=False))["tasks"][0]
+    task = service.build_payload(session(), ResultExportOptions(probabilities=False))["predictions"][0]
     assert task["predictions"] == [{"start": 0.0, "end": 30.0, "label": "arousal"}]
     assert task["corrected"] == [{"start": 0.0, "end": 30.0, "label": "arousal", "source": "model"}]
     assert set(service.build_payload(session(), ResultExportOptions(predictions=False, corrections=False, metadata=False))) == {"format", "version", "exported_at"}
@@ -108,8 +111,9 @@ def test_workspace_contains_sources_results_history_and_checksums(tmp_path, kind
     source = tmp_path / "record.edf"
     source.write_bytes(b"original study bytes")
     current = session(source)
-    current.model_provenance.append(ModelInfo(id="sleep-model", name="Sleep Stage Model", task="sleep_stage", classes=("wake", "n1"), input_channels=("eeg",), output_resolution=30.0, output_kind=kind, package_path=tmp_path / "sleep-model.swmodel").provenance())
-    service.prediction_store.add(sleep_result(kind=kind))
+    model = ModelInfo(id="sleep-model", name="Sleep Stage Model", task="sleep_stage", classes=("wake", "n1"), input_channels=("eeg",), output_resolution=30.0, output_kind=kind, package_path=tmp_path / "sleep-model.swmodel").provenance()
+    result = replace(sleep_result(kind=kind), model=model)
+    service.prediction_store.add(result)
     annotations = service.annotation_service
     edit = annotations.set_label(current.id, "sleep_stage", 0.0, "n1")
     reverted = annotations.revert(current.id, edit.id)
@@ -122,26 +126,24 @@ def test_workspace_contains_sources_results_history_and_checksums(tmp_path, kind
         manifest = json.loads(archive.read("manifest.json"))
         assert (manifest["format"], manifest["format_version"]) == ("sleepwalker", 2)
         assert manifest["source_files"] == ["study/source/record.edf"]
-        assert manifest["prediction_files"] == {"sleep_stage": "predictions/0000.json"}
+        assert manifest["prediction_files"] == {result.id: "predictions/0000.json"} and "models" not in manifest
         assert set(manifest["checksums"]) == set(archive.namelist()) - {"manifest.json"}
         for name, checksum in manifest["checksums"].items():
             assert hashlib.sha256(archive.read(name)).hexdigest() == checksum
         assert archive.read("study/source/record.edf") == source.read_bytes()
 
         task = json.loads(archive.read("predictions/0000.json"))
-        assert (task["kind"], task["model_id"]) == (kind.value, "sleep-model")
+        assert (task["id"], task["kind"], task["model_id"]) == (result.id, kind.value, "sleep-model")
         assert task["predictions"][0]["probabilities"] == {"wake": 0.8, "n1": 0.2}
         assert "events" not in task and "corrected" not in task
         edits = json.loads(archive.read("annotations/edits.json"))
         assert [item["id"] for item in edits] == [edit.id, reverted.id] and edits[1]["reverted_edit_id"] == edit.id
-        model = manifest["models"][0]
-        assert (model["id"], model["name"], model["input_channels"]) == ("sleep-model", "Sleep Stage Model", ["eeg"])
-        assert "package_path" not in model
+        assert task["model"] == model and "package_path" not in task["model"]
 
     payload = service.build_payload(current)
-    assert ("events" in payload["tasks"][0]) == (kind == PredictionKind.EVENT) and "corrected" in payload["tasks"][0]
-    assert payload["models"] == current.model_provenance
-    assert "corrected" not in service.build_payload(current, ResultExportOptions(corrections=False))["tasks"][0]
+    assert ("events" in payload["predictions"][0]) == (kind == PredictionKind.EVENT) and "corrected" in payload["predictions"][0]
+    assert payload["models"] == [model]
+    assert "corrected" not in service.build_payload(current, ResultExportOptions(corrections=False))["predictions"][0]
     assert "models" not in service.build_payload(current, ResultExportOptions(metadata=False))
 
 
@@ -204,7 +206,7 @@ def test_result_export_lifecycle_and_download(tmp_path) -> None:
     assert status.json()["state"] == "ready" and status.json()["size"] > 0
     assert download.status_code == 200 and download.headers["content-type"] == "application/json"
     body = download.json()
-    assert (body["format"], body["session"]["id"], body["tasks"], body["corrections"]) == ("sleepwalker-results", current.id, [], [])
+    assert (body["format"], body["session"]["id"], body["predictions"], body["corrections"]) == ("sleepwalker-results", current.id, [], [])
 
 
 def test_workspace_download_and_session_delete(tmp_path) -> None:
@@ -261,17 +263,21 @@ def test_export_endpoints_reject_unknown_or_busy_targets() -> None:
 
 # Workspace import
 
-def bundle(tmp_path, kind=PredictionKind.EPOCH, *, epoch_start=0.0, epoch_resolution=30.0, model_event=None, redo=False):
+def bundle(tmp_path, kind=PredictionKind.EPOCH, *, epoch_start=0.0, epoch_resolution=30.0, model_event=None, redo=False, runs=1):
     storage = TemporaryStorage(tmp_path / "export")
     app = create_app(temporary_storage=storage)
     current = app.state.session_service.create([])
     current.state, current.source_files = SessionState.READY, [DATA_DIR / "signals_01.edf"]
     current.edf = read_study(current.source_files)
     task = "sleep_stage" if kind == PredictionKind.EPOCH else "arousal"
-    app.state.prediction_store.add(PredictionResult(
-        session_id=current.id, model_id="model-test", task=task, classes=("negative", "positive"), resolution=epoch_resolution if kind == PredictionKind.EPOCH else 1.0, kind=kind,
-        frame=pd.DataFrame({"time": [epoch_start + epoch_resolution / 2], "prob__negative": [0.1], "prob__positive": [0.9]}),
-    ))
+    resolution = epoch_resolution if kind == PredictionKind.EPOCH else 1.0
+    model = {"id": "model-test", "name": "Model test", "task": task, "classes": ["negative", "positive"], "output_kind": kind.value, "output_resolution": resolution, "version": "sha256:abc"}
+    # Prediction IDs are named after the task, so tests can name model events; further runs of the same model get a suffix.
+    for run in range(runs):
+        app.state.prediction_store.add(PredictionResult(
+            session_id=current.id, model_id="model-test", task=task, classes=("negative", "positive"), resolution=resolution, kind=kind, model=model, id=task if run == 0 else f"{task}-{run + 1}",
+            frame=pd.DataFrame({"time": [epoch_start + epoch_resolution / 2], "prob__negative": [0.1], "prob__positive": [0.9]}),
+        ))
     annotations = app.state.annotation_service
     if kind == PredictionKind.EPOCH:
         edit = annotations.set_label(current.id, task, epoch_start, "negative")
@@ -338,9 +344,9 @@ def imported(tmp_path, workspace):
     return app, current, job
 
 
-def without_human_ids(tasks):
+def without_human_ids(predictions):
     """Human event IDs are reassigned on import."""
-    return [{**task, "corrected": [{k: v for k, v in e.items() if k != "id" or e["source"] == "model"} for e in task["corrected"]]} for task in tasks]
+    return [{**task, "corrected": [{k: v for k, v in e.items() if k != "id" or e["source"] == "model"} for e in task["corrected"]]} for task in predictions]
 
 
 @pytest.mark.parametrize("kind", list(PredictionKind))
@@ -355,7 +361,7 @@ def test_workspace_round_trip_restores_results_and_remaps_annotation_references(
     assert current.source_files[0].read_bytes() == original.source_files[0].read_bytes()
     assert not path.exists()
     restored = app.state.export_service.build_payload(current)
-    assert without_human_ids(restored["tasks"]) == without_human_ids(payload["tasks"])
+    assert without_human_ids(restored["predictions"]) == without_human_ids(payload["predictions"])
     edits = restored["corrections"]
     assert {edit["id"] for edit in payload["corrections"]}.isdisjoint(edit["id"] for edit in edits)
     assert {edit["session_id"] for edit in edits} == {current.id}
@@ -385,7 +391,7 @@ def test_workspace_round_trip_preserves_shifted_epoch_edits(tmp_path, start, res
     app, current, job = imported(tmp_path, workspace)
     assert job.state == JobState.SUCCEEDED, job.error
     restored = app.state.export_service.build_payload(current)
-    assert without_human_ids(restored["tasks"]) == without_human_ids(payload["tasks"])
+    assert without_human_ids(restored["predictions"]) == without_human_ids(payload["predictions"])
     assert [edit["start"] for edit in restored["corrections"] if edit["operation"] == "set_label"] == [start]
     assert app.state.annotation_service.snapshot(current.id).labels == []
 
@@ -476,19 +482,30 @@ def test_empty_workspace_restores_study_without_models_or_annotations(tmp_path):
     def change(contents):
         contents.pop("predictions/0000.json")
         contents["annotations/edits.json"] = b"[]"
-        edit_json(contents, "manifest.json", lambda data: data.update(models=[], prediction_files={}))
+        edit_json(contents, "manifest.json", lambda data: data.update(prediction_files={}))
 
     app, current, job = imported(tmp_path, alter_bundle(bundle(tmp_path)[0], tmp_path / "empty.zip", change))
     assert (job.state, current.state, current.edf["duration_s"]) == (JobState.SUCCEEDED, SessionState.READY, 3600.0)
     assert app.state.prediction_store.list_for_session(current.id) == [] and app.state.annotation_service.list_edits(current.id) == []
 
 
-def test_import_preserves_original_model_provenance_for_reexport(tmp_path):
-    workspace = edit_bundle(tmp_path, bundle(tmp_path)[0], "manifest.json", lambda manifest: manifest["models"][0].update(name="Original model", version="v1"))
+def test_import_preserves_original_model_for_reexport(tmp_path):
+    workspace = edit_bundle(tmp_path, bundle(tmp_path)[0], "predictions/0000.json", lambda prediction: prediction["model"].update(name="Original model", version="v1"))
     app, current, job = imported(tmp_path, workspace)
     assert job.state == JobState.SUCCEEDED
-    model = app.state.export_service.build_workspace_documents(current)[0]["manifest.json"]["models"][0]
+    model = app.state.export_service.build_workspace_documents(current)[0]["predictions/0000.json"]["model"]
     assert (model["name"], model["version"]) == ("Original model", "v1")
+
+
+def test_workspace_with_several_runs_of_one_model_round_trips(tmp_path):
+    workspace, _, payload = bundle(tmp_path, PredictionKind.EVENT, model_event="model:arousal-2:14500", runs=2)
+    app, current, job = imported(tmp_path, workspace)
+    assert job.state == JobState.SUCCEEDED, job.error
+    restored = app.state.export_service.build_payload(current)
+    assert [prediction["id"] for prediction in restored["predictions"]] == ["arousal", "arousal-2"]
+    assert without_human_ids(restored["predictions"]) == without_human_ids(payload["predictions"])
+    # The deleted model event belongs to the second run only.
+    assert ["model:arousal:14500" in [entry.get("id") for entry in prediction["corrected"]] for prediction in restored["predictions"]] == [True, False]
 
 
 def test_long_import_renews_expiry_before_job_completion(tmp_path, monkeypatch):
@@ -518,7 +535,7 @@ def test_import_http_lifecycle_and_repeated_imports(tmp_path):
             assert client.get(f"/api/v1/jobs/{created.json()['id']}").json()["state"] == "succeeded"
             restored = client.get(f"/api/v1/sessions/{session_id}").json()
             assert (restored["state"], restored["duration"]) == ("ready", original.edf["duration_s"])
-            assert client.get(f"/api/v1/sessions/{session_id}/predictions/arousal").json()["predictions"] == expected["tasks"][0]["predictions"]
+            assert client.get(f"/api/v1/sessions/{session_id}/predictions/arousal").json()["predictions"] == expected["predictions"][0]["predictions"]
             assert client.get(f"/api/v1/sessions/{session_id}/signals/EEG?start=0&end=1&max_points=10").status_code == 200
             corrections = client.get(f"/api/v1/sessions/{session_id}/corrections").json()
             assert (len(corrections["edits"]), len(corrections["events"]), corrections["labels"]) == (3, 1, [])

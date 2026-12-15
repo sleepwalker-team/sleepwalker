@@ -113,7 +113,6 @@ class PackageInferenceRunner:
                 failures.append((model.id, exc))
                 continue
             self.prediction_store.add(result)
-            session.model_provenance = [*session.model_provenance, model_provenance(model, channel_map.get(model.id))]
 
         if failures:
             model_id, first = failures[0]
@@ -134,7 +133,7 @@ class PackageInferenceRunner:
             frame = self.prediction_client.predict(model, edf_path, device=self.device, batch_size=self.batch_size, check_cancelled=check_cancelled)
         check_cancelled()
         try:
-            result = PredictionResult(session_id=session.id, model_id=model.id, task=model.task, classes=model.classes, resolution=model.output_resolution, kind=model.output_kind, frame=frame.assign(time=relative_seconds(frame["time"], session.edf["start"]) + model.output_resolution / 2))  # sleepwalker gives interval starts, the API stores interval centers
+            result = PredictionResult(session_id=session.id, model_id=model.id, task=model.task, classes=model.classes, resolution=model.output_resolution, kind=model.output_kind, model=model_provenance(model, mapping), frame=frame.assign(time=relative_seconds(frame["time"], session.edf["start"]) + model.output_resolution / 2))  # sleepwalker gives interval starts, the API stores interval centers
             intervals(result, session.edf["start"])  # validates the frame
         except (KeyError, TypeError, ValueError) as exc:
             raise JobExecutionError("MODEL_INCOMPATIBLE", "Model returned predictions in an incompatible format.", {"model_id": model.id, "output_kind": model.output_kind.value}) from exc

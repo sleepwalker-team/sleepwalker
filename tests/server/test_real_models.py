@@ -57,7 +57,10 @@ def test_real_package_from_edf_upload_to_api_predictions(real_model_configuratio
         assert accepted.status_code == 202, accepted.text
         job = wait_for_job(client, accepted.json()['id'])
         assert job["state"] == "succeeded", job
-        response = client.get(f"/api/v1/sessions/{session_id}/predictions/{task}")
+        predictions = client.get(f"/api/v1/sessions/{session_id}").json()["predictions"]
+        assert (predictions[0]["task"], predictions[0]["resolution"], predictions[0]["model"]["id"]) == (task, resolution, model["id"])
+        prediction_id = predictions[0]["id"]
+        response = client.get(f"/api/v1/sessions/{session_id}/predictions/{prediction_id}")
         assert response.status_code == 200
         result = response.json()
         # Every task except sleep has a background class, so its intervals are also merged into events.
@@ -69,15 +72,12 @@ def test_real_package_from_edf_upload_to_api_predictions(real_model_configuratio
         assert result["predictions"][0]["start"] == first_start
         assert result["predictions"][0]["end"] == first_start + resolution
         assert all(prediction["end"] - prediction["start"] == resolution for prediction in result["predictions"])
-        tasks = client.get(f"/api/v1/sessions/{session_id}").json()["tasks"]
-        assert tasks[0]["id"] == task
-        assert tasks[0]["resolution"] == resolution
         corrected_label = result["classes"][0]
         operation = {"operation": "add_event", "end": first_start + resolution} if event_task else {"operation": "set_label"}
         corrected = client.post(f"/api/v1/sessions/{session_id}/corrections", json={**operation, "task": task, "start": first_start, "label": corrected_label})
         assert corrected.status_code == 201, corrected.text
         assert corrected.json()["start"] == first_start
-        assert client.get(f"/api/v1/sessions/{session_id}/predictions/{task}").json() == result
+        assert client.get(f"/api/v1/sessions/{session_id}/predictions/{prediction_id}").json() == result
         if task == "desaturation":
             # Exercise the real 35-second offset through HTTP export/import too.
             exported = client.post(f"/api/v1/sessions/{session_id}/exports", json={"mode": "workspace"})
@@ -93,7 +93,7 @@ def test_real_package_from_edf_upload_to_api_predictions(real_model_configuratio
             assert len(restored) == 1
             assert restored[0]["start"] == first_start
             assert restored[0]["label"] == corrected_label
-            assert client.get(f"/api/v1/sessions/{imported_id}/predictions/{task}").json() == result
+            assert client.get(f"/api/v1/sessions/{imported_id}/predictions/{prediction_id}").json() == result
             assert client.delete(f"/api/v1/sessions/{imported_id}").status_code == 204
         assert client.delete(f"/api/v1/sessions/{session_id}").status_code == 204
 
@@ -167,11 +167,10 @@ def test_real_model_runs_with_a_hand_mapped_channel_and_exports_the_mapping(real
         assert accepted.status_code == 202, accepted.text
         job = wait_for_job(client, accepted.json()['id'])
         assert job["state"] == "succeeded", job
-        assert client.get(f"/api/v1/sessions/{session_id}/predictions/sleep").json()["predictions"]
         exported = client.post(f"/api/v1/sessions/{session_id}/exports", json={"mode": "workspace"})
         assert exported.status_code == 202, exported.text
         bundle = client.get(f"/api/v1/exports/{exported.json()['id']}/download").content
         imported = client.post("/api/v1/sessions/import", files={"bundle": ("mapped.sleepwalker.zip", bundle, "application/zip")})
         assert wait_for_job(client, imported.json()['id'])["state"] == "succeeded"
-    session = app.state.session_service.peek(imported.json()["session_id"])
-    assert session.model_provenance[0]["channel_map"] == {"eeg": "EEG Fpz-Cz"}
+        restored = client.get(f"/api/v1/sessions/{imported.json()['session_id']}").json()["predictions"]
+        assert restored[0]["model"]["channel_map"] == {"eeg": "EEG Fpz-Cz"}

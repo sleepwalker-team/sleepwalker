@@ -4,8 +4,8 @@ import {readFile} from "node:fs/promises";
 
 const source=await readFile(new URL("../assets/corrections.js",import.meta.url),"utf8");
 const {correctionRange,correctionOperations,saveCorrection,selectionAt,selectedCorrections}=await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
-const epoch={id:"sleep",kind:"epoch",resolution:30,classes:["n2","n3"]};
-const event={id:"arousal",kind:"event",resolution:1,classes:["arousal"]};
+const epoch={id:"pred-sleep",task:"sleep",kind:"epoch",resolution:30,classes:["n2","n3"]};
+const event={id:"pred-arousal",task:"arousal",kind:"event",resolution:1,classes:["arousal"]};
 
 test("intervals cover exactly the touched epochs, including exact boundaries",()=>{
   assert.deepEqual(correctionRange(epoch,14.4,69.6,120),{start:0,end:90,count:3});

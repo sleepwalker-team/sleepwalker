@@ -9,10 +9,11 @@ import math
 import re
 from bisect import bisect_left
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 from threading import RLock
+from uuid import uuid4
 
 import numpy as np
 import pandas as pd
@@ -32,6 +33,8 @@ class PredictionResult: #todo: geht das nicht einfacher?
     resolution: float
     frame: pd.DataFrame
     kind: PredictionKind = PredictionKind.EPOCH
+    model: dict = field(default_factory=dict)  # which package, weights (version) and channel map produced it
+    id: str = field(default_factory=lambda: f"pred_{uuid4()}")  # one per model run; the same model may run several times
 
 
 def background_class(classes: Sequence[str]) -> str | None: # hardcoded. maybe asking user for background class?
@@ -43,41 +46,24 @@ def background_class(classes: Sequence[str]) -> str | None: # hardcoded. maybe a
 
 
 class PredictionStore:
-    """Holds at most one result per session and task."""
+    """Holds the results of a session, one per model run."""
 
     def __init__(self) -> None:
         self._results: dict[tuple[str, str], PredictionResult] = {}
         self._lock = RLock()
 
     def add(self, result: PredictionResult) -> None:
-        self.add_many([result])
-
-    def add_many(self, results: list[PredictionResult]) -> None:
-        """Publish all results or, on any conflict, none of them."""
         with self._lock:
-            seen_models = {(result.session_id, result.model_id) for result in self._results.values()}
-            seen_tasks = {(result.session_id, result.task) for result in self._results.values()}
-            for result in results:
-                model_key = (result.session_id, result.model_id)
-                task_key = (result.session_id, result.task)
-                if model_key in seen_models:
-                    raise ValueError(f"Predictions already exist for session {result.session_id} and model {result.model_id}.")
-                if task_key in seen_tasks:
-                    raise ValueError(f"Predictions already exist for session {result.session_id} and task {result.task}.")
-                seen_models.add(model_key)
-                seen_tasks.add(task_key)
+            self._results[(result.session_id, result.id)] = replace(result, frame=result.frame.copy(deep=True))
 
-            for result in results:
-                self._results[(result.session_id, result.task)] = replace(result, frame=result.frame.copy(deep=True))
-
-    def get_by_task(self, session_id: str, task: str) -> PredictionResult | None:
+    def get(self, session_id: str, prediction_id: str) -> PredictionResult | None:
         with self._lock:
-            return self._results.get((session_id, task))
+            return self._results.get((session_id, prediction_id))
 
     def list_for_session(self, session_id: str) -> list[PredictionResult]:
+        """In the order the results were added."""
         with self._lock:
-            results = [result for (stored_session_id, _), result in self._results.items() if stored_session_id == session_id]
-        return sorted(results, key=lambda result: result.model_id)
+            return [result for (stored_session_id, _), result in self._results.items() if stored_session_id == session_id]
 
     def delete_session(self, session_id: str) -> int:
         with self._lock:
@@ -116,7 +102,7 @@ def model_events(result: PredictionResult, recording_start: datetime) -> pd.Data
     # A new event starts where the class changes or the previous interval does not end exactly here.
     new = frame["label"].ne(frame["label"].shift()) | ~np.isclose(frame["start"], frame["end"].shift(), rtol=0, atol=1e-6)
     events = frame.groupby(new.cumsum()).agg(start=("start", "first"), end=("end", "last"), label=("label", "first"), **{column: (column, "mean") for column in probability_columns(result.classes)}).reset_index(drop=True)
-    events.insert(0, "id", [f"model:{result.task}:{round(float(start) * 1000)}" for start in events["start"]])
+    events.insert(0, "id", [f"model:{result.id}:{round(float(start) * 1000)}" for start in events["start"]])
     return events
 
 

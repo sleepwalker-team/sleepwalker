@@ -70,8 +70,12 @@ class AnnotationService:
         """Delete a human or model event; callers check that it exists and is still active."""
         return self.add_edit(session_id, AnnotationOperation.DELETE_EVENT, task=task, event_id=event_id)
 
-    def record(self, session_id: str, operation: AnnotationOperation, task: PredictionResult, *, duration: float, recording_start: datetime, model_event_ids: set[str], start: float | None = None, end: float | None = None, label: str | None = None, event_id: str | None = None) -> AnnotationEdit:
-        """Check a set_label, add_event or delete_event against the task and current state, then store it."""
+    def record(self, session_id: str, operation: AnnotationOperation, predictions: list[PredictionResult], *, duration: float, recording_start: datetime, model_event_ids: set[str], start: float | None = None, end: float | None = None, label: str | None = None, event_id: str | None = None) -> AnnotationEdit:
+        """Check a set_label, add_event or delete_event against the predictions of one task (one per model run) and the current state, then store it.
+
+        Corrections belong to the task: an edit is valid if one of its predictions accepts it, e.g. an epoch only one model has.
+        """
+        task = predictions[0]
         allowed_kind = PredictionKind.EPOCH if operation == AnnotationOperation.SET_LABEL else PredictionKind.EVENT
         if task.kind != allowed_kind:
             raise InvalidAnnotationError("Annotation operation is incompatible with the task kind.", {"operation": operation.value, "task_kind": task.kind.value})
@@ -82,14 +86,15 @@ class AnnotationService:
             if event_id not in active:
                 raise AnnotationEventNotFoundError(event_id)
             return self.delete_event(session_id, task.task, event_id)
-        if label not in task.classes:
+        if not any(label in prediction.classes for prediction in predictions):
             raise InvalidAnnotationError("Label is not valid for this task.", {"label": label, "classes": list(task.classes)})
         if operation == AnnotationOperation.SET_LABEL:
-            try:
-                start = resolve_epoch_start(start, duration, task.resolution, epoch_starts(task, recording_start))
-            except (TypeError, ValueError) as exc:
-                raise InvalidAnnotationError(str(exc)) from exc
-            return self.set_label(session_id, task.task, start, label)
+            for prediction in predictions:
+                try:
+                    return self.set_label(session_id, task.task, resolve_epoch_start(start, duration, prediction.resolution, epoch_starts(prediction, recording_start)), label)
+                except (TypeError, ValueError) as exc:
+                    invalid = exc
+            raise InvalidAnnotationError(str(invalid)) from invalid
         if start is None or end is None or not 0.0 <= start < end <= duration:
             raise InvalidAnnotationError("Annotation event range is invalid.")
         return self.add_event(session_id, task.task, start, end, label)

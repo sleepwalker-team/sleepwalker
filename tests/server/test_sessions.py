@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event
@@ -294,7 +295,7 @@ def test_session_lifecycle_for_valid_edf(session_api):
     session_id = created["id"]
 
     assert created["last_accessed_at"] == created["created_at"]
-    assert (created["state"], created["duration"], created["recording_start"], created["tasks"]) == ("ready", 3600.0, "2025-01-01T00:00:00", [])
+    assert (created["state"], created["duration"], created["recording_start"], created["predictions"]) == ("ready", 3600.0, "2025-01-01T00:00:00", [])
     assert "signals" not in created
     assert client.get(f"/api/v1/sessions/{session_id}/signals").json()["signals"] == [
         {"id": "EEG", "label": "EEG", "unit": "uV", "sample_rate": 200.0},
@@ -314,20 +315,22 @@ def test_session_lifecycle_for_valid_edf(session_api):
     assert missing.json() == {"error": {"code": "SESSION_NOT_FOUND", "message": "Session not found.", "details": None}}
 
 
-def test_get_session_includes_prediction_tasks_and_models(tmp_path) -> None:
+def test_get_session_lists_every_prediction_with_its_model(tmp_path) -> None:
     service = SessionService()
     session = service.create(source_files=[])
     predictions = PredictionStore()
-    predictions.add(prediction(session.id, "sleep-model"))
+    model = {"id": "sleep-model", "name": "sleep-model", "version": "sha256:abc"}
+    first = replace(prediction(session.id, "sleep-model"), model=model)
+    again = replace(first, id="pred-again", model=model | {"channel_map": {"eeg": "C4-M1"}})
+    predictions.add(first)
+    predictions.add(again)
 
     with TestClient(create_app(session_service=service, temporary_storage=TemporaryStorage(tmp_path / "uploads"), prediction_store=predictions)) as client:
-        before = client.get(f"/api/v1/sessions/{session.id}").json()
-        session.model_provenance = [{"id": "sleep-model", "task": "sleep_stage", "version": "sha256:abc"}]
-        after = client.get(f"/api/v1/sessions/{session.id}").json()
+        body = client.get(f"/api/v1/sessions/{session.id}").json()
 
-    assert before["state"] == "created" and before["models"] == []
-    assert after["models"] == [{"id": "sleep-model", "task": "sleep_stage", "version": "sha256:abc"}]
-    assert after["tasks"] == [{"id": "sleep_stage", "name": "Sleep stage", "kind": "epoch", "classes": ["wake", "n1"], "background_class": None, "resolution": 30.0}]
+    assert body["state"] == "created" and "models" not in body
+    task = {"task": "sleep_stage", "name": "Sleep stage", "kind": "epoch", "classes": ["wake", "n1"], "background_class": None, "resolution": 30.0}
+    assert body["predictions"] == [{"id": first.id, "model": model, **task}, {"id": "pred-again", "model": again.model, **task}]
 
 
 def test_session_reports_patient_fields_only_as_stated_in_the_edf(session_api, tmp_path):

@@ -11,6 +11,9 @@ Everything is temporary by design: sessions live in memory and on disk under a
 temporary directory, and expire after 2 hours without access. A session survives
 a restart only if it was exported as a workspace and imported again.
 
+The API is completely separate from any UI. Every client talks to it over HTTP.
+The current browser UI is one such client and [ui/README.md](../../../ui/README.md) describes how to start it.
+
 ## Start
 
 From the repository root, in one venv with the framework installed:
@@ -29,8 +32,7 @@ python -m sleepwalker.server \
 
 Without `--models` the server runs without inference. It listens on
 `127.0.0.1:6006` and has no authentication, so do not expose it to a network.
-Interactive API docs are at `/docs`. The browser UI lives in [`ui/`](../../../ui/README.md);
-it runs on the user's machine and reaches this API over the network.
+Interactive API docs are at `/docs`.
 
 ## Endpoints
 
@@ -45,7 +47,7 @@ All paths start with `/api/v1`, except `/health`.
 | `GET /sessions/{id}` | Session state, recording metadata, predictions (one per model run) | 200 |
 | `DELETE /sessions/{id}` | Cancel its jobs and delete all its data | 204 |
 | `POST /sessions/{id}/inference` | Start models: `{"models": ["id"], "channel_map": {...}}` | 202 job |
-| `GET /sessions/{id}/predictions/{prediction_id}?start=&end=&max_points=&corrected=` | One prediction in a time window | 200 |
+| `GET /sessions/{id}/predictions/{prediction_id}?start=&end=&max_points=&corrected=` | One prediction in a time window; corrected=True includes corrections of user | 200 |
 | `GET /sessions/{id}/predictions?time=` | Every prediction's interval at one time | 200 |
 | `GET /sessions/{id}/signals` | Signals of the recording and their metadata | 200 |
 | `GET /sessions/{id}/signals/{signal}?start=&end=&max_points=` | Reduced signal data | 200 |
@@ -109,8 +111,7 @@ To add an endpoint, add a route to the matching `api/` module and its models to
 
 ## What comes from sleepwalker, what is the API's own
 
-The API is meant to be a thin layer between sleepwalker and a GUI. It uses sleepwalker
-wherever sleepwalker already does the job:
+The API is meant to be a thin layer between sleepwalker and a GUI. For completeness a short overview:
 
 | Need | Sleepwalker provides |
 | --- | --- |
@@ -356,7 +357,6 @@ What is not done yet, roughly in order of importance for running this with patie
   an encrypted volume. Turn off `/docs` in operation.
 - **Memory of the API process.** The API imports torch (about 400 MB) only because
   `inference/catalog.py` takes `FORMAT_VERSION` from `sleepwalker.deployment.package`.
-  Fixing that means a change in the framework.
 - **Comparing models.** Predictions of several models of a task appear as separate
   UI tracks. A row marking epochs where they disagree is a possible follow-up.
 - **UI.** `starlette.middleware.wsgi` is deprecated

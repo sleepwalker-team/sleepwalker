@@ -27,7 +27,7 @@ TIME_EXAMPLE = {"time": 35.0, "predictions": {"pred_…": EPOCH, "pred_…2": No
 
 
 def to_prediction_response(result: PredictionResult) -> PredictionResponse:
-    return PredictionResponse(id=result.id, task=result.task, model=result.model, name=result.task.replace("_", " ").capitalize(), kind=result.kind, classes=list(result.classes), background_class=background_class(result.classes), resolution=result.resolution)
+    return PredictionResponse(id=result.id, task=result.task, model=result.model, kind=result.kind, classes=list(result.classes), background_class=background_class(result.classes), resolution=result.resolution)
 
 
 @router.get("/{session_id}/predictions/{prediction_id}", responses={200: {"content": {"application/json": {"example": RANGE_EXAMPLE}}}})

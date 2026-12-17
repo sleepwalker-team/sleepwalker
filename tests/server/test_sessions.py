@@ -329,7 +329,7 @@ def test_get_session_lists_every_prediction_with_its_model(tmp_path) -> None:
         body = client.get(f"/api/v1/sessions/{session.id}").json()
 
     assert body["state"] == "created" and "models" not in body
-    task = {"task": "sleep_stage", "name": "Sleep stage", "kind": "epoch", "classes": ["wake", "n1"], "background_class": None, "resolution": 30.0}
+    task = {"task": "sleep_stage", "kind": "epoch", "classes": ["wake", "n1"], "background_class": None, "resolution": 30.0}
     assert body["predictions"] == [{"id": first.id, "model": model, **task}, {"id": "pred-again", "model": again.model, **task}]
 
 

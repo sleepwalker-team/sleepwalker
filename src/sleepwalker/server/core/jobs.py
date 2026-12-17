@@ -47,7 +47,7 @@ class JobError:
 class Job:
     id: str
     session_id: str
-    type: str
+    type: str # inference, export or import
     state: JobState
     created_at: datetime
     updated_at: datetime

@@ -28,7 +28,7 @@ class UnsupportedModelPackageError(InvalidModelPackageError):
 
 
 @dataclass(frozen=True)
-class ModelInfo: #todo; doppelt sich vom repo; api so dünn wie möglich und möglichst auf sleepwalker aufbauend/integrierend 
+class ModelInfo: #describes model without loading weights. could use PackagedModel in sw, but then we load all weights for every model
     id: str #from manifest.json
     name: str #name for user/UI
     task: str

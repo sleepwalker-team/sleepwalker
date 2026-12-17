@@ -20,8 +20,8 @@ class ErrorResponse(BaseModel):
 class PredictionResponse(BaseModel):
     id: str  # one per model run
     task: str
-    name: str  # display name of the task
-    # Which package produced it: "id", "name", "version" (SHA-256 of the weights), "channel_map" if chosen by hand.
+    # Which package produced it: "id", "name", "task", "classes", "output_kind", "output_resolution", "input_channels",
+    # "version" (SHA-256 of the weights) if known, "channel_map" if chosen by hand. Empty for imported workspaces without it.
     model: dict[str, Any]
     kind: PredictionKind
     classes: list[str]

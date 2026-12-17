@@ -18,7 +18,7 @@ const show = (id, visible = true) => { $(id).hidden = !visible; };
 const sessionPath = id => `/api/v1/sessions/${encodeURIComponent(id)}`;
 const taskNames = {sleep:"Schlafstadium",sleep_stage:"Schlafstadium",arousal:"Arousal",breathing:"Atmung",desaturation:"Desaturation"};
 const classNames = {wake:"W",w:"W",n1:"N1",n2:"N2",n3:"N3",rem:"REM",arousal:"Arousal",no_arousal:"Kein Arousal",apnea:"Apnoe",hypopnea:"Hypopnoe","regular breathing":"Reguläre Atmung",desaturation:"Desaturation","no desaturation":"Keine Desaturation"};
-const taskName = task => taskNames[task.task] ? t(taskNames[task.task]) : task.name || task.task;
+const taskName = task => taskNames[task.task] ? t(taskNames[task.task]) : task.task.replace(/_/g, " ");
 // A track is one prediction: the task plus the model that produced it, numbered when the same model ran again.
 const modelName = task => task.model?.name ? `${task.model.name}${task.run > 1 ? ` (${task.run})` : ""}` : "";
 const trackName = task => modelName(task) ? `${taskName(task)} · ${modelName(task)}` : taskName(task);
@@ -339,7 +339,7 @@ function setTasks(predictions) {
   const runs={};state.tasks=predictions.map(prediction=>({...prediction,run:runs[prediction.model?.id]=(runs[prediction.model?.id]||0)+1}));
 }
 function updateTaskOptions() {
-  state.tasks.sort((a,b)=>{const order=["sleep","sleep_stage","arousal","breathing","desaturation"];const ai=order.indexOf(a.task),bi=order.indexOf(b.task);return (ai<0?99:ai)-(bi<0?99:bi)||a.name.localeCompare(b.name);});
+  state.tasks.sort((a,b)=>{const order=["sleep","sleep_stage","arousal","breathing","desaturation"];const ai=order.indexOf(a.task),bi=order.indexOf(b.task);return (ai<0?99:ai)-(bi<0?99:bi)||a.task.localeCompare(b.task);});
   if(!state.tasks.some(t=>t.id===state.taskId))state.taskId=state.tasks[0]?.id||null;
   text("task-count",t`${state.tasks.length} Ergebnisspuren`);renderContext();drawTimeline();
   if(!state.job)text("inference-state",state.tasks.length?t`${state.tasks.length} Ergebnisspuren`:t("Signale bereit"));

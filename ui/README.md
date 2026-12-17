@@ -24,7 +24,7 @@ With `--device cuda`, the server exits at startup unless it can see a GPU. Check
 
 **Clinician's workstation**
 
-The UI requires only `mne`, `pyedflib`, and `scipy` from the framework. It runs without PyTorch or the other training dependencies. To keep the environment lightweight and avoid the high memory usage of the Conda solver, use a virtual environment.
+The UI requires only `mne`, `pyedflib`, and `scipy` from the framework. It runs without PyTorch or the other training dependencies. To keep the environment lightweight, use a virtual environment.
 
 ```bash
 python3 -m venv ~/.venvs/sleepwalker-ui

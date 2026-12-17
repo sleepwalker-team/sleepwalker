@@ -48,7 +48,7 @@ class WorkspaceDocument(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class WorkspaceModel(WorkspaceDocument):
+class WorkspaceModel(WorkspaceDocument):  # duplicates model_provenance(); as one pydantic model, every inference would be validated too
     id: Text
     task: Text
     classes: list[Text] = Field(min_length=1)
@@ -88,7 +88,7 @@ class WorkspaceInterval(WorkspaceDocument):
     probabilities: dict[Text, Number]
 
 
-class WorkspaceEdit(WorkspaceDocument):
+class WorkspaceEdit(WorkspaceDocument):  # duplicates AnnotationEdit; as one pydantic model, every edit would be validated too
     id: Text
     session_id: Text
     operation: AnnotationOperation

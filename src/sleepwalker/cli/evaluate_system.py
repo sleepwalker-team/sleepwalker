@@ -6,15 +6,24 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 import pandas as pd
 import torch
 
 from sleepwalker.config import build_callback, import_name, read_yaml
-from sleepwalker.deployment import PackagedModel, load_packaged_model
-from sleepwalker.deployment.evaluation import analyze_patient, predict_package, task_classes, validate_dataset_entry, validate_dependencies, write_prediction_feather, write_record
+from sleepwalker.deployment import PackagedModel
+from sleepwalker.deployment.evaluation import (
+    analyze_patient,
+    predict_package,
+    task_classes,
+    validate_dataset_entry,
+    validate_dependencies,
+    write_prediction_feather,
+    write_record,
+)
 from sleepwalker.telemetry import telemetry_run
 from sleepwalker.trainer.Run import seed_everything
 from sleepwalker.trainer.utils.disk import json_ready
@@ -56,9 +65,9 @@ def read_config(path: str | Path) -> dict[str, Any]:
 
 def load_system_packages(system: Mapping[str, Any]) -> dict[str, PackagedModel]:
     if system["type"] == "independent":
-        packages = {name: load_packaged_model(path, map_location="cpu") for name, path in system["packages"].items()}
+        packages = {name: PackagedModel.load(path, map_location="cpu") for name, path in system["packages"].items()}
     elif system["type"] == "package":
-        packages = {"system": load_packaged_model(system["package"], map_location="cpu")}
+        packages = {"system": PackagedModel.load(system["package"], map_location="cpu")}
     else:
         factory = import_name(system["factory"])
         packages = factory(system)
@@ -87,7 +96,7 @@ def completed_output(output: Path, system_name: str) -> bool:
     return len(runs) == 1 and runs[0].get("system") == system_name and len(patients) == len(patient_ids) == int(runs[0].get("n_patients_requested", -1))
 
 
-def execute(config: Mapping[str, Any], config_path: str | Path | None = None) -> Path:
+def execute(config: Mapping[str, Any], config_path: str | Path | None = None) -> Path:  # noqa: C901
     seed = int(config.get("seed", 17))
     seed_everything(seed)
     output = Path(config["test"]["output"])
@@ -162,8 +171,8 @@ def execute(config: Mapping[str, Any], config_path: str | Path | None = None) ->
                     record = {"record_type": "patient", "system": config["system"]["name"], "dataset": config["data"]["label"], "patient": patient, "coverage": coverage, "tasks": {}}
                     if all(values["initialized"] for values in coverage.values()):
                         try:
-                            record["tasks"] = analyze_patient(patient_predictions, resolutions, classes_by_task, pipeline, dependencies, patient)
-                        except Exception as error:
+                            record["tasks"] = analyze_patient(patient_predictions, resolutions=resolutions, classes_by_task=classes_by_task, pipeline=pipeline, dependencies=dependencies, patient=patient)
+                        except Exception as error:  # noqa: BLE001
                             record["analysis_error"] = f"{type(error).__name__}: {error}"
                     write_record(handle, record)
                     logger.progress_advance(1)

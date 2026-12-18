@@ -7,11 +7,11 @@ flowchart LR
     subgraph EX["Export"]
         M["trained model"] --> S["save_packaged_model()"]
         D["initialized dataset"] -->|"label construction stripped"| S
-        C["trainer.classification_contract()"] --> S
+        C["RunCfg.output_contract"] --> S
         S --> P["package directory<br/>manifest.json + model.pt"]
     end
     subgraph IM["Import"]
-        P --> L["load_packaged_model()<br/>format + SHA256 check"]
+        P --> L["PackagedModel.load()<br/>format + SHA256 check"]
         L --> CAP["package.capabilities"]
         L --> PP["predict_patient(night.edf)"]
         L --> PD["predict_dataset(dataset)"]
@@ -33,7 +33,7 @@ package = save_packaged_model(
     name="my-stager",
     model=model,                                   # trained torch.nn.Module
     dataset=train_dataset,                         # initialized dataset object
-    classification_contract=trainer.classification_contract(),
+    output_contract=trainer.output_contract,
     task="sleep",
     config={"trained_on": "Sleep-EDFx SC", "notes": "example run"},
 )
@@ -41,16 +41,16 @@ package = save_packaged_model(
 
 What happens inside:
 
-1. The dataset is converted to an **unlabelled inference template** (`UnlabelledDataset.from_dataset(...)`), so the package keeps the EDF preprocessing configuration — channels, units, resampling, normalizers, windowing — but never builds training targets. For a `MultiDataset`, the first constituent is used as the deployment template.
-2. `classification_contract` and `config` are passed through a JSON-compatibility filter, so only serializable metadata lands in the manifest.
-3. `git_commit` defaults to the current `git rev-parse HEAD`, recording the source revision that produced the package.
+1. The dataset is converted to an **unlabelled inference template** (`UnlabelledDataset.from_dataset(...)`), so the package keeps the EDF preprocessing configuration — channels, units, resampling, normalizers, windowing — but never builds training targets. For a `MultiDataset`, select one representative constituent before exporting.
+2. `output_contract` and `config` are passed through a JSON-compatibility filter, so only serializable metadata lands in the manifest.
+3. `sleepwalker_commit` records the Sleepwalker revision that produced the package, with a `-dirty` suffix for uncommitted changes. It is `null` when Sleepwalker does not run from its own Git checkout.
 4. `package.save(path)` writes `model.pt` (the whole `PackagedModel` pickled with cloudpickle) and `manifest.json` (with the SHA256 of `model.pt`).
 
-The constructor validates the combination before anything is written: the model must be a `torch.nn.Module` that declares itself a `ClassifierModel` or `EmbeddingModel`; a `ClassifierModel` **requires** a contract; a `single-head-multiclass` contract requires a `task` name and a positive `target_resolution`; and the model's declared `input_spec()` must match the dataset's time length and channel count. A package that would misalign model and data cannot be created in the first place.
+The constructor validates the combination before anything is written: the model must be a `torch.nn.Module` that declares itself a `ClassifierModel` or `EmbeddingModel`; a `ClassifierModel` **requires** a contract; a `single-head-multiclass` contract requires a `task` name and a positive per-prediction `step`; and the model's declared `input_spec()` must match the dataset's time length and channel count. A package that would misalign model and data cannot be created in the first place.
 
 ### From a training run
 
-If you train through `run()` / the CLI, the package is exported automatically at the end of the run (see [RunCfg and the CLI](runcfg-cli.md)): `export_final_model()` calls `save_packaged_model()` with `task = expert_task or model_name`, the trainer's contract, and the run's `meta_data` as `config`. The package lands in the run directory as `final/package/`, and additionally at `package_path` if you set it:
+If you train through `run()` / the CLI, the package is exported automatically at the end of the run (see [RunCfg and the CLI](runcfg-cli.md)): `export_final_model()` calls `save_packaged_model()` with `task = expert_task or model_name`, `RunCfg.output_contract`, and the run's `meta_data` as `config`. The package lands in the run directory as `final/package/`, and additionally at `package_path` if you set it:
 
 ```yaml
 run:
@@ -63,22 +63,22 @@ Set `export_package: false` to train without producing a package.
 
 ### Embedding-only packages
 
-A package whose model implements `EmbeddingModel` but not `ClassifierModel` needs no contract — `classification_contract=None` is valid, and `package.capabilities` reports `["embeddings"]`. Export `SleepFM` or `OSF` directly with `save_packaged_model()` and a matching dataset; see [Use foundation models](foundation-models.md). You can then use the embeddings downstream as shown in [Extract embeddings](extract-embeddings.md) or build a new head on top via [`PackagedClassifierModel`](../reference/models.md#packaged-classifier-model).
+A package whose model implements `EmbeddingModel` but not `ClassifierModel` needs no contract — `output_contract=None` is valid, and `package.capabilities` reports `["embeddings"]`. Export `SleepFM` or `OSF` directly with `save_packaged_model()` and a matching dataset; see [Use foundation models](foundation-models.md). You can then use the embeddings downstream as shown in [Extract embeddings](extract-embeddings.md) or build a new head on top via [`WindowClassifierModel`](../reference/models.md#window-classifier-model).
 
 ## Importing a package
 
 ### Load and inspect
 
-[`load_packaged_model(path, map_location=...)`](../reference/api.md#load-packaged-model) is the entry point:
+[`PackagedModel.load(path, map_location=...)`](../reference/api.md#sleepwalker.deployment.package.PackagedModel.load) is the entry point:
 
 ```python
-from sleepwalker.deployment import load_packaged_model
+from sleepwalker.deployment import PackagedModel
 
-package = load_packaged_model("artifacts/my-stager", map_location="cpu")
+package = PackagedModel.load("artifacts/my-stager", map_location="cpu")
 
 print(package.capabilities)          # ['classification'] or ['embeddings'] or both
 print(package.task)                  # 'sleep'
-print(package.classification_contract["classes"])
+print(package.output_contract["classes"])
 ```
 
 Loading performs three gates before deserializing the payload: the `format_version` in `manifest.json` must match the library's expected version, the recomputed SHA256 of `model.pt` must match the manifest, and the payload must unpickle to a `PackagedModel`. The manifest itself is plain JSON and can be read without loading any model code — see [Inspect a model package](inspect-package.md) and the [package manifest reference](../reference/package-manifest.md).
@@ -98,7 +98,7 @@ predictions = package.predict_patient(
 predictions.to_csv("night-predictions.csv", index=False)
 ```
 
-The returned DataFrame has one row per output step: `patient`, `task`, `time`, `prediction_idx`, `prediction`, and one `prob__<class>` column per class. Timing comes from the contract: each step's timestamp is the window start plus `target_offset` plus the step index scaled by the target resolution. A fresh dataset clone is used per call, so patient state never leaks between recordings, and missing source channels fail during initialization. Unit processors reject an alias during recording fitting or window access, depending on where the step runs. The full walkthrough is in [Predict sleep stages](predict-patient.md).
+The returned DataFrame has one row per output step: `patient`, `task`, `time`, `prediction_idx`, `prediction`, and one `prob__<class>` column per class. Timing comes from the contract: each step's timestamp is the window start plus `offset` plus the step index multiplied by `step`. A fresh dataset clone is used per call, so patient state never leaks between recordings, and missing source channels fail during initialization. Unit processors reject an alias during recording fitting or window access, depending on where the step runs. The full walkthrough is in [Predict sleep stages](predict-patient.md).
 
 ### Predict a prepared dataset
 
@@ -121,7 +121,58 @@ predictions = package.predict_dataset(my_dataset, batch_size=128, device="cuda:0
 | --- | --- | --- |
 | Contains | trainer state, optimizer, scheduler, RNG, weights | model + inference dataset template + contract + manifest |
 | Purpose | resume training with `sleepwalker resume` | inference and distribution |
-| Carries preprocessing contract | no (rebuilt from `hparams.yml`) | yes |
+| Carries preprocessing contract | run metadata includes paired input preparation | yes |
 | Can predict EDFs | no | yes |
 
 Use the checkpoint to continue optimization; use the package for everything else. See [Checkpoints and packages serve different purposes](packaged-model.md#checkpoints-and-packages-serve-different-purposes).
+
+## One contract from configuration to export
+
+`contract.py` defines the output schema and its validation.
+`deployment/composition.py` schedules expert calls and aligns their predictions.
+`package.py` bundles the executable inputs, model, and output contract.
+
+Training YAML declares `output_contract` once. The CLI passes that mapping to
+constructors and target callbacks that accept `output_contract`, using its usual
+context injection. It does not rewrite the YAML or reconstruct a contract from
+trainer state. Python callers pass the same specification explicitly.
+
+- `MulticlassTrainer(output_contract=..., ...)` accepts one output.
+- `MultiLabelTrainer(output_contract=..., task_losses=..., ...)` accepts several.
+- `BatchTrainer(output_contract=..., ...)` requires one prediction per input.
+- `prepare_target(..., output_contract=...)` uses its geometry and label policy.
+- `compose_experts(..., output_contract=...)` aligns experts to those outputs.
+- Export uses `RunCfg.output_contract` directly.
+
+The required per-output fields are ordered `classes`, `sequence_len`, `step`
+(duration of one prediction), and explicit `offset` relative to the input anchor.
+Optional `default`, `percentage`, `soft_boundaries`, `step_mask`, and `filters`
+record annotation interpretation. Optimization settings belong to the trainer.
+See [multitask training](multilabel.md) for an example.
+
+Validation has three purposes: check the specification itself, check that a
+model accepts its supplying inputs, and check that an external dataset matches
+a package's input preparation. These checks are defined in `contract.py`.
+`PackagedModel.validate()` delegates to them and checks the assembled package.
+Validation never changes the supplied specification.
+
+## Checkpoint metadata and ownership
+
+A training checkpoint contains `model`, `trainer`, and `metadata`. The runner
+passes metadata explicitly to `fit(..., checkpoint_metadata=...)` and
+`save_checkpoint(..., metadata=...)`. Metadata contains the run configuration
+and, for composition, an uninitialized paired input template: expert
+preprocessing and native-call offsets. This lets resume rebuild inputs without
+reopening the original expert packages. The trainer has no `input_template`
+attribute. CLI resume requires this metadata; standalone trainer checkpoints
+can still be loaded directly through the trainer's `load_checkpoint()` method.
+
+`RunCfg.deployment_dataset` selects the input template for export. YAML runs with
+several training datasets must select `run.deployment_dataset` by zero-based
+index. Export does not choose a `MultiDataset` constituent implicitly.
+
+Packages copy supplied metadata and validate during construction, saving, and
+loading. Models and datasets remain owned objects. Composition loads independent
+models from paths; in-memory packages require `take_ownership=True`, because
+freezing and training affect the supplied modules. Copy a package explicitly
+before transferring it if an independent original is needed.

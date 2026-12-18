@@ -128,32 +128,6 @@ Grouping does not assign dedicated files to individual workers, guarantee that
 pages remain resident, or bound all prefetched work to one group. Rejection with
 global fallback can leave the selected set. These semantics are unchanged.
 
-## EDFCache was removed
-
-The former `EDFCache` stored decoded **native-rate** channel arrays, not resampled
-or filtered windows. It incurred whole-channel population, shared-registry and
-mapping costs while leaving per-window preparation in place. It is no longer a
-supported dataset or prediction feature.
-
-In the completed A30 decision screen, four epochs of 50K candidates used group
-size 8, capacity 32 in `/dev/shm`, and all combinations of 128/512 active
-recordings and 2/8 workers for two workloads. The eight matched comparisons
-showed one 2.8% total-time improvement, effectively tied sleep cases, and
-slowdowns up to 219%. These single-seed measurements did not establish a reliable
-benefit. The earlier capacity-4/group-8 configuration was substantially worse.
-
-Single-recording packaged prediction diagnostics also did not justify keeping
-it: sleep took 2.82 s without caching versus 4.69 s with capacity 3; arousal took
-1.60 s versus 4.92 s. Each condition ran once, no-cache first, with eight workers;
-cache creation/cleanup and prediction formatting were included, dataset
-initialization excluded. This is limited evidence about the former implementation,
-not proof that every form of caching is ineffective.
-
-Migration: remove `EDFCache` imports, `dataset.set_edf_cache(...)`, the `cache=`
-argument to `EDFFile.get_x/get_native`, and `edf_cache_patients` from
-`PackagedModel.predict_dataset`. Prediction now uses direct window loading.
-No replacement cache or prepared-window cache is installed automatically.
-
 ## NumpyDataset: an explicit fixed window pool
 
 Materializing a loader pass remains available through
@@ -190,9 +164,5 @@ windows remain visible in coverage rather than being replaced by other times.
 
 The 2026-10-25 profiling used Sleepwalker revision `c36cbcb`, Python 3.12.3,
 NumPy 2.5.3, pandas 2.3.3, pyedflib 0.1.42/edflib 1.17 and Torch 2.14.1+cu130.
-The accompanying system-paper workspace retains scripts and raw JSON/CSV in
-`investigations/loading-performance/`, including `dataflow-inventory.md`, and
-the A30 cache screen in `code/results-a30-shm/`. Historical cache runs require
-the earlier implementation; they are not reproducible with a removed API simply
-by rerunning old commands. These observations motivate the current defaults,
+These observations motivate the current defaults,
 not hardware-independent guarantees.

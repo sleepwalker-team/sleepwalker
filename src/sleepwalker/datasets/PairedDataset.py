@@ -1,20 +1,19 @@
 """Timestamp-aligned native inputs for a composition of packaged experts."""
 
-import bisect
 import copy
+from typing import Any
 
 import cloudpickle
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import Dataset
 
-from sleepwalker.datasets.Basedataset import stack_repeated_views
+from sleepwalker.datasets.Basedataset import BaseDataset, EDFFile, WindowedDataset
 from sleepwalker.datasets.UnlabelledDataset import UnlabelledDataset
 from sleepwalker.utils import logger
 
 
-def initialization_key(dataset):
+def initialization_key(dataset: UnlabelledDataset) -> bytes:
     """Identify datasets that prepare identical source inputs and recording fits."""
     options = dataset.dataset_kwargs()
     for name in ("stride", "prepare_channels", "input_channels", "prepare_sample", "online_max_tries", "rejection_strategy", "n_views"):
@@ -22,7 +21,7 @@ def initialization_key(dataset):
     return cloudpickle.dumps(options, protocol=5)
 
 
-def sample_key(dataset):
+def sample_key(dataset: UnlabelledDataset) -> bytes:
     """Identify datasets that build identical input samples from one timestamp."""
     options = dataset.dataset_kwargs()
     for name in ("stride", "online_max_tries", "rejection_strategy", "n_views"):
@@ -30,7 +29,7 @@ def sample_key(dataset):
     return cloudpickle.dumps(options, protocol=5)
 
 
-class PairedDataset(Dataset):
+class PairedDataset(WindowedDataset):
     """Fetch the scheduled native input calls for every expert at one target anchor.
 
     The paired dataset plans timestamps but delegates all signal I/O and
@@ -39,16 +38,16 @@ class PairedDataset(Dataset):
     and reuse the resulting prepared samples.
     """
 
-    def __init__(self, datasets, *, base, input_offsets):
+    def __init__(self, datasets: dict[str, UnlabelledDataset], *, base: BaseDataset, input_offsets: dict[str, list[int]]) -> None:
         self.datasets = dict(datasets)
         self.sample_keys = {name: sample_key(dataset) for name, dataset in self.datasets.items()}
         self.base = base
         self.input_offsets = {name: [int(offset) for offset in offsets] for name, offsets in input_offsets.items()}
-        starts = [offset for offsets in self.input_offsets.values() for offset in offsets]
-        ends = [offset + int(self.datasets[name].total_input.value) for name, offsets in self.input_offsets.items() for offset in offsets]
+        starts = [offset - int(self.datasets[name].offset_left.value) for name, offsets in self.input_offsets.items() for offset in offsets]
+        ends = [offset + int(self.datasets[name].offset_right.value) for name, offsets in self.input_offsets.items() for offset in offsets]
         self.input_start = pd.Timedelta(min(starts), unit="ns")
         self.input_end = pd.Timedelta(max(ends), unit="ns")
-        self.total_input = self.input_end - self.input_start
+        self.window_size = self.input_end - self.input_start
         self.stride = base.stride
         self.sample_frequency = None
         self.label_classes = list(base.label_classes)
@@ -63,70 +62,31 @@ class PairedDataset(Dataset):
         self.initialized = False
         self.all_patients = []
 
-    def dataset_kwargs(self):
-        return self.base.dataset_kwargs()
-
-    def get_input_channels(self):
+    def get_input_channels(self) -> dict[str, list[str]]:
         return {name: dataset.get_input_channels() for name, dataset in self.datasets.items()}
 
-    def input_spec(self):
+    def input_spec(self) -> dict[str, tuple[int, int, int, int]]:
         channels = self.get_input_channels()
         return {name: (1, len(self.input_offsets[name]), dataset.get_timeseries_len(), len(channels[name])) for name, dataset in self.datasets.items()}
 
-    def get_n_patients(self):
-        return len(self.edf_files)
-
-    def get_patient_ranges(self):
-        if not self.initialized:
-            raise ValueError("PairedDataset is not initialized.")
-        return list(zip(self.lower_bounds, self.upper_bounds))
-
-    def get_classes(self):
-        return list(self.classes)
-
-    def has_extra_target(self):
+    def has_extra_target(self) -> bool:
         return self.base.has_extra_target()
 
-    def set_rejection_strategy(self, strategy):
+    def set_rejection_strategy(self, strategy: str) -> None:
         self.base.set_rejection_strategy(strategy)
         self.rejection_strategy = self.base.rejection_strategy
 
-    def set_n_views(self, n_views):
-        self.n_views = int(n_views)
-        if self.n_views < 1:
-            raise ValueError("n_views must be positive.")
-
-    def clone(self):
-        datasets = {name: dataset.clone() if isinstance(dataset, UnlabelledDataset) else copy.deepcopy(dataset) for name, dataset in self.datasets.items()}
+    def clone(self) -> "PairedDataset":
+        datasets = {name: dataset.clone() for name, dataset in self.datasets.items()}
         base = self.base.clone() if isinstance(self.base, UnlabelledDataset) else copy.deepcopy(self.base)
         return PairedDataset(datasets, base=base, input_offsets=self.input_offsets)
 
-    def with_labels(self, labelled_dataset):
-        channels = labelled_dataset.channels
-        datasets = {}
-        for name, dataset in self.datasets.items():
-            source = dataset if isinstance(dataset, UnlabelledDataset) else UnlabelledDataset.from_dataset(dataset)
-            if channels:
-                expected = [channel.logical_name for channel in source.channels]
-                actual = [channel.logical_name for channel in channels]
-                if actual != expected:
-                    raise ValueError(f"Evaluation channels for expert '{name}' must be {expected}, got {actual}.")
-                datasets[name] = source.clone(channels=copy.deepcopy(channels))
-            else:
-                datasets[name] = source.clone()
-        return PairedDataset(datasets, base=labelled_dataset, input_offsets=self.input_offsets)
-
-    def to_unlabelled(self):
-        datasets = {name: dataset.clone() if isinstance(dataset, UnlabelledDataset) else UnlabelledDataset.from_dataset(dataset) for name, dataset in self.datasets.items()}
+    def to_unlabelled(self) -> "PairedDataset":
+        datasets = {name: dataset.clone() for name, dataset in self.datasets.items()}
         base = self.base.clone() if isinstance(self.base, UnlabelledDataset) else UnlabelledDataset.from_dataset(self.base)
         return PairedDataset(datasets, base=base, input_offsets=self.input_offsets)
 
-    def set_input_offsets(self, input_offsets):
-        normalized = {name: [int(offset) for offset in offsets] for name, offsets in input_offsets.items()}
-        if normalized != self.input_offsets:
-            raise ValueError("Input offsets are fixed by the expert prediction contracts.")
-
-    def initialize(self, patients, num_workers=4, *, strict=False):
+    def initialize(self, patients: list[str], num_workers: int = 4, *, strict: bool = False) -> None:
         self.all_patients = list(patients)
         self.initialized = False
         start_method = "forkserver" if num_workers > 1 else None
@@ -141,7 +101,7 @@ class PairedDataset(Dataset):
             else:
                 logger.info(f"Reusing prepared EDF channels for expert '{name}'.")
             self.component_files[name] = prepared_files[key]
-        common_paths = set(str(file.path) for file in self.base.edf_files)
+        common_paths = {str(file.path) for file in self.base.edf_files}
         for files in self.component_files.values():
             common_paths &= set(files)
         base_files = [file for file in self.base.edf_files if str(file.path) in common_paths]
@@ -158,16 +118,9 @@ class PairedDataset(Dataset):
             valid = np.ones(len(offsets), dtype=bool)
             for name, dataset in self.datasets.items():
                 local = self.component_files[name][str(base_file.path)]
-                if local.end_date is None:
-                    local_offsets = np.arange(local.length, dtype=np.int64) if local.start_offsets is None else np.asarray(local.start_offsets, dtype=np.int64)
-                    first = local.start_date + int(local_offsets.min()) * dataset.stride
-                    last = local.start_date + int(local_offsets.max()) * dataset.stride
-                else:
-                    first = local.start_date
-                    last = local.end_date - dataset.total_input
                 for offset in self.input_offsets[name]:
                     starts = anchors + pd.Timedelta(offset, unit="ns")
-                    valid &= (starts >= first) & (starts <= last)
+                    valid &= dataset.window_available(starts - dataset.offset_left, starts + dataset.offset_right, local.start_date, local.end_date)
             if valid.any():
                 copied = copy.copy(base_file)
                 copied.start_offsets = offsets[valid]
@@ -182,10 +135,10 @@ class PairedDataset(Dataset):
         self.classes = list(self.base.classes)
         self.initialized = True
 
-    def __len__(self):
+    def __len__(self) -> int:
         return self.upper_bounds[-1] if self.upper_bounds else 0
 
-    def get_items(self, locations):
+    def get_items(self, locations: list[tuple[EDFFile, pd.Timestamp]]) -> list[dict[str, Any] | None]:
         """Build aligned samples while sharing native reads within each patient."""
         requests = {}
         plans = []
@@ -236,49 +189,11 @@ class PairedDataset(Dataset):
             results.append(result)
         return results
 
-    def get_item(self, base_file, start):
+    def get_item(self, file: EDFFile, time: pd.Timestamp) -> dict[str, Any] | None:
         """Build one aligned sample while leaving window loading to BaseDataset."""
-        return self.get_items([(base_file, start)])[0]
+        return self.get_items([(file, time)])[0]
 
-    def candidate_indices(self, original_index):
-        patient_index = bisect.bisect_right(self.upper_bounds, original_index)
-        yield original_index
-        if self.rejection_strategy in {"patient", "patient_then_global"}:
-            for _ in range(max(0, self.online_max_tries - 1)):
-                yield int(np.random.randint(self.lower_bounds[patient_index], self.upper_bounds[patient_index]))
-        if self.rejection_strategy in {"global", "patient_then_global"}:
-            for _ in range(self.online_max_tries):
-                yield int(np.random.choice(len(self)))
-
-    def item_from_index(self, index):
-        base_file, start = self.location_from_index(index)
-        views = []
-        for _ in range(self.n_views):
-            item = self.get_item(base_file, start)
-            if item is None:
-                return None
-            views.append(item)
-        return views[0] if self.n_views == 1 else stack_repeated_views(views)
-
-    def location_from_index(self, index):
-        patient_index = bisect.bisect_right(self.upper_bounds, index)
-        base_file = self.edf_files[patient_index]
-        local_index = index - self.lower_bounds[patient_index]
-        start = base_file.start_date + self.stride * int(base_file.start_offsets[local_index])
-        return base_file, start
-
-    def __getitem__(self, index):
-        if not self.initialized:
-            raise ValueError("PairedDataset is not initialized.")
-        if index < 0 or index >= len(self):
-            raise IndexError(index)
-        for candidate_index in self.candidate_indices(index):
-            item = self.item_from_index(candidate_index)
-            if item is not None:
-                return item
-        return None
-
-    def __getitems__(self, indices):
+    def __getitems__(self, indices: list[int]) -> list[dict[str, Any] | None]:
         """Fetch one evaluation batch, sharing requests by patient and sample contract."""
         indices = list(indices)
         if not self.initialized:

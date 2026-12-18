@@ -4,8 +4,10 @@ import math
 
 import pandas as pd
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from einops import rearrange
+from jaxtyping import Float
+from torch import nn
 
 from sleepwalker.models.BaseModel import BaseModel, ClassifierModel, EmbeddingModel
 from sleepwalker.models.preprocessors.RobustScaler import RobustScaler
@@ -22,21 +24,21 @@ class USleep(BaseModel, EmbeddingModel, ClassifierModel):
     def __init__(
         self,
         *,
-        ts_len,
-        n_channels,
-        classes=None,
-        sampling_frequency,
-        depth=12,
-        init_filters=5,
-        kernel_size=9,
-        dilation=1,
-        epoch_len="30s",
-        activation="elu",
-        dense_classifier_activation="tanh",
-        transition_window=1,
-        complexity_factor=2,
-        sequence_len=1,
-    ):
+        ts_len: int,
+        n_channels: int,
+        classes: list[str] | None = None,
+        sampling_frequency: int,
+        depth: int = 12,
+        init_filters: int = 5,
+        kernel_size: int = 9,
+        dilation: int = 1,
+        epoch_len: str = "30s",
+        activation: str = "elu",
+        dense_classifier_activation: str = "tanh",
+        transition_window: int = 1,
+        complexity_factor: int = 2,
+        sequence_len: int = 1,
+    ) -> None:
         super().__init__(preprocessors=[RobustScaler()])
 
         self.classes = list(classes) if classes is not None else None
@@ -114,14 +116,14 @@ class USleep(BaseModel, EmbeddingModel, ClassifierModel):
             self.sequence_conv1 = None
             self.sequence_conv2 = None
 
-    def activate(self, x, activation_name):
+    def activate(self, x: torch.Tensor, activation_name: str) -> torch.Tensor:
         if activation_name == "elu":
             return F.elu(x)
         if activation_name == "tanh":
             return torch.tanh(x)
         return F.relu(x)
 
-    def match_residual(self, x, residual):
+    def match_residual(self, x: torch.Tensor, residual: torch.Tensor) -> torch.Tensor:
         """Center-crop or pad decoder features to a residual connection."""
         difference = x.shape[-1] - residual.shape[-1]
         if difference > 0:
@@ -132,7 +134,7 @@ class USleep(BaseModel, EmbeddingModel, ClassifierModel):
             return F.pad(x, (missing // 2, missing // 2 + missing % 2))
         return x
 
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch features"]:
         if x.ndim != 3 or x.shape[-1] != self.n_channels:
             raise ValueError(f"Expected input shaped [B, T, {self.n_channels}], got {tuple(x.shape)}.")
         x = x.transpose(1, 2)
@@ -158,7 +160,7 @@ class USleep(BaseModel, EmbeddingModel, ClassifierModel):
         start = (x.shape[-1] - output_samples) // 2
         x = x[..., start:start + output_samples]
         x = F.avg_pool1d(x, self.samples_per_epoch, self.samples_per_epoch)
-        return x.transpose(1, 2).reshape(x.shape[0], -1)
+        return rearrange(x, "batch features steps -> batch (steps features)")
 
     def feature_dim(self) -> int:
         return self._feature_dim
@@ -169,7 +171,7 @@ class USleep(BaseModel, EmbeddingModel, ClassifierModel):
             {"layout": "BTC", "ts_len": self.ts_len, "n_channels": self.n_channels},
         )
 
-    def compute(self, x: torch.Tensor) -> torch.Tensor:
+    def compute(self, x: Float[torch.Tensor, "batch time channels"]) -> Float[torch.Tensor, "batch steps classes"]:
         x = self.encode(x)
         if self.classes is None or self.sequence_conv1 is None or self.sequence_conv2 is None:
             raise ValueError("USleep classification requires classes to be set.")

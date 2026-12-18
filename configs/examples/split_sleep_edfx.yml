@@ -1,0 +1,14 @@
+dataset: sleepwalker.datasets.SleepEDFx.SleepEDFx
+input_dir: data/sleep-edfx/SC
+output_file: splits/sleep-edfx.yml
+seed: 17
+fractions:
+- 0.72
+- 0.1
+- 0.18
+patient_filter:
+  name: sleepwalker.training.files.filter_edf_files
+  channels:
+    eeg:
+    - EEG Fpz-Cz
+workers: 2

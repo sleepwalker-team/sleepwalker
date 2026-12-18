@@ -43,9 +43,9 @@
 Score a recording with a trained package:
 
 ```python
-from sleepwalker.deployment import load_packaged_model
+from sleepwalker.deployment import PackagedModel
 
-package = load_packaged_model("artifacts/sleep-staging", map_location="cpu")
+package = PackagedModel.load("artifacts/sleep-staging", map_location="cpu")
 predictions = package.predict_patient("recordings/night.edf", device="cpu")
 print(predictions[["time", "prediction"]].head())
 ```

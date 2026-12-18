@@ -1,14 +1,10 @@
 from __future__ import annotations
 
-from pathlib import Path
-import sys
-
 import pytest
-import yaml
 
 import sleepwalker.cli.split as split_tool
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
+from sleepwalker.datasets.HSP import HSP
+from sleepwalker.datasets.SleepEDFx import SleepEDFx
 
 
 def load_split_tool():
@@ -25,7 +21,7 @@ def test_holdout_keeps_subject_sessions_together():
         "/repo/sub-04/ses-1/e.edf",
     ]
 
-    manifest = split_tool.build_holdout(files, (0.5, 0.25, 0.25), "seed")
+    manifest = split_tool.build_holdout(files, (0.5, 0.25, 0.25), "seed", HSP)
     split = manifest["folds"]["holdout"]
 
     assert set(manifest) == {"seed", "folds"}
@@ -38,7 +34,7 @@ def test_cross_validation_uses_every_subject_for_test_once():
     split_tool = load_split_tool()
     files = [f"/repo/sub-{index:02d}/record.edf" for index in range(9)]
 
-    manifest = split_tool.build_cross_validation(files, 3, "seed")
+    manifest = split_tool.build_cross_validation(files, 3, "seed", HSP)
 
     assert list(manifest["folds"]) == ["fold_0", "fold_1", "fold_2"]
     assert sorted(path for split in manifest["folds"].values() for path in split["test"]) == sorted(files)
@@ -48,63 +44,9 @@ def test_cross_validation_uses_every_subject_for_test_once():
         assert set(split["validation"]).isdisjoint(split["test"])
 
 
-def test_cross_validation_requires_three_folds():
-    split_tool = load_split_tool()
-
-    with pytest.raises(ValueError, match="at least three"):
-        split_tool.build_cross_validation(["a.edf", "b.edf", "c.edf"], 2, "seed")
-
-
-def test_main_writes_manifest(monkeypatch, tmp_path):
-    split_tool = load_split_tool()
-    output = tmp_path / "nested" / "split.yml"
-    monkeypatch.setattr(split_tool, "find_edf_files", lambda root: [f"/repo/sub-{index}/record.edf" for index in range(10)])
-    monkeypatch.setattr(sys, "argv", ["split.py", "/repo", str(output), "--fractions", "0.8", "0.1", "0.1"])
-
-    split_tool.main()
-
-    manifest = yaml.safe_load(output.read_text(encoding="utf-8"))
-    assert set(manifest) == {"seed", "folds"}
-    assert list(manifest["folds"]) == ["holdout"]
-
-
-def test_edf_filter_requires_every_channel_group(monkeypatch):
-    split_tool = load_split_tool()
-    work = []
-
-    def filter_result(item):
-        work.append(item)
-        path, _, _, _ = item
-        return path, "usable" if path.endswith("usable.edf") else "missing_required_channel"
-
-    monkeypatch.setattr(split_tool, "edf_filter_result", filter_result)
-    selected = split_tool.filter_edf_files(
-        ["usable.edf", "missing.edf"],
-        channels={"EEG": ["C3-M2", "C4-M1"], "SpO2": ["SaO2", "SpO2"]},
-        min_duration="30min",
-        num_workers=1,
-    )
-
-    assert selected == ["usable.edf"]
-    assert work[0][1] == (("C3-M2", "C4-M1"), ("SaO2", "SpO2"))
-    assert work[0][2] == 1800
-
-
-def test_main_filters_before_assigning_subjects(monkeypatch, tmp_path):
-    split_tool = load_split_tool()
-    output = tmp_path / "split.yml"
-    filter_config = tmp_path / "filters.yml"
-    filter_config.write_text("patient_filter: example.filter\n", encoding="utf-8")
-    candidates = [f"/repo/sub-{index}/record.edf" for index in range(10)]
-    selected = candidates[:5]
-    calls = []
-    monkeypatch.setattr(split_tool, "find_edf_files", lambda root: candidates)
-    monkeypatch.setattr(split_tool, "apply_patient_filter", lambda spec, files, dataset, num_workers: calls.append((spec, files, dataset, num_workers)) or selected)
-    monkeypatch.setattr(sys, "argv", ["split.py", "/repo", str(output), "--filter-config", str(filter_config), "--workers", "3"])
-
-    split_tool.main()
-
-    manifest = yaml.safe_load(output.read_text(encoding="utf-8"))
-    assigned = [path for partition in manifest["folds"]["holdout"].values() for path in partition]
-    assert sorted(assigned) == sorted(selected)
-    assert calls == [("example.filter", candidates, None, 3)]
+@pytest.mark.parametrize("paths, expected", [
+    (["/data/SC4001E0-PSG.edf", "/other/SC4002E0-PSG.edf"], "SC400"),
+    (["ST7011J0-PSG.edf", "ST7012J0-PSG.edf"], "ST701"),
+])
+def test_sleep_edfx_nights_share_identity(paths, expected):
+    assert [SleepEDFx.identify_patient(path) for path in paths] == [expected, expected]

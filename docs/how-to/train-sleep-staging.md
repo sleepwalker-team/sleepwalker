@@ -17,26 +17,27 @@ import torch
 
 from sleepwalker.datasets.Basedataset import ChannelConfig, batch_collate
 from sleepwalker.datasets.SleepEDFx import SleepEDFx
-from sleepwalker.datasets.normalizer.EEGFilterNormalizer import EEGFilterNormalizer
+from sleepwalker.datasets.normalizer import ConvertUnit, EEGFilterNormalizer
 from sleepwalker.datasets.utils import get_edf_files_in_repo, random_split
 from sleepwalker.models.AttnSleep import AttnSleep
 from sleepwalker.trainer.MulticlassTrainer import MulticlassTrainer
 from sleepwalker.trainer.Run import RunCfg, run
 from sleepwalker.training.callbacks import map_events
-from sleepwalker.trainer.utils.targets import prepare_multiclass_target
+from sleepwalker.trainer.utils.targets import prepare_target
 
 
-classes = ["n1", "n2", "n3", "rem", "wake"]
+classes = ["wake", "n1", "n2", "n3", "rem"]
+output_contract = {"type": "single-head-multiclass", "classes": classes, "sequence_len": 1, "step": "30s", "offset": "0s"}
 
 def make_dataset():
     return SleepEDFx(
-        channels=[ChannelConfig("eeg", ["EEG Fpz-Cz"], preprocessors=[EEGFilterNormalizer(fs=100)], unit="uV")],
+        channels=[ChannelConfig("eeg", ["EEG Fpz-Cz"], preprocessors=[ConvertUnit("uV"), EEGFilterNormalizer(fs=100)])],
         sample_frequency=100,
         annotation_labels=classes,
-        prepare_events=partial(map_events, mapping={label: label for label in classes}),
-        total_input="30s",
+        prepare_annotations=partial(map_events, mapping={label: label for label in classes}),
+        offset_right="30s",
         stride="30s",
-        prepare_target=partial(prepare_multiclass_target, target_classes=classes, target_resolution="30s"),
+        prepare_target=partial(prepare_target, output_contract=output_contract),
     )
 
 files = get_edf_files_in_repo("data/sleep-edfx/SC")
@@ -55,15 +56,14 @@ model = AttnSleep(n_channels=1, ts_len=3000, classes=classes)
 trainer = MulticlassTrainer(
     epochs=5,
     optimizer=lambda model: torch.optim.Adam(model.parameters(), lr=1e-3),
-    classes=classes,
+    output_contract=output_contract,
     loss_function=torch.nn.functional.cross_entropy,
-    target_resolution="30s",
     device="cuda:0" if torch.cuda.is_available() else "cpu",
     early_stopping=3,
 )
 ```
 
-Use the same `classes` list for target preparation, the model, and the trainer. Its order determines both the target columns and the predicted class indices. The `optimizer` argument is a factory that receives the model, not an optimizer instance; the trainer calls it with the model on the first `fit()`, so the parameter groups must be extracted inside the factory (the natural-looking `partial(torch.optim.Adam, lr=1e-3)` fails — see [Accept optimizer factories that receive the model](../roadmap.md#accept-optimizer-factories-that-receive-the-model)).
+Use the same `output_contract` for target preparation and the trainer, and the same `classes` for the model. Its order determines both the target columns and the predicted class indices. The `optimizer` argument is a factory that receives the model, not an optimizer instance; the trainer calls it with the model on the first `fit()`, so the parameter groups must be extracted inside the factory (the natural-looking `partial(torch.optim.Adam, lr=1e-3)` fails — see [Accept optimizer factories that receive the model](../roadmap.md#accept-optimizer-factories-that-receive-the-model)).
 
 ## Assemble the run and train
 
@@ -78,6 +78,8 @@ configuration = RunCfg(
     train_datasets=[train_dataset],
     val_datasets=[validation_dataset],
     test_datasets=[("sleep-edfx", test_dataset)],
+    output_contract=output_contract,
+    deployment_dataset=train_dataset,
     batch_size=32,
     n_samples=4096,
     n_samples_test=1024,
@@ -104,10 +106,10 @@ artifacts/sleep-edfx-attnsleep-python/
 ## Predict another recording
 
 ```python
-from sleepwalker.deployment import load_packaged_model
+from sleepwalker.deployment import PackagedModel
 
 
-package = load_packaged_model("artifacts/sleep-edfx-attnsleep-python", map_location="cpu")
+package = PackagedModel.load("artifacts/sleep-edfx-attnsleep-python", map_location="cpu")
 predictions = package.predict_patient("recordings/night.edf", device="cpu", progress=True)
 
 print(predictions[["time", "prediction", "valid"]].head())
@@ -129,7 +131,7 @@ package = save_packaged_model(
     task="sleep",
     model=model,
     dataset=train_dataset,
-    classification_contract=trainer.classification_contract(),
+    output_contract=trainer.output_contract,
     config={"experiment": "custom-loop"},
 )
 ```

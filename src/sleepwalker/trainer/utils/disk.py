@@ -15,24 +15,24 @@ import torch
 class NumpyEncoder(json.JSONEncoder):
     """Encode the scalar/container types commonly written by experiments."""
 
-    def default(self, value):
-        if isinstance(value, np.integer):
-            return int(value)
-        if isinstance(value, np.floating):
-            return float(value)
-        if isinstance(value, np.bool_):
-            return bool(value)
-        if isinstance(value, np.ndarray):
-            return value.tolist()
-        if isinstance(value, pd.Timedelta):
-            return str(value)
-        if isinstance(value, pd.Timestamp):
-            return value.isoformat()
-        if isinstance(value, Path):
-            return str(value)
-        if isinstance(value, set):
-            return sorted(value)
-        return super().default(value)
+    def default(self, o: Any) -> Any:
+        if isinstance(o, np.integer):
+            return int(o)
+        if isinstance(o, np.floating):
+            return float(o)
+        if isinstance(o, np.bool_):
+            return bool(o)
+        if isinstance(o, np.ndarray):
+            return o.tolist()
+        if isinstance(o, pd.Timedelta):
+            return str(o)
+        if isinstance(o, pd.Timestamp):
+            return o.isoformat()
+        if isinstance(o, Path):
+            return str(o)
+        if isinstance(o, set):
+            return sorted(o)
+        return super().default(o)
 
 
 def json_ready(value: Any) -> Any:
@@ -42,12 +42,12 @@ def json_ready(value: Any) -> Any:
 
 def read_jsonl(filename: str) -> pd.DataFrame:
     """Read newline-delimited JSON records into a DataFrame."""
-    with open(filename, "r", encoding="utf-8") as f:
+    with open(filename, encoding="utf-8") as f:
         data = [json.loads(line) for line in f if line.strip()]
     return pd.DataFrame(data)
 
 
-def append_to_jsonl(filename: str, record: dict):
+def append_to_jsonl(filename: str, record: dict[str, Any]) -> None:
     """Append one JSON record to a `.jsonl` artifact file.
 
     Args:
@@ -87,11 +87,11 @@ class CloudpickleAdapter:
     loads = staticmethod(pickle.loads)
 
 
-def load_checkpoint(path, map_location=None):
-    """Load a trainer/model pair and validate it using the saved trainer."""
+def load_checkpoint(path: str | os.PathLike, map_location: str | torch.device | None = None) -> dict[str, Any]:
+    """Load model, trainer state, and explicit run metadata from one payload."""
     checkpoint = torch.load(path, map_location=map_location, pickle_module=CloudpickleAdapter, weights_only=False)
-    if not isinstance(checkpoint, dict) or set(checkpoint) != {"trainer", "model"}:
-        raise TypeError("Expected a checkpoint containing exactly trainer and model.")
+    if not isinstance(checkpoint, dict) or set(checkpoint) != {"trainer", "model", "metadata"}:
+        raise TypeError("Expected a checkpoint containing trainer, model, and metadata.")
     trainer, model = checkpoint["trainer"], checkpoint["model"]
     trainer.validate_training_state(model)
-    return trainer, model
+    return checkpoint

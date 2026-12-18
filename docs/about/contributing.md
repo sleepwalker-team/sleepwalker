@@ -9,7 +9,7 @@ Sleepwalker is developed in the open with the help of LLM-based coding agents, a
 What matters is that **every pull request is held to the same bar, regardless of who or what wrote it.** An agent-authored PR is reviewed exactly like a human-authored one: it must be correct, tested, minimal, and consistent with the code around it. In practice that means:
 
 - **You own the change.** If you open a PR, you understand every line in it and can explain and defend it. Do not open a PR you have not read.
-- **Verify, do not assume.** Run the code, run the tests, and check the docs build before opening. A plausible-looking patch that was never executed is not ready.
+- **Verify, do not assume.** Run `make check` before opening; CI runs the same command. A plausible-looking patch that was never executed is not ready.
 - **Keep it small and focused.** One change per PR. Do not let an agent sprawl across the tree or reformat files it was not asked to touch.
 - **No invented APIs.** Do not add behavior, arguments, or examples that the implementation does not actually support. If something cannot be verified, say so rather than papering over it.
 
@@ -24,13 +24,6 @@ Sleepwalker is research code. The goals, in rough priority order:
 - **APIs may break.** There is no obligation to preserve backwards compatibility unless a page says so.
 - **Fail loud and early.** Bad input should raise a clear error at the point of the mistake, not silently produce wrong numbers three layers down.
 - **API first, tooling second.** Dataset classes, models, trainers, loaders, and deployment functions must stay directly usable from Python. Commands and YAML construct those objects for repeatable runs; they must not contain behavior a Python caller cannot reach.
-
-A few concrete conventions:
-
-- Imports go at the top of the file; no in-function imports.
-- No leading underscores in function names.
-- Do not force a line wrap for overly long lines.
-- Do not use `getattr` inside a class for its own members. Class members always exist and are set to a correct value; in the worst case they are set to `None` in the constructor.
 
 If you want to plan or discuss an implementation before writing it, open an issue or a draft — a brief summary of the intended approach is welcome before code.
 
@@ -88,13 +81,6 @@ Write public pages for a researcher trying to complete a task. Start with the ob
 
 A tutorial should produce a working result from one realistic example. A how-to guide should solve one named problem without turning into a tour of the source tree. State required inputs, expected outputs, shapes, units, and important failure cases. Do not invent pseudocode that looks executable. If behavior cannot be verified from the implementation or a test, mark it as unknown.
 
-Docstrings and comments:
-
-- Public docstrings state accepted values, shapes, units, returned values, mutation, and failure modes.
-- Module docstrings identify the code in the file without narrating the repository history.
-- Inline comments explain non-obvious reasons, numerical constraints, or scientific assumptions.
-- Remove comments that only restate the next line of code.
-
 Update reference text when a signature or return value changes; update a task page when the command a user should run changes.
 
 ## Preview your changes
@@ -107,4 +93,19 @@ zensical build --clean
 zensical serve
 ```
 
-The build reports broken internal links and reference errors; fix them before opening. Run the test suite the same way you would for any code change.
+The build reports broken internal links and reference errors; fix them before opening.
+
+## Run the checks
+
+```bash
+python -m pip install -e ".[dev]"
+make check
+```
+
+This runs Ruff and `tools/house_rules.py` (the [style guide](style-guide.md)), Pyright, `sleepwalker check` on the example configurations, and the tests. Each part also runs alone: `make lint`, `make types`, `make configs`, `make test`.
+
+## What to test
+
+The suite is small on purpose and runs in seconds. Add a test only when a mistake would change results without crashing: target construction, timing, units, patient splits, metrics, and saved models. Do not test constructors, error wording, or anything Pyright already checks.
+
+`tests/test_real_datasets.py` reads a few batches from real recordings. Set the paths it names, such as `SHHS_PATH`, and run it after changing a dataset reader. CI cannot.

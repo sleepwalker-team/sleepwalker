@@ -3,13 +3,17 @@
 from collections.abc import Sequence
 
 import torch
+from jaxtyping import Float
 from torch import nn
 
 
 class FixedChannelStandardizer(nn.Module):
     """Standardize the last tensor dimension with fixed channel statistics."""
 
-    def __init__(self, means: Sequence[float], standard_deviations: Sequence[float]):
+    means: torch.Tensor
+    standard_deviations: torch.Tensor
+
+    def __init__(self, means: Sequence[float], standard_deviations: Sequence[float]) -> None:
         super().__init__()
         means_tensor = torch.as_tensor(list(means), dtype=torch.float32)
         standard_deviations_tensor = torch.as_tensor(list(standard_deviations), dtype=torch.float32)
@@ -39,6 +43,6 @@ class FixedChannelStandardizer(nn.Module):
         shape[-1] = self.means.numel()
         return (data - self.means.view(shape)) / self.standard_deviations.view(shape)
 
-    def forward(self, data: torch.Tensor) -> torch.Tensor:
+    def forward(self, data: Float[torch.Tensor, " *shape"]) -> Float[torch.Tensor, " *shape"]:
         """Alias :meth:`transform` for module composition."""
         return self.transform(data)

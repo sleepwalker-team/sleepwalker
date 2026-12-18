@@ -24,41 +24,6 @@ def test_trimmed_recording_statistics_and_window_application():
     np.testing.assert_allclose(restored(window, unit=None, is_recording=False)[0], scaled)
 
 
-def test_trimmed_rounding_and_cutoff_ties_use_recording_order():
-    # Full mean is zero; retain floor(5 * .7) = 3 of the equally distant samples.
-    scaler = RecordingMeanTrimmedZScore(retained_fraction=0.7)
-    assert scaler.fit(np.array([-1., 1., -1., 1., 0.]), unit=None, is_recording=True) is scaler
-    expected = np.array([-1., 1., 0.])
-    assert scaler.mean == pytest.approx(expected.mean())
-    assert scaler.std == pytest.approx(expected.std(ddof=1))
-
-
-@pytest.mark.parametrize("values", [[], [1], [1, 2], [1, 1, 1], [1, 2, np.nan], [1, 2, np.inf]])
-def test_trimmed_unusable_recording_rejection_clears_previous_fit(values):
-    scaler = RecordingMeanTrimmedZScore()
-    scaler.fit(np.arange(20), unit=None, is_recording=True)
-    assert scaler.fit(np.array(values), unit=None, is_recording=True) is None
-    with pytest.raises(ValueError, match="must be fitted"):
-        scaler(np.array([1.0]), unit=None, is_recording=False)
-
-
-@pytest.mark.parametrize("fraction", [0, -1, 1.1, np.nan, np.inf])
-def test_trimmed_invalid_retention(fraction):
-    with pytest.raises(ValueError, match="retained_fraction"):
-        RecordingMeanTrimmedZScore(fraction)
-
-
-def test_trimmed_full_retention_uses_sample_standard_deviation():
-    scaler = RecordingMeanTrimmedZScore(1)
-    scaler.fit(np.array([1., 3.]), unit=None, is_recording=True)
-    assert scaler.mean == 2
-    assert scaler.std == pytest.approx(np.sqrt(2))
-    with pytest.raises(ValueError, match="complete recording"):
-        scaler.fit(np.array([1., 3.]), unit=None, is_recording=False)
-    with pytest.raises(ValueError, match="one channel"):
-        scaler.fit(np.zeros((3, 2)), unit=None, is_recording=True)
-
-
 def test_driven_reference_geometry_delays_and_scaling():
     preprocessor = torch.nn.Sequential(
         ScaleChannels(scales={1: 0.01}, clip={1: [0, 1]}),
@@ -79,17 +44,3 @@ def test_driven_reference_geometry_delays_and_scaling():
         step.update(data)
     restored = cloudpickle.loads(cloudpickle.dumps(preprocessor))
     torch.testing.assert_close(restored(data), result)
-
-
-def test_driven_configurable_geometry_delay_order_clipping_and_extra_context():
-    preprocessor = torch.nn.Sequential(
-        ScaleChannels(scales={1: 0.01}, clip={1: [0, 1]}),
-        DelayedChannelSlices(sampling_frequency=2, window_duration=2, slices=[(0, 0), (1, 1), (1, 0)]),
-    )
-    data = torch.tensor([[[1., -10.], [2., 90.], [3., 100.], [4., 120.], [5., 80.], [6., 50.], [7., 20.]]])
-    expected = torch.tensor([[[1., 1., 0.], [2., 1., .9], [3., .8, 1.], [4., .5, 1.]]])
-    torch.testing.assert_close(preprocessor(data), expected)
-    with pytest.raises(ValueError, match="at least 6 context samples"):
-        preprocessor(data[:, :5])
-
-

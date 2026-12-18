@@ -11,7 +11,7 @@ Required fields:
 | `experiment_name` | `str` | Run name; artifacts go to `<log_path>/<experiment_name>/`. |
 | `model_name` | `str` | Short model identifier written into test records and used as the package task fallback. |
 | `model` | `nn.Module` | The constructed model to train. |
-| `trainer` | object | Anything exposing `fit`, `test`, `save_checkpoint`, `classification_contract()`. |
+| `trainer` | object | Anything exposing `fit`, `test`, `save_checkpoint`, `output_contract`. |
 | `train_datasets` | `list` | Training datasets; combined into one when several are given. |
 | `val_datasets` | `list` | Validation datasets; combined if non-empty, else no validation. |
 | `test_datasets` | `list[tuple[str, object]]` | Named test datasets as `(label, dataset)` pairs; each evaluated separately. |
@@ -24,6 +24,9 @@ Optional fields:
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `n_samples_test` | `None` | Candidate budget for test loaders. |
+| `n_samples_validation` | `None` | Candidate budget for the validation loader. Unset, ordinary training uses `n_samples` and batch training the whole validation set. |
+| `validation_sampling` | `"sequential"` | How validation windows are picked: `sequential` (the first `n_samples`) or `random`. |
+| `validation_stride` | `1` | With `sequential`, take every `validation_stride`-th validation window: the same subset at every validation, spread over the whole set. |
 | `patients_per_epoch` | `None` | If set, training sampling becomes `patient_balanced` instead of `random` (see [Performance](performance.md#patientsampler-an-exposure-policy)). |
 | `patient_group_size` | `None` | Locality group size passed through to the patient sampler. |
 | `test_repeats` | `[1]` | Each repeat `r` evaluates with `n_views=r` repeated overlapping views per window via a `RepeatedViewModel`. |
@@ -77,15 +80,16 @@ The `sleepwalker` command dispatches to subcommands:
 
 | Command | Arguments | What it does |
 | --- | --- | --- |
+| `check` | `CONFIG [...]` | Validate training or evaluation configurations without opening recordings. |
 | `train` | `CONFIG [--fold FOLD]` | Full run from a YAML config. |
 | `dry` | `CONFIG [--fold FOLD]` | One-epoch smoke test: caps patients (≤30/10/10), batch ≤16, tiny sample budgets, no MLflow, no package export, temp log dir. |
 | `resume` | `CHECKPOINT` | Continue a run from `checkpoint.pt`. |
-| `split` | `INPUT_DIR OUTPUT_FILE [--fractions T V T \| --folds N] [--seed S] [--filter-config YML] [--workers N]` | Build a deterministic, subject-level split manifest (holdout or ≥3-fold CV). |
+| `split` | `CONFIG` | Build a deterministic, subject-level split manifest (holdout or ≥3-fold CV). |
 | `evaluate` | `[--overwrite] CONFIG` | Evaluate a packaged classifier on EDF manifests → JSONL metrics. |
 | `evaluate-system` | `[--overwrite] CONFIG` | Evaluate a dependency-aware system of packaged classifiers. |
 | `mirror-edf` | `SOURCE DEST CONFIG [...]` | Copy an EDF repo keeping only the channels/rate a config needs. |
 
-There is **no `sleepwalker predict` command**; prediction from the CLI goes through `evaluate`, and single-recording prediction is a Python call (`package.predict_patient`, see [Predict sleep stages](predict-patient.md)). <!-- TODO: add a `sleepwalker predict` command. See the [roadmap](../roadmap.md#stabilize-command-line-prediction-and-evaluation). -->
+There is **no `sleepwalker predict` command**; prediction from the CLI goes through `evaluate`, and single-recording prediction is a Python call (`package.predict_patient`, see [Predict sleep stages](predict-patient.md)).
 
 ### External runtimes
 
@@ -123,10 +127,16 @@ Evaluation telemetry defaults to the result path with its `.jsonl` suffix replac
 
 ## The YAML configuration
 
-A training YAML has up to five top-level keys:
+A training YAML declares the shared output contract alongside its components:
 
 ```yaml
 seed: 17                 # passed to seed_everything (default 17)
+output_contract:
+  type: single-head-multiclass
+  classes: [wake, n1, n2, n3, rem]
+  sequence_len: 1
+  step: 30s
+  offset: 0s
 fold: fold_0             # optional default fold, overridable with --fold
 data:                    # one dataset mapping, or a list for multi-dataset training
   name: sleepwalker.datasets.SleepEDFx.SleepEDFx
@@ -143,7 +153,7 @@ run:
 
 **Component specs.** Every component is a mapping with a fully qualified dotted `name` plus its constructor arguments beside it. There is no short-name registry for models or trainers — you write the import path. A bare string starting with `sleepwalker.` or `torch.` is imported as a callable.
 
-**Context injection.** Before building the model, the CLI derives `classes`, `sequence_len`, `input_channels`, `n_channels`, `ts_len`, and `sampling_frequency` from the first dataset entry and injects any of these that the model's constructor accepts but the YAML did not set. This is why the model in the example above needs no arguments: it cannot disagree with the data it trains on.
+**Context injection.** The CLI passes the top-level `output_contract` directly to components and target callbacks accepting that parameter. It takes `classes` and `sequence_len` from this contract. From the dataset, it derives `input_channels`, `n_channels`, `ts_len`, and `sampling_frequency` from the first dataset entry and injects any of these that the model's constructor accepts but the YAML did not set. This is why the model in the example above needs no arguments: it cannot disagree with the data it trains on.
 
 **Factories.** `trainer.optimizer` is turned into `lambda model: <symbol>(model.parameters(), **args)` and `trainer.lr_scheduler` into a `partial` the trainer completes with `epochs`/`steps_per_epoch` when the scheduler demands them. In YAML you therefore write plain constructor arguments:
 
@@ -157,7 +167,7 @@ trainer:
   loss_function: torch.nn.functional.cross_entropy
 ```
 
-**Dataset entries.** Keys consumed by the CLI itself are `files`, `num_workers`, `strict`, `label`, `output_classes`, and `patient_filter`; everything else goes to the dataset constructor. `files` is either a path to a split manifest (from `sleepwalker split`) or a mapping of role → selector function with optional `validation_fraction` / `test_fraction` that carve held-out subsets from the training pool using the config `seed`. A `patient_filter` may only *remove* paths from a partition, never add or move them.
+**Dataset entries.** Keys consumed by the CLI itself are `files`, `num_workers`, `strict`, `label`, and `patient_filter`; everything else goes to the dataset constructor. `files` names a generated path manifest. A `patient_filter` may only *remove* paths from a partition, never add or move them.
 
 !!! note "Cached datasets"
     For cached datasets such as `NumpyDataset`, the adapter skips EDF initialization because the constructor already loads the arrays. It verifies that cached patients belong to the configured partition; use a separate cache for each partition.
@@ -173,9 +183,9 @@ mutually exclusive, with no global/task fallback or field precedence.
 For independent systems, `data.datasets` provides each task's complete labelled
 dataset; each package evaluates its own entry, without a reference dataset.
 
-Each specification names `channels`, `sample_frequency`, `total_input`, `stride`,
+Each specification names `channels`, `sample_frequency`, `offset_left`, `offset_right`, `stride`,
 `resample_type`
-and explicit `annotation_labels` / `prepare_events`. Each channel declares its logical name, physical aliases,
+and explicit `annotation_labels` / `prepare_annotations`. Each channel declares its logical name, physical aliases,
 `read_mode` and `preprocessors` explicitly. Optional callbacks remain normal constructor
 arguments. YAML anchors may reuse definitions explicitly within a file.
 Older evaluation configs that relied on package inheritance must supply these
@@ -199,19 +209,38 @@ model channel count from that list; see [derived channels](data.md#derived-chann
 
 ```bash
 # 1. Write a subject-level split once
-sleepwalker split data/sleep-edfx/SC splits/edfx.yml --folds 3 --seed 42
+sleepwalker split configs/examples/split_sleep_edfx.yml
 
 # 2. Smoke-test the configuration
 sleepwalker dry configs/examples/sleep_edfx_multiclass.yml
 
 # 3. Train one fold for real
-sleepwalker train configs/examples/sleep_edfx_multiclass.yml --fold fold_0
+sleepwalker train configs/examples/sleep_edfx_multiclass.yml --fold holdout
 
 # 4. Resume if the run died before finishing
 sleepwalker resume results/tutorial/my-run/final/checkpoint.pt
 ```
 
-`resume` locates the original configuration at `<experiment>/hparams.yml` next to the checkpoint's parent directory, re-seeds, rebuilds the datasets from it, and continues at the first epoch that did not complete. It re-enters `run()`, so a run that already wrote its `results.json` cannot be extended, and the rebuilt loader must have the same steps per epoch as the checkpoint. These limitations are tracked on the [roadmap](../roadmap.md#resume-runs-reliably).
+`resume` reads the run configuration and paired input template from checkpoint metadata, re-seeds, rebuilds the datasets, and continues at the first epoch that did not complete. It re-enters `run()`, so a run that already wrote its `results.json` cannot be extended, and the rebuilt loader must have the same steps per epoch as the checkpoint. These limitations are tracked on the [roadmap](../roadmap.md#resume-runs-reliably).
 
 !!! warning "Trainers default to cuda:0"
     `MulticlassTrainer` and friends default to `device="cuda:0"`, and the CLI does not override this. On a CPU-only machine, set `device: cpu` in the trainer section or the run fails inside CUDA initialization. See the [roadmap](../roadmap.md#detect-the-training-device).
+
+
+### Participant identity for splitting
+
+Run `sleepwalker split CONFIG` with a dedicated split YAML. All options live in that file:
+
+```yaml
+dataset: sleepwalker.datasets.SleepEDFx.SleepEDFx
+input_dir: data/sleep-edfx/SC
+output_file: splits/sleep-edfx.yml
+seed: 17
+folds: 20
+```
+
+For a holdout, replace `folds` with `fractions: [0.8, 0.1, 0.1]`. An optional `test_dir` preserves a separate test cohort; use zero for the random test fraction in that case. Optional `patient_filter` functions receive paths; configure their channel requirements explicitly (see `configs/examples/split_sleep_edfx.yml`). `workers` controls filter parallelism. Paths are relative to the working directory.
+
+Only split creation uses the dataset's static `identify_patient` method. HSP groups sessions by `sub-*`; Sleep-EDFx groups nights by participant and study. The base fallback uses the path unchanged. No dataset is constructed for identification.
+
+The generated manifest contains `folds`, each with `train`, `validation`, and `test` path lists. Training sets `data.files` to this manifest. A single fold is selected automatically; multiple folds require an explicit selection. Evaluation reads the same manifest's selected partition. Neither consumer identifies participants, generates partitions or repeatedly validates overlaps. Manually supplied manifests are authoritative.

@@ -1,6 +1,6 @@
 # Discuss and revise the test strategy
 
-Status: Discussion required. No test policy is fixed.
+Status: A first policy is in `docs/about/contributing.md`.
 
 ## Goal
 

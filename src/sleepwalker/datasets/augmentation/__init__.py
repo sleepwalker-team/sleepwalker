@@ -1,10 +1,10 @@
-"""Random signal augmentations applied to a sample during training.
+"""Random signal augmentations applied to a batch during training.
 
-Each augmentation is a plain callable that takes a :class:`pandas.DataFrame` of
-window samples (rows are time steps, columns are channels) and returns a
-transformed ``DataFrame``. All preserve the input shape except
-:class:`ChannelDropout`, which may drop columns. Augmentations are intended for
-the training split only and must not be applied at inference time.
+Each augmentation is a plain callable that takes a tensor shaped
+``[batch, time, channels]`` and returns a new one on the same device. Random
+numbers are drawn separately for every sample. All preserve the input shape
+except :class:`TimeShiftAndCrop`. Augmentations are intended for the training
+split only and must not be applied at inference time.
 """
 
 from .AmplitudeScale import AmplitudeScale

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+import pandas as pd
 
 from sleepwalker.core.signal import read_edf_meta
 from sleepwalker.datasets.Basedataset import BaseDataset
@@ -35,7 +37,7 @@ def has_all_configured_channels(
     return required.issubset(available)
 
 
-def summarize_patient_quality(patient, data_df, label_df, label_extra_df):
+def summarize_patient_quality(patient: str | None, data_df: pd.DataFrame, label_df: pd.DataFrame, label_extra_df: pd.DataFrame | None) -> dict[str, Any] | None:
     """Summarize the signal and task-distribution metrics used for cohort QC."""
     if data_df is None or len(data_df) == 0 or label_df is None or len(label_df) == 0:
         return None

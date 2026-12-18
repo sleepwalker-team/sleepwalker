@@ -97,8 +97,13 @@ data:
     - C4-M1
     preprocessors:
     - name: sleepwalker.datasets.normalizer.RecordingZScore
-  annotation_labels: [wake, n1, n2, n3, rem]
-  prepare_events:
+  annotation_labels:
+  - wake
+  - n1
+  - n2
+  - n3
+  - rem
+  prepare_annotations:
     name: sleepwalker.training.callbacks.map_events
     mapping:
       wake: wake
@@ -107,37 +112,24 @@ data:
       n3: n3
       rem: rem
     remove_unmapped: true
-  total_input: 300s
+  offset_left: 0s
+  offset_right: 300s
   stride: 300s
-  output_classes: &id001
-  - wake
-  - n1
-  - n2
-  - n3
-  - rem
   prepare_target:
-    name: sleepwalker.trainer.utils.targets.prepare_multiclass_target
-    target_resolution: 300s
-    target_offset: 0s
-    target_classes: *id001
-    sequence_len: 10
+    name: sleepwalker.trainer.utils.targets.prepare_target
   files: /path/to/hsp-patients.yml
   label: HSP
   num_workers: 16
 model:
-  name: sleepwalker.models.PackagedSequenceClassifierModel.PackagedSequenceClassifierModel
-  package: /path/to/packages/sleepfm
-  token_count: 60
-  token_dim: 128
-  modality_count: 4
+  name: sleepwalker.models.SleepFM.SleepFMClassifier
+  encoder:
+    name: sleepwalker.deployment.load_embedding_model
+    package: /path/to/packages/sleepfm
   head: linear
   freeze_encoder: true
 trainer:
   name: sleepwalker.trainer.MulticlassTrainer.MulticlassTrainer
-  target_resolution: 300s
   epochs: 30
-  sequence_len: 10
-  target_offset: 0s
   optimizer:
     name: torch.optim.AdamW
     lr: 1e-3
@@ -152,3 +144,14 @@ run:
   use_mlflow: false
   log_path: results/foundation/sleepfm
   expert_task: sleep
+output_contract:
+  type: single-head-multiclass
+  classes:
+  - wake
+  - n1
+  - n2
+  - n3
+  - rem
+  sequence_len: 10
+  step: 0 days 00:00:30
+  offset: 0 days 00:00:00

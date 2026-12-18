@@ -4,7 +4,7 @@ Go from an empty environment to a trained, exported sleep-staging model. This pa
 
 ## Install Sleepwalker
 
-Sleepwalker requires Python 3.10 or newer. Clone the repository, create a virtual environment, and install the package:
+Sleepwalker requires Python 3.11 or newer. Clone the repository, create a virtual environment, and install the package:
 
 ```bash
 git clone https://github.com/sleepwalker-team/sleepwalker.git

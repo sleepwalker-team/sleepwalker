@@ -48,11 +48,11 @@ A `ConvertUnit` step returns `None` when the source unit is unknown or incompati
 
 ## Package payload hash mismatch
 
-`load_packaged_model()` checks `model.pt` against the SHA256 value in `manifest.json`. A mismatch means one of the two files changed or the copy is incomplete. Copy or export the complete package directory again; do not edit the checksum to suppress the error.
+`PackagedModel.load()` checks `model.pt` against the SHA256 value in `manifest.json`. A mismatch means one of the two files changed or the copy is incomplete. Copy or export the complete package directory again; do not edit the checksum to suppress the error.
 
 ## Unsupported package format or missing Python class
 
-Use a Sleepwalker checkout compatible with the package's `format_version`, `model_class`, and `dataset_class`. Read those fields from `manifest.json` without loading `model.pt`. The optional `git_commit` field identifies the exporting source revision when it was available.
+Use a Sleepwalker checkout compatible with the package's `format_version`, `model_class`, and `dataset_class`. Read those fields from `manifest.json` without loading `model.pt`. The `sleepwalker_commit` field identifies the exporting Sleepwalker revision when it was available.
 
 ## `predict_patient()` reports no classification output
 
@@ -60,7 +60,7 @@ Check:
 
 ```python
 print(package.capabilities)
-print(package.classification_contract)
+print(package.output_contract)
 ```
 
 An embedding-only package cannot return class predictions. Use [Extract embeddings](extract-embeddings.md) instead.

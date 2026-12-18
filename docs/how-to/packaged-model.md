@@ -30,7 +30,7 @@ The saved channel configuration distinguishes a logical channel from its accepte
 
 ## Output labels and times
 
-Classifiers store `classification_contract` on the loaded package. For single-head classification it contains the ordered class names, the number of predictions per input window, the duration represented by each prediction, and the offset of the first prediction from the input window start.
+Classifiers store `output_contract` on the loaded package. For single-head classification it contains the ordered class names, the number of predictions per input window, the duration represented by each prediction, and the offset of the first prediction from the input window start.
 
 These values are needed even when the output tensor shape is known. A five-element tensor does not say which element represents REM, and a sequence of outputs does not say which EDF timestamps they describe.
 
@@ -47,3 +47,21 @@ Compatibility checks cover input geometry and timing. They do not infer units or
 ## Loading packages executes serialized code
 
 The SHA256 value in `manifest.json` detects whether `model.pt` has changed since the manifest was written. It does not establish that the package is safe. The payload uses Python/PyTorch serialization and can execute code during loading. Load packages only from a trusted source and use a compatible Sleepwalker environment.
+
+## Model contracts and probability composition
+
+Following §3.1 of the paper, a model contract has two parts. The saved dataset
+is the executable **input contract**: signals, sampling, preprocessing, and native
+input duration. `package.output_contract` describes the ordered output classes,
+number of predictions, per-prediction duration (`step`), and relative start
+(`offset`). The total output span is `sequence_len * step`.
+
+`sleepwalker.deployment.composition.compose_experts()` finds the common prediction
+envelope, schedules enough native calls to cover it, and aligns predictions to
+each receiving task's physical timeline. It returns one `PackagedModel` with
+paired inputs and a `ProbabilityCompositionModel`.
+
+The composition model implements §3.2: each task's native logits receive a
+correction from the other tasks' aligned probabilities. All experts execute
+before any correction head. Contracts determine execution and alignment; the
+correction heads are the learned part of the composition.

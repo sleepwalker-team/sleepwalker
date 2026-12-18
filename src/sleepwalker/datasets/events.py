@@ -5,11 +5,11 @@ in docs/reference/events.md defines the recognized physiological vocabulary.
 These functions never interpret SourceLabel or infer missing measurements.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
-
 
 EVENT_COLUMNS = ["Label", "Starttime", "Endtime"]
 SLEEP_STAGE_LABELS = ["wake", "n1", "n2", "n3", "rem", "unscored"]
@@ -20,7 +20,7 @@ def decode_event_labels(events: pd.DataFrame, *, mapping: Mapping[str, str]) -> 
 
     Readers supply their own source dictionary. Unknown meanings become
     other; the original source text remains available for investigation.
-    This is source decoding, not the task-level prepare_events callback.
+    This is source decoding, not the task-level prepare_annotations callback.
     """
     result = events.copy()
     if result.empty:
@@ -142,3 +142,13 @@ def exclude_events_on_wake(events: pd.DataFrame, *, labels: Sequence[str], touch
     last_end = ends[np.maximum(previous, 0)]
     overlaps = last_end >= event_starts if touching_counts_as_overlap else last_end > event_starts
     return events.loc[~(candidates & has_previous & overlaps)].copy()
+
+
+def chain_annotations(label_df: pd.DataFrame | None, label_extra_df: pd.DataFrame | None, patient: str | None = None, *, steps: Sequence[Callable[..., Any]]) -> tuple[pd.DataFrame | None, pd.DataFrame | None] | None:
+    """Run several prepare_annotations callbacks in order; None from any step rejects the recording."""
+    for step in steps:
+        prepared = step(label_df=label_df, label_extra_df=label_extra_df, patient=patient)
+        if prepared is None:
+            return None
+        label_df, label_extra_df = prepared
+    return label_df, label_extra_df

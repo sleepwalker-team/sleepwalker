@@ -1,0 +1,155 @@
+"""Run model packages in an isolated worker process and collect their predictions."""
+
+import json
+import logging
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Protocol, runtime_checkable
+
+import pandas as pd
+
+from ..core.jobs import CancellationCheck, JobExecutionError, JobPhase, ProgressCallback
+from ..core.sessions import Session
+from ..recording.relabel import channel_renames, read_edf_labels, relabel_edf
+from ..results.predictions import PredictionResult, PredictionStore, intervals, relative_seconds
+from .catalog import ModelInfo
+
+logger = logging.getLogger(__name__)
+WORKER_PATH = Path(__file__).with_name("worker.py")
+WORKER_ERRORS = {"MISSING_REQUIRED_CHANNEL": "Required signal could not be resolved.", "MODEL_INCOMPATIBLE": "Recording or model package is incompatible.", "INFERENCE_FAILED": "Model inference failed.", "RESOURCE_EXHAUSTED": "Inference could not be completed because compute memory was exhausted."}
+
+
+@runtime_checkable
+class InferenceRunner(Protocol):
+    """what the API needs from a runner, so compute can move elsewhere (cluster job, remote GPU) without API changes"""
+    def run(self, session: Session, models: list[ModelInfo], report_progress: ProgressCallback, check_cancelled: CancellationCheck, channel_map: dict[str, dict[str, str]] | None = None) -> None:
+        ...
+
+
+def stop_worker(process: subprocess.Popen) -> None:
+    """Kill the worker's whole process group, so the framework's multiprocessing children stop too."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
+
+
+@runtime_checkable
+class PredictionClient(Protocol):
+    def predict(self, model: ModelInfo, edf_path: Path, *, device: str, batch_size: int, check_cancelled: CancellationCheck) -> pd.DataFrame:
+        ...
+
+
+class SubprocessInferenceClient:
+    def predict(self, model: ModelInfo, edf_path: Path, *, device: str, batch_size: int, check_cancelled: CancellationCheck) -> pd.DataFrame:
+        check_cancelled()
+        with TemporaryDirectory(prefix="sleepwalker-inference-") as directory:
+            root = Path(directory)
+            request_path = root / "request.json"
+            request_path.write_text(json.dumps({"version": 1, "package_path": str(model.package_path.absolute()), "edf_path": str(edf_path.absolute()), "device": device, "batch_size": batch_size, "sha256": model.payload_sha256}), encoding="utf-8")
+            with (root / "worker.log").open("w+b") as log:
+                try:
+                    # start_new_session gives the worker its own process group, so killpg also kills its children.
+                    process = subprocess.Popen([sys.executable, str(WORKER_PATH), str(request_path)], cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                except OSError as exc:
+                    raise JobExecutionError("COMPUTE_UNAVAILABLE", "Inference Python executable could not be started.") from exc
+                try: #api waits at worker but is still stopable
+                    while process.poll() is None:
+                        check_cancelled()
+                        try:
+                            process.wait(timeout=0.1)
+                        except subprocess.TimeoutExpired:
+                            pass
+                    check_cancelled()
+                finally:
+                    stop_worker(process)
+                return read_worker_result(root, model, process.returncode, log)
+
+
+def read_worker_result(root: Path, model: ModelInfo, returncode: int, log) -> pd.DataFrame:
+    def log_tail(reason: str) -> None:
+        log.seek(max(0, log.seek(0, os.SEEK_END) - 8192))
+        logger.error("%s for %s:\n%s", reason, model.id, log.read().decode("utf-8", errors="replace"))
+
+    try:
+        response = json.loads((root / "response.json").read_text(encoding="utf-8"))
+        if response["version"] != 1 or not isinstance(response["ok"], bool):
+            raise ValueError("Invalid worker protocol.")
+        if not response["ok"]:
+            code = response["code"]
+            if code not in WORKER_ERRORS:
+                raise ValueError("Unknown worker error code.")
+            log_tail("Inference worker failed")
+            # "detail" is sleepwalker's message, e.g. which logical channel has no signal.
+            raise JobExecutionError(code, WORKER_ERRORS[code], {"model_id": model.id, **({"reason": response["detail"]} if "detail" in response else {})})
+        if returncode != 0:
+            raise ValueError("Worker exited unsuccessfully.")
+        return pd.read_csv(root / "predictions.csv")
+    except (OSError, KeyError, TypeError, ValueError, pd.errors.ParserError) as exc:
+        log_tail("Invalid inference worker response")
+        raise JobExecutionError("COMPUTE_UNAVAILABLE", "Inference worker did not return a valid response.", {"model_id": model.id}) from exc
+
+
+class PackageInferenceRunner:
+    """Runs the selected models one after another and publishes each result as soon as it is done. """
+    def __init__(self, prediction_store: PredictionStore, *, device: str = "cpu", batch_size: int = 1, prediction_client: PredictionClient | None = None) -> None:
+        if batch_size <= 0:
+            raise ValueError("Inference batch size must be positive.")
+        self.prediction_store = prediction_store
+        self.device = device
+        self.batch_size = batch_size
+        self.prediction_client = prediction_client if prediction_client is not None else SubprocessInferenceClient()
+
+    def run(self, session: Session, models: list[ModelInfo], report_progress: ProgressCallback, check_cancelled: CancellationCheck, channel_map: dict[str, dict[str, str]] | None = None) -> None:
+        channel_map = channel_map or {}
+        if session.edf is None or len(session.source_files) != 1:
+            raise JobExecutionError("MODEL_INCOMPATIBLE", "Inference requires one EDF and recording start metadata.")
+        if not models:
+            raise JobExecutionError("MODEL_INCOMPATIBLE", "At least one model is required.")
+
+        failures = []
+        for index, model in enumerate(models):
+            try:
+                result = self.predict_model(session, model, channel_map.get(model.id), index / len(models), report_progress, check_cancelled)
+            except JobExecutionError as exc:
+                failures.append((model.id, exc))
+                continue
+            self.prediction_store.add(result)
+
+        if failures:
+            model_id, first = failures[0]
+            raise JobExecutionError(first.code, first.message, {**(first.details or {}), "model_id": model_id, "failed_models": [model_id for model_id, _ in failures]})
+
+    def predict_model(self, session: Session, model: ModelInfo, mapping: dict[str, str] | None, progress: float, report_progress: ProgressCallback, check_cancelled: CancellationCheck) -> PredictionResult:
+        report_progress(JobPhase.INFERENCE, progress, f"Running model {model.id}")
+        edf_path = session.source_files[0]
+        # A relabeled copy sits in the session's own folder, so session cleanup also removes it.
+        with TemporaryDirectory(prefix="relabeled-", dir=edf_path.parent) as directory:
+            if mapping:
+                relabeled = Path(directory) / edf_path.name
+                try:
+                    relabel_edf(edf_path, relabeled, channel_renames(read_edf_labels(edf_path), model.channel_aliases, mapping))
+                except ValueError as exc:
+                    raise JobExecutionError("MODEL_INCOMPATIBLE", "Channel map cannot be applied to this recording.", {"model_id": model.id}) from exc
+                edf_path = relabeled
+            frame = self.prediction_client.predict(model, edf_path, device=self.device, batch_size=self.batch_size, check_cancelled=check_cancelled)
+        check_cancelled()
+        try:
+            result = PredictionResult(session_id=session.id, model_id=model.id, task=model.task, classes=model.classes, resolution=model.output_resolution, kind=model.output_kind, model=model_provenance(model, mapping), frame=frame.assign(time=relative_seconds(frame["time"], session.edf["start"]) + model.output_resolution / 2))  # sleepwalker gives interval starts, the API stores interval centers
+            intervals(result, session.edf["start"])  # validates the frame
+        except (KeyError, TypeError, ValueError) as exc:
+            raise JobExecutionError("MODEL_INCOMPATIBLE", "Model returned predictions in an incompatible format.", {"model_id": model.id, "output_kind": model.output_kind.value}) from exc
+        return result
+
+
+def model_provenance(model: ModelInfo, mapping: dict[str, str] | None) -> dict:
+    """Record which signal fed which input when the user chose it."""
+    provenance = model.provenance()
+    if mapping:
+        provenance["channel_map"] = dict(mapping)
+    return provenance

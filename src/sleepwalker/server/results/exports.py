@@ -1,0 +1,197 @@
+"""Exports: a JSON result document or a re-importable workspace archive."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from threading import RLock
+from uuid import uuid4
+
+from ..core.jobs import CancellationCheck, Job, JobExecutionError, JobPhase, JobState, ProgressCallback
+from ..core.sessions import Session, utc_now
+from ..core.storage import TemporaryStorage
+from .annotations import AnnotationEdit, AnnotationService, apply_corrections
+from .predictions import PredictionKind, PredictionResult, PredictionStore, intervals, model_events, records
+
+
+class ExportState(str, Enum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    READY = "ready"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+@dataclass
+class Export:
+    id: str
+    session_id: str
+    job_id: str
+    state: ExportState
+    mode: str
+    created_at: datetime
+    expires_at: datetime
+    size: int | None = None
+    path: Path | None = None
+
+
+@dataclass(frozen=True)
+class ResultExportOptions:
+    predictions: bool = True
+    probabilities: bool = True
+    corrections: bool = True
+    metadata: bool = True
+
+
+class ExportService:
+    def __init__(self, storage: TemporaryStorage, prediction_store: PredictionStore, annotation_service: AnnotationService, clock: Callable[[], datetime] = utc_now) -> None:
+        self.storage = storage
+        self.prediction_store = prediction_store
+        self.annotation_service = annotation_service
+        self.clock = clock
+        self._exports: dict[str, Export] = {}
+        self._lock = RLock()
+
+    def create(self, session: Session, job_id: str, *, mode: str = "results") -> Export:
+        export = Export(id=f"export_{uuid4()}", session_id=session.id, job_id=job_id, state=ExportState.QUEUED, mode=mode, created_at=self.clock(), expires_at=session.expires_at)
+        self.add(export)
+        return export
+
+    def add(self, export: Export) -> None:
+        with self._lock:
+            self._exports[export.id] = export
+
+    def get(self, export_id: str) -> Export | None:
+        with self._lock:
+            return self._exports.get(export_id)
+
+    def delete_session(self, session_id: str) -> int:
+        with self._lock:
+            export_ids = [export.id for export in self._exports.values() if export.session_id == session_id]
+            for export_id in export_ids:
+                del self._exports[export_id]
+            return len(export_ids)
+
+    def run(self, export: Export, session: Session, options: ResultExportOptions, report_progress: ProgressCallback, check_cancelled: CancellationCheck) -> None:
+        export.state = ExportState.RUNNING
+        report_progress(JobPhase.EXPORTING, 0.0, "Preparing export")
+        if export.mode == "workspace":
+            documents, sources = self.build_workspace_documents(session)
+            export.path = self.storage.write_workspace_export(session.id, export.id, documents, sources, check_cancelled)
+        else:
+            payload = self.build_payload(session, options)
+            check_cancelled()
+            export.path = self.storage.write_json_export(session.id, export.id, payload)
+
+        export.size = export.path.stat().st_size
+        report_progress(JobPhase.EXPORTING, 1.0, "Export prepared")
+
+    def finalize(self, export_id: str, job: Job) -> Export | None:
+        export = self.get(export_id)
+        if export is None:
+            # Session cleanup may run as soon as the job reaches a terminal state.
+            return None
+
+        if job.state == JobState.SUCCEEDED and export.path is not None:
+            export.state = ExportState.READY
+            return export
+
+        self.storage.delete_export(export.session_id, export.id)
+        export.path = None
+        export.size = None
+        export.state = ExportState.CANCELLED if job.state == JobState.CANCELLED else ExportState.FAILED
+        return export
+
+    def build_payload(self, session: Session, options: ResultExportOptions | None = None) -> dict:
+        options = options or ResultExportOptions()
+        payload = {"format": "sleepwalker-results", "version": 1, "exported_at": format_datetime(self.clock())}
+
+        if options.metadata:
+            payload["session"] = session_metadata(session)
+            payload["models"] = [result.model for result in self.prediction_store.list_for_session(session.id)]
+        if options.predictions:
+            snapshot = self.annotation_service.snapshot(session.id)
+            payload["predictions"] = []
+            for result in self.prediction_store.list_for_session(session.id):
+                task = prediction_task(result, session, options.probabilities)
+                if options.corrections:
+                    corrected = apply_corrections(result, intervals(result, session.edf["start"]), model_events(result, session.edf["start"]), snapshot)
+                    task["corrected"] = records(corrected, result.classes, options.probabilities)
+                payload["predictions"].append(task)
+        if options.corrections:
+            payload["corrections"] = [annotation_edit(edit) for edit in self.annotation_service.list_edits(session.id)]
+
+        return payload
+
+    def build_workspace_documents(self, session: Session) -> tuple[dict, dict[str, Path]]:
+        sources = archive_sources(session)
+        payload = self.build_payload(session)
+        tasks = payload["predictions"]
+        prediction_files = {task["id"]: f"predictions/{index:04d}.json" for index, task in enumerate(tasks)}
+        documents = {"manifest.json": {"format": "sleepwalker", "format_version": 2, "created_at": payload["exported_at"], "created_with": created_with(), "source_files": list(sources), "prediction_files": prediction_files}, "annotations/edits.json": payload["corrections"]}  # the archive keeps its v2 file name
+        for task in tasks:
+            # Events and the corrected predictions are derived again on import.
+            task.pop("events", None)
+            task.pop("corrected", None)
+            documents[prediction_files[task["id"]]] = task
+
+        return documents, sources
+
+
+def session_metadata(session: Session) -> dict:
+    edf = session.edf
+    study = {} if edf is None else {"duration": edf["duration_s"], "recording_start": format_datetime(edf["start"]), "patient": edf["patient"], "signals": [{"id": label, "label": label, "unit": edf["units"][label], "sample_rate": edf["fs"][label]} for label in edf["signals"]]}
+    return {"id": session.id, "created_at": format_datetime(session.created_at), "expires_at": format_datetime(session.expires_at), **study}
+
+
+def prediction_task(result: PredictionResult, session: Session, include_probabilities: bool) -> dict:
+    if session.edf is None:
+        raise ValueError("Cannot export predictions without a recording start time.")
+
+    predictions = records(intervals(result, session.edf["start"]), result.classes, include_probabilities)
+    task = {"id": result.id, "model_id": result.model_id, "task": result.task, "kind": result.kind.value, "classes": list(result.classes), "resolution": result.resolution, "predictions": predictions}
+    if result.model:
+        task["model"] = result.model
+    if result.kind == PredictionKind.EVENT:
+        task["events"] = records(model_events(result, session.edf["start"]), result.classes, include_probabilities)
+    return task
+
+
+def annotation_edit(edit: AnnotationEdit) -> dict:
+    values = {"id": edit.id, "session_id": edit.session_id, "operation": edit.operation.value, "created_at": format_datetime(edit.created_at), "task": edit.task, "start": edit.start, "end": edit.end, "label": edit.label, "event_id": edit.event_id, "reverted_edit_id": edit.reverted_edit_id}
+    return {key: value for key, value in values.items() if value is not None}
+
+
+def archive_sources(session: Session) -> dict[str, Path]:
+    if not session.source_files:
+        raise JobExecutionError("EXPORT_FAILED", "Study source files are missing.")
+
+    sources = {}
+    for path in session.source_files:
+        name = path.name
+        if not name or name in {".", ".."} or "\\" in name or ":" in name:
+            raise JobExecutionError("EXPORT_FAILED", "Study source filename is invalid.")
+
+        archive_name = f"study/source/{name}"
+        if archive_name in sources:
+            raise JobExecutionError("EXPORT_FAILED", "Study source filenames must be unique.")
+        if not path.is_file():
+            raise JobExecutionError("EXPORT_FAILED", "Study source file is missing.")
+
+        sources[archive_name] = path
+
+    return sources
+
+
+def created_with() -> str:
+    try:
+        return f"sleepwalker {version('sleepwalker')}"
+    except PackageNotFoundError:
+        return "sleepwalker (version unknown)"
+
+
+def format_datetime(value: datetime) -> str:
+    text = value.isoformat()
+    return f"{text[:-6]}Z" if text.endswith("+00:00") else text

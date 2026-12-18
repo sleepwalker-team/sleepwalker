@@ -1,0 +1,4 @@
+# Model packages and their metadata stay out of the repository.
+/models/
+# No JSON files from the server folder either.
+*.json

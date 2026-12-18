@@ -1,0 +1,116 @@
+from functools import partial
+
+from fastapi import APIRouter, File, UploadFile, status
+from starlette.concurrency import run_in_threadpool
+
+from ..core.jobs import ActiveJobExistsError, Job
+from ..core.lifecycle import run_session_job
+from ..core.sessions import Session, SessionState
+from ..core.storage import FileTooLargeError
+from ..inference.catalog import ModelCatalog, ModelInfo
+from ..recording.study import InvalidStudyError, read_study
+from .deps import Catalog, Cleanup, Executor, Inference, InferenceQueue, Jobs, Predictions, SessionDep, Sessions, Storage, require_ready
+from .errors import APIError, bad_request, conflict, not_found, unprocessable
+from .predictions import to_prediction_response
+from .schemas import InferenceRequest, PredictionResponse, SessionResponse
+
+router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
+
+
+@router.post("", response_model=SessionResponse, status_code=status.HTTP_201_CREATED)
+async def create_session(sessions: Sessions, storage: Storage, files: list[UploadFile] = File(...)) -> SessionResponse:
+    session = sessions.create(source_files=[])
+    session.state = SessionState.PROCESSING
+    try:
+        saved_files = await storage.save_files(session.id, files)
+        session.edf = await run_in_threadpool(read_study, saved_files)
+        session.source_files = saved_files
+        session.state = SessionState.READY
+    except BaseException as exc:
+        # Never leave a half-created session or its temporary files behind.
+        storage.delete_session(session.id)
+        sessions.delete(session.id)
+        if isinstance(exc, FileTooLargeError):
+            raise APIError(status.HTTP_413_CONTENT_TOO_LARGE, "FILE_TOO_LARGE", "Uploaded file exceeds the maximum allowed size.", {"filename": exc.filename, "max_size_bytes": exc.max_size_bytes}) from exc
+        if isinstance(exc, InvalidStudyError):
+            raise unprocessable("INVALID_STUDY", str(exc)) from exc
+        if isinstance(exc, ValueError):
+            raise bad_request(str(exc)) from exc
+        raise
+
+    return to_session_response(session, [])
+
+
+@router.get("/{session_id}", response_model=SessionResponse)
+def get_session(session: SessionDep, predictions: Predictions) -> SessionResponse:
+    return to_session_response(session, [to_prediction_response(result) for result in predictions.list_for_session(session.id)])
+
+
+@router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_session(session_id: str, cleanup: Cleanup) -> None:
+    if not cleanup.request_delete(session_id):
+        raise not_found("SESSION_NOT_FOUND", "Session not found.")
+
+
+@router.post("/{session_id}/inference", response_model=Job, status_code=status.HTTP_202_ACCEPTED)
+def start_inference(session: SessionDep, payload: InferenceRequest, queue: InferenceQueue, jobs: Jobs, catalog: Catalog, executor: Executor, runner: Inference, cleanup: Cleanup) -> Job:
+    require_ready(session, "inference")
+    # Resolved once here: this job keeps using these packages even if a newer one appears.
+    models = resolve_models(payload.models, catalog)
+    check_channel_map(payload.channel_map, models, session)
+
+    if runner is None:
+        raise APIError(status.HTTP_503_SERVICE_UNAVAILABLE, "COMPUTE_UNAVAILABLE", "Inference execution is not available.")
+
+    try:
+        job = jobs.create_if_session_idle(session.id, "inference")
+    except ActiveJobExistsError as exc:
+        raise job_already_running(exc) from exc
+
+    # The answer shows the job as accepted, even if the queue has already started it.
+    accepted = jobs.snapshot(job.id)
+    queue.submit(run_session_job, job.id, session.id, partial(runner.run, session, models, channel_map=payload.channel_map), executor, cleanup)
+    return accepted
+
+
+def job_already_running(exc: ActiveJobExistsError) -> APIError:
+    return conflict("JOB_ALREADY_RUNNING", "Session already has an active job.", {"job_id": exc.job.id, "state": exc.job.state.value})
+
+
+def resolve_models(model_ids: list[str], catalog: ModelCatalog) -> list[ModelInfo]:
+    if not model_ids or any(not model_id.strip() for model_id in model_ids):
+        raise bad_request("At least one valid model ID is required.")
+    if len(model_ids) != len(set(model_ids)):
+        raise bad_request("Model IDs must be unique.")
+
+    models = []
+    for model_id in model_ids:
+        model = catalog.get(model_id)
+        if model is None:
+            raise not_found("MODEL_NOT_FOUND", "Model not found.", {"model_id": model_id})
+        models.append(model)
+    return models
+
+
+def check_channel_map(channel_map: dict[str, dict[str, str]], models: list[ModelInfo], session: Session) -> None:
+    """Check user's explicit mapping: each model gets every input assigned to an existing signal"""
+    by_id = {model.id: model for model in models}
+    signals = set(session.edf["signals"])
+    for model_id, mapping in channel_map.items():
+        model = by_id.get(model_id)
+        if model is None:
+            raise bad_request("Channel map names a model that is not selected.", {"model_id": model_id})
+        if set(mapping) != set(model.input_channels):
+            raise bad_request("Channel map must assign every input channel of the model.", {"model_id": model_id, "channels": list(model.input_channels)})
+        unknown = sorted(set(mapping.values()) - signals)
+        if unknown:
+            raise bad_request("Channel map names unknown signals.", {"model_id": model_id, "signals": unknown})
+        if len(set(mapping.values())) != len(mapping):
+            # One EDF signal carries one name, so it cannot feed two inputs of one model.
+            raise bad_request("Channel map uses a signal for more than one input of the model.", {"model_id": model_id})
+
+
+def to_session_response(session: Session, predictions: list[PredictionResponse]) -> SessionResponse:
+    edf = session.edf
+    study = {} if edf is None else {"duration": edf["duration_s"], "recording_start": edf["start"], "patient": edf["patient"]}
+    return SessionResponse(id=session.id, state=session.state, predictions=predictions, created_at=session.created_at, last_accessed_at=session.last_accessed_at, expires_at=session.expires_at, **study)

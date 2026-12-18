@@ -17,6 +17,7 @@ build/
 .venv/
 *.csv
 *.png
+!ui/screenshots/*.png
 *.pdf
 bin/outdir
 *.log
@@ -61,3 +62,8 @@ configs/old
 /tools/viddy.tar.gz
 /eval_task.md
 /todo.md
+
+#server
+/results.json
+/study.sleepwalker.zip
+*.swmodel

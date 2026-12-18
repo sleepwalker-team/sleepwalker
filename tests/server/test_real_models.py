@@ -111,7 +111,7 @@ def test_real_worker_rejects_modified_model_without_partial_results(real_model_c
     else:
         metadata = json.loads((modified / "manifest.json").read_text())
         # A class the model never outputs: the runner must reject the result.
-        metadata["classification"]["classes"][0] = "not_a_model_class"
+        metadata["output_contract"]["classes"][0] = "not_a_model_class"
         (modified / "manifest.json").write_text(json.dumps(metadata))
     app = create_local_app(modified.parent, batch_size=1)
     model = app.state.model_catalog.list()[0]

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from sleepwalker.contract import validate_output_contract
 from sleepwalker.deployment.package import FORMAT_VERSION
 
 from ..results.predictions import PredictionKind, background_class
@@ -49,20 +50,20 @@ class ModelInfo: #describes model without loading weights. could use PackagedMod
 
 
 def read_model_manifest(package_path: Path) -> ModelInfo:
-    """Describe a package from the manifest sleepwalker wrote with it (PackagedModel.save, which already
-    validated the classification contract); weights stay unloaded."""
+    """Describe a package from the manifest sleepwalker wrote with it (PackagedModel.save); weights stay unloaded."""
     try:
         manifest = json.loads((package_path / "manifest.json").read_text(encoding="utf-8"))
         if manifest.get("format_version") != FORMAT_VERSION:
             raise InvalidModelPackageError(f"Unsupported model package format: {package_path.name}")
-        contract = manifest["classification"]
+        contract = manifest["output_contract"]
+        validate_output_contract(contract)
         if contract.get("type") != "single-head-multiclass":
             raise UnsupportedModelPackageError(f"Only single-head packages are supported: {package_path.name}")
 
         classes = tuple(contract["classes"])
         # Aliases are no manifest field of their own; they come from the training config the package was saved with.
         aliases = {channel["logical_name"]: tuple(channel["physical_names"]) for channel in manifest["config"]["data"]["channels"]}
-        resolution = pd.to_timedelta(contract["target_resolution"]).total_seconds() / contract["sequence_len"]
+        resolution = pd.to_timedelta(contract["step"]).total_seconds()
         return ModelInfo(id=manifest["name"], name=manifest["name"], task=manifest["task"], classes=classes, input_channels=tuple(manifest["input_channels"]), output_resolution=resolution, package_path=package_path, channel_aliases=aliases, payload_sha256=manifest["sha256"], output_kind=PredictionKind.EVENT if background_class(classes) else PredictionKind.EPOCH)
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
         raise InvalidModelPackageError(f"Invalid model metadata: {package_path.name}") from exc

@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import pandas as pd
 
@@ -23,6 +23,7 @@ WORKER_PATH = Path(__file__).with_name("worker.py")
 WORKER_ERRORS = {"MISSING_REQUIRED_CHANNEL": "Required signal could not be resolved.", "MODEL_INCOMPATIBLE": "Recording or model package is incompatible.", "INFERENCE_FAILED": "Model inference failed.", "RESOURCE_EXHAUSTED": "Inference could not be completed because compute memory was exhausted."}
 
 
+@runtime_checkable
 class InferenceRunner(Protocol):
     """what the API needs from a runner, so compute can move elsewhere (cluster job, remote GPU) without API changes"""
     def run(self, session: Session, models: list[ModelInfo], report_progress: ProgressCallback, check_cancelled: CancellationCheck, channel_map: dict[str, dict[str, str]] | None = None) -> None:
@@ -36,6 +37,12 @@ def stop_worker(process: subprocess.Popen) -> None:
     except ProcessLookupError:
         pass
     process.wait()
+
+
+@runtime_checkable
+class PredictionClient(Protocol):
+    def predict(self, model: ModelInfo, edf_path: Path, *, device: str, batch_size: int, check_cancelled: CancellationCheck) -> pd.DataFrame:
+        ...
 
 
 class SubprocessInferenceClient:
@@ -90,7 +97,7 @@ def read_worker_result(root: Path, model: ModelInfo, returncode: int, log) -> pd
 
 class PackageInferenceRunner:
     """Runs the selected models one after another and publishes each result as soon as it is done. """
-    def __init__(self, prediction_store: PredictionStore, *, device: str = "cpu", batch_size: int = 1, prediction_client: SubprocessInferenceClient | None = None) -> None:
+    def __init__(self, prediction_store: PredictionStore, *, device: str = "cpu", batch_size: int = 1, prediction_client: PredictionClient | None = None) -> None:
         if batch_size <= 0:
             raise ValueError("Inference batch size must be positive.")
         self.prediction_store = prediction_store

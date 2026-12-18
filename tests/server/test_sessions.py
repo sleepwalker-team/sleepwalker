@@ -42,7 +42,7 @@ def prediction(session_id, model_id="model-a"):
 
 
 def cleanup_service(sessions, jobs, storage, **stores):
-    return SessionCleanupService(session_service=sessions, job_service=jobs, storage=storage, prediction_store=stores.get("predictions", PredictionStore()), annotation_service=stores.get("annotations", AnnotationService()), export_service=stores.get("exports", ExportService(None, None, None)))
+    return SessionCleanupService(session_service=sessions, job_service=jobs, storage=storage, prediction_store=stores.get("predictions", PredictionStore()), annotation_service=stores.get("annotations", AnnotationService()), export_service=stores.get("exports", ExportService(storage, PredictionStore(), AnnotationService())))
 
 
 # App wiring and storage
@@ -275,7 +275,7 @@ def test_cancelled_job_finalizes_requested_session_delete(tmp_path) -> None:
 def test_cleanup_removes_export_metadata_and_file(tmp_path) -> None:
     sessions = SessionService()
     storage = TemporaryStorage(tmp_path / "uploads")
-    exports = ExportService(storage, None, None)
+    exports = ExportService(storage, PredictionStore(), AnnotationService())
     session = sessions.create(source_files=[])
     path = storage.write_json_export(session.id, "export-test", {"test": True})
     exports.add(Export(id="export-test", session_id=session.id, job_id="job-test", state=ExportState.READY, mode="results", created_at=session.created_at, expires_at=session.expires_at, size=path.stat().st_size, path=path))

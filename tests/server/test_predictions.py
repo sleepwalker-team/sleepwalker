@@ -236,7 +236,7 @@ def test_large_signal_is_read_in_bounded_chunks_not_as_one_array(monkeypatch):
         return {10.0: pd.DataFrame({channels[0]: np.arange(first, stop, dtype=float)})}
 
     monkeypatch.setattr("sleepwalker.server.recording.signals.read_edf_native", fake_read_edf_native)
-    samples = read_signal("large.edf", {"start": start_time, "duration_s": 1_000_000.0, "signals": ["EEG"], "fs": {"EEG": 10.0}}, "EEG", 0.0, 1_000_000.0, max_points=128)
+    samples = read_signal(Path("large.edf"), {"start": start_time, "duration_s": 1_000_000.0, "signals": ["EEG"], "fs": {"EEG": 10.0}}, "EEG", 0.0, 1_000_000.0, max_points=128)
     assert len(samples.times) == len(samples.values) == 128
     assert samples.sample_count == sum(read_sizes) == 10_000_000 and max(read_sizes) <= 2**20
     assert (samples.times[0], samples.times[-1], samples.values[-1]) == (0.0, 999_999.9, 9_999_999.0)

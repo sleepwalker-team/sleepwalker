@@ -59,11 +59,11 @@ def ready_session(service: SessionService):
 
 # JSON result document
 
-def test_builds_portable_result_payload_with_predictions_and_annotations() -> None:
+def test_builds_portable_result_payload_with_predictions_and_annotations(tmp_path) -> None:
     predictions, annotations = PredictionStore(), AnnotationService()
     predictions.add(replace(sleep_result(), model={"id": "sleep-model", "version": "sha256:abc"}))
     edit = annotations.set_label("sess-test", "sleep_stage", 0.0, "n1")
-    payload = ExportService(None, predictions, annotations, clock=lambda: datetime(2025, 1, 2, 12, 0, tzinfo=timezone.utc)).build_payload(session())
+    payload = ExportService(TemporaryStorage(tmp_path), predictions, annotations, clock=lambda: datetime(2025, 1, 2, 12, 0, tzinfo=timezone.utc)).build_payload(session())
 
     assert (payload["format"], payload["version"], payload["exported_at"]) == ("sleepwalker-results", 1, "2025-01-02T12:00:00Z")
     assert payload["session"] == {
@@ -80,10 +80,10 @@ def test_builds_portable_result_payload_with_predictions_and_annotations() -> No
     assert payload["corrections"] == [{"id": edit.id, "session_id": "sess-test", "operation": "set_label", "created_at": edit.created_at.isoformat().replace("+00:00", "Z"), "task": "sleep_stage", "start": 0.0, "label": "n1"}]
 
 
-def test_result_payload_can_omit_probabilities_and_sections() -> None:
+def test_result_payload_can_omit_probabilities_and_sections(tmp_path) -> None:
     predictions = PredictionStore()
     predictions.add(sleep_result(model_id="arousal-model", task="arousal", classes=("no_arousal", "arousal"), probabilities=(0.1, 0.9)))
-    service = ExportService(None, predictions, AnnotationService())
+    service = ExportService(TemporaryStorage(tmp_path), predictions, AnnotationService())
 
     task = service.build_payload(session(), ResultExportOptions(probabilities=False))["predictions"][0]
     assert task["predictions"] == [{"start": 0.0, "end": 30.0, "label": "arousal"}]

@@ -328,7 +328,7 @@ def restore_edits(workspace: LoadedWorkspace, results: list[PredictionResult], s
     for edit in workspace.edits:
         check_cancelled()
         if edit.operation == AnnotationOperation.REVERT:
-            restored = replay.revert(session_id, edit_ids.get(edit.reverted_edit_id))
+            restored = replay.revert(session_id, edit_ids.get(edit.reverted_edit_id, edit.reverted_edit_id))
         else:
             group = tasks.get(edit.task)
             if group is None:

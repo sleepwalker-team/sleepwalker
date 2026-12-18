@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
-from fastapi import Depends, Path, Request
+from fastapi import Depends, Path, Request, params
 
 from ..core.jobs import JobExecutor, JobService
 from ..core.lifecycle import SessionCleanupService
@@ -18,7 +18,7 @@ from ..results.workspace import WorkspaceImportService
 from .errors import conflict, not_found
 
 
-def from_state(name: str) -> Depends:
+def from_state(name: str) -> params.Depends:
     def dependency(request: Request):
         return getattr(request.app.state, name)
 

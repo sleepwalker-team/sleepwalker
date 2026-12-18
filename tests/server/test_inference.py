@@ -58,21 +58,21 @@ def test_read_model_manifest_without_loading_payload(make_model_package):
 @pytest.mark.parametrize(("classes", "kind"), [(["wake", "n1"], PredictionKind.EPOCH), (["no_arousal", "arousal"], PredictionKind.EVENT), (["apnea", "hypopnea", "regular breathing"], PredictionKind.EVENT)])
 def test_manifest_detects_event_tasks_by_their_background_class(make_model_package, classes, kind):
     path, metadata = make_model_package()
-    metadata["classification"]["classes"] = classes
+    metadata["output_contract"]["classes"] = classes
     save_manifest(path, metadata)
     assert read_model_manifest(path).output_kind == kind
 
 
-@pytest.mark.parametrize(("sequence_len", "target_resolution", "expected"), [(1, "30s", 30), (40, "40s", 1), (8, "40s", 5), (8, "80s", 10)])
-def test_manifest_uses_resolution_per_output_step(make_model_package, sequence_len, target_resolution, expected):
-    path, _ = make_model_package(sequence_len=sequence_len, target_resolution=target_resolution)
+@pytest.mark.parametrize(("step", "expected"), [("30s", 30), ("1s", 1), ("100ms", 0.1)])
+def test_manifest_uses_resolution_per_output_step(make_model_package, step, expected):
+    path, _ = make_model_package(step=step)
     assert read_model_manifest(path).output_resolution == expected
 
 
 # Contract details (classes, resolution, payload) are validated by sleepwalker when it saves a package.
 @pytest.mark.parametrize("change", [
-    {"config": None}, {"classification": None},
-    {"classification": {"type": "unknown"}}, {"classification": {"sequence_len": None}}, {"classification": {"target_resolution": "not a duration"}},
+    {"config": None}, {"output_contract": None},
+    {"output_contract": {"type": "unknown"}}, {"output_contract": {"sequence_len": None}}, {"output_contract": {"step": "not a duration"}},
     "{broken", "[]", "null",
 ])
 def test_manifest_rejects_invalid_metadata(make_model_package, change):
@@ -93,7 +93,7 @@ def test_catalog_reads_model_subdirectories_and_skips_joint_and_broken_packages(
     make_model_package("z")
     make_model_package("a")
     joint, metadata = make_model_package("joint")
-    metadata["classification"] = {"type": "multitask", "tasks": {}}
+    metadata["output_contract"] = {"type": "multitask", "tasks": {"sleep": {"classes": ["wake"], "sequence_len": 1, "step": "30s", "offset": "0s"}}}
     save_manifest(joint, metadata)
     broken, _ = make_model_package("broken")
     (broken / "manifest.json").write_text("{}")

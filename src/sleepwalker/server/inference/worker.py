@@ -8,7 +8,7 @@ import traceback
 import torch
 
 from sleepwalker.core.signal import read_edf_meta
-from sleepwalker.deployment import load_packaged_model
+from sleepwalker.deployment.package import PackagedModel
 
 
 class MissingChannelError(Exception):
@@ -24,7 +24,7 @@ def predict(request: dict, output: Path) -> None:
     manifest = json.loads((package_path / "manifest.json").read_text(encoding="utf-8"))
     if request["sha256"] is not None and manifest["sha256"] != request["sha256"]:
         raise ValueError("Package changed since this job started; start the job again.")
-    package = load_packaged_model(package_path, map_location=request["device"])
+    package = PackagedModel.load(package_path, map_location=request["device"])
     try:
         # Sleepwalker's own rule for which signal feeds each input, checked before any data is prepared.
         package.dataset.select_channels(read_edf_meta(request["edf_path"])["signals"])
